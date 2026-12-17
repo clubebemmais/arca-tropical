@@ -1,6 +1,6 @@
 // Service worker: app shell em cache para abrir sem internet (o PDV usa fila local de vendas).
 // A API nunca e servida do cache.
-const VERSION = 'arca-v10';
+const VERSION = 'arca-v11';
 const SHELL = [
   '/', '/index.html', '/css/app.css', '/manifest.webmanifest', '/img/logo.svg', '/img/icon-192.png',
   '/vendor/chart.umd.min.js', '/vendor/qrcode.js',
@@ -22,7 +22,7 @@ self.addEventListener('fetch', (e) => {
       const copy = res.clone();
       if (res.ok) caches.open(VERSION).then((c) => c.put(e.request, copy));
       return res;
-    }).catch(() => caches.match(e.request).then((r) => r || caches.match('/index.html')))
+    }).catch(() => caches.match(e.request, { ignoreSearch: true }).then((r) => r || caches.match('/index.html')))
   );
 });
 self.addEventListener('push', (e) => {

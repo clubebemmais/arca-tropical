@@ -8,6 +8,7 @@ const appUrl = () => (process.env.APP_URL || 'https://arcasistemas.online').repl
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const brl = (v) => Number(v).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
 const BRAND = 'ARCA TROPICAL SISTEMAS PRO';
+const BUILD = Date.now().toString(36);
 
 const SEGMENTS = {
   mercadinho: {
@@ -154,7 +155,8 @@ async function renderIndex() {
   const title = `${BRAND} – Sistema online para lojas: PDV, estoque e financeiro`;
   const desc = `Sistema de gestão para lojas físicas: PDV que funciona offline, estoque, financeiro, clientes, orçamentos e Pix com QR Code. Teste grátis${min ? `, planos a partir de ${min}/mês` : ''}.`;
   const tags = headTags({ title, desc, url: appUrl() + '/', ld: [softwareLd(ps), { '@context': 'https://schema.org', '@type': 'Organization', name: BRAND, url: appUrl() + '/', logo: appUrl() + '/img/icon-512.png' }] });
-  return readIndex().replace(/<title>[^<]*<\/title>\s*<meta name="description"[^>]*>/, tags);
+  // cada inicializacao do servidor (= cada publicacao) gera novos enderecos para JS/CSS: o navegador nunca usa versao antiga
+  return readIndex().replace(/<title>[^<]*<\/title>\s*<meta name="description"[^>]*>/, tags).replace(/(src|href)="(\/(?:js|css|vendor)\/[^"?]+)"/g, `$1="$2?v=${BUILD}"`);
 }
 
 function page({ title, desc, url, ld, body }) {
@@ -166,7 +168,7 @@ function page({ title, desc, url, ld, body }) {
   ${headTags({ title, desc, url, ld })}
   <meta name="theme-color" content="#0b2545">
   <link rel="icon" href="/img/logo.svg" type="image/svg+xml">
-  <link rel="stylesheet" href="/css/app.css">
+  <link rel="stylesheet" href="/css/app.css?v=${BUILD}">
 </head>
 <body class="site">
   <nav class="lp-nav site-nav"><a class="lp-logo" href="/"><img src="/img/logo.svg" alt="">${BRAND}</a>
@@ -177,7 +179,7 @@ function page({ title, desc, url, ld, body }) {
     <div class="row"><a href="/#/planos">Planos</a><a href="/seja-revendedor">Seja revendedor</a><a href="/#/contato">Contato</a><a href="/#/privacidade">Privacidade</a></div>
     <span class="muted small">© ${new Date().getFullYear()} ${BRAND}</span></footer>
   <div id="toasts"></div>
-  <script src="/js/site.js" defer></script>
+  <script src="/js/site.js?v=${BUILD}" defer></script>
 </body>
 </html>`;
 }
