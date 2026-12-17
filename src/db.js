@@ -14,6 +14,7 @@ function getPool() {
     pool = new Pool({
       connectionString: process.env.DATABASE_URL,
       max: Number(process.env.DB_POOL_MAX || 20),
+      options: `-c timezone=${process.env.APP_TIMEZONE || 'America/Sao_Paulo'}`,
       ssl: process.env.DATABASE_SSL === 'true' ? { rejectUnauthorized: false } : undefined,
     });
   }

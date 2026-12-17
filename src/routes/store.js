@@ -85,7 +85,24 @@ router.get('/dashboard', async (req, res) => {
   const cash = (await db.query(`SELECT cr.id, b.name AS branch, cr.opened_at, cr.opening_amount FROM cash_registers cr JOIN branches b ON b.id=cr.branch_id
     WHERE cr.company_id=$1 AND cr.status='open'`, [id])).rows;
   const canFin = hasPermission(req.user, 'finance.view');
+  const cmp = await one(`SELECT
+    COALESCE(sum(total) FILTER (WHERE created_at::date = CURRENT_DATE - 1),0) AS yesterday,
+    count(*) FILTER (WHERE created_at::date = CURRENT_DATE - 1) AS yesterday_count,
+    COALESCE(sum(total) FILTER (WHERE created_at >= date_trunc('month', now()) - interval '1 month' AND created_at < now() - interval '1 month'),0) AS last_month_to_date
+    FROM sales WHERE company_id=$1 AND status='completed'`);
+  const hourly = (await db.query(`SELECT h AS hour, COALESCE((SELECT sum(total) FROM sales s WHERE s.company_id=$1 AND s.status='completed' AND s.created_at::date=CURRENT_DATE AND extract(hour from s.created_at)=h),0) AS total
+    FROM generate_series(6, 23) h ORDER BY h`, [id])).rows;
+  const methods = (await db.query(`SELECT p.method, sum(p.amount) AS total FROM payments p JOIN sales s ON s.id=p.sale_id
+    WHERE s.company_id=$1 AND s.status='completed' AND s.created_at >= date_trunc('month', now()) GROUP BY p.method ORDER BY total DESC`, [id])).rows;
+  const recent = hasPermission(req.user, 'sales.view') ? (await db.query(`SELECT s.id, s.total, s.created_at, s.status, c.name AS customer, u.name AS seller,
+      (SELECT count(*) FROM sale_items si WHERE si.sale_id=s.id) AS items FROM sales s LEFT JOIN customers c ON c.id=s.customer_id LEFT JOIN users u ON u.id=s.seller_id
+      WHERE s.company_id=$1 ORDER BY s.id DESC LIMIT 8`, [id])).rows : [];
+  const overdue = canFin ? await one(`SELECT
+    (SELECT count(*) FROM accounts_payable WHERE company_id=$1 AND status='open' AND due_date < CURRENT_DATE) AS payables,
+    (SELECT COALESCE(sum(amount),0) FROM accounts_payable WHERE company_id=$1 AND status='open' AND due_date <= CURRENT_DATE + 3) AS payables_due_soon,
+    (SELECT count(*) FROM accounts_receivable WHERE company_id=$1 AND status='open' AND due_date < CURRENT_DATE) AS receivables`) : null;
   res.json({
+    compare: cmp, hourly, methods, recent, overdue,
     sales, items_sold_month: items.sold,
     ticket_avg: sales.month_count ? round2(sales.month / sales.month_count) : 0,
     estimated_profit_month: canFin ? round2(sales.month_gross_profit - fin.expenses_month) : null,

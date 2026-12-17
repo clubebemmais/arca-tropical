@@ -317,4 +317,19 @@ code.secret { background: #eef3f9; padding: 6px 10px; border-radius: 6px; font-s
 .dash-feed .it { display: flex; gap: 12px; align-items: flex-start; padding: 10px; border-radius: 10px; } .dash-feed .it:hover { background: #f6f9fc; }
 .dash-feed .ic { width: 34px; height: 34px; border-radius: 10px; background: #f0f4f9; display: grid; place-items: center; flex: none; }
 @media (max-width: 1100px) { .dash-top { grid-template-columns: repeat(2, 1fr); } .dash-grid, .dash-grid.two { grid-template-columns: 1fr; } }
-@media (max-width: 560px) { .dash-top { grid-template-columns: 1fr; } .dash-hello { font-size: 1.3rem; } }
+@media (max-width: 560px) {
+  .dash-top { grid-template-columns: 1fr 1fr; gap: 10px; } .dash-hello { font-size: 1.3rem; }
+  .dash-big { padding: 14px 12px 40px; border-radius: 14px; } .dash-big .v { font-size: 1.2rem; } .dash-big .k { font-size: .72rem; } .dash-big .s { font-size: .68rem; } .dash-big .sp { height: 36px; }
+  .dash-mini { grid-template-columns: 1fr 1fr; } .dash-kpi { padding: 10px; } .dash-kpi .ic { width: 32px; height: 32px; } .dash-kpi .v { font-size: .95rem; }
+  .dash-tools { width: 100%; } .dash-tools .btn.lg { flex: 1; justify-content: center; }
+}
+/* dashboard da loja */
+.cash-pill { display: inline-flex; align-items: center; gap: 8px; padding: 9px 14px; border-radius: 999px; font-weight: 700; font-size: .85rem; }
+.cash-pill.on { background: var(--green-soft); color: var(--green-2); } .cash-pill.off { background: var(--amber-soft); color: var(--amber); }
+.cash-pill .dot { width: 9px; height: 9px; border-radius: 50%; background: currentColor; } .cash-pill.on .dot { animation: lpPulse 1.8s infinite; box-shadow: 0 0 0 0 rgba(19,163,110,.6); }
+.dash-big .tr { display: inline-block; padding: 2px 8px; border-radius: 99px; background: rgba(255,255,255,.16); font-weight: 600; }
+.dash-big .tr.up { background: rgba(62,224,154,.25); } .dash-big .tr.down { background: rgba(255,107,107,.28); }
+.dash-stock { padding: 8px 0; } .dash-stock .zero { color: var(--red); font-weight: 700; }
+.fill.low { background: linear-gradient(90deg, #d64545, #f2b134); }
+.dash-ok-in { background: var(--green-soft); color: #0b5a3d; padding: 14px; border-radius: 12px; font-weight: 600; }
+.dash-feed.one { grid-template-columns: 1fr; } .dash-feed .it.click { cursor: pointer; } .dash-feed .it.click:hover { background: #eef6f2; }

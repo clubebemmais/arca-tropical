@@ -4,25 +4,120 @@ const S = { roles: ['owner', 'manager', 'cashier', 'stockist', 'finance', 'selle
 const writable = () => !['suspended', 'pending', 'cancelled', 'ended'].includes(App.state.me?.company?.subscription_status) && App.state.me?.company?.status !== 'suspended';
 const card = (page) => { const b = document.createElement('div'); b.className = 'card'; page.appendChild(b); return b; };
 
+const PAY_COLORS = { cash: '#13a36e', pix: '#5fb4e8', debit: '#1d4373', credit: '#7a5af8', transfer: '#c98a0b', store_credit: '#e8743b' };
+const pctChange = (now, before) => (before > 0 ? ((now - before) / before) * 100 : null);
+const trend = (p, label) => (p == null ? html`<span class="tr">sem base de comparação</span>` : html`<span class="tr ${p >= 0 ? 'up' : 'down'}">${p >= 0 ? '▲' : '▼'} ${fmt.pct(Math.abs(p))} ${label}</span>`);
+
 route('/loja', async () => {
   const page = layout('Dashboard da loja');
   const d = await GET('/store/dashboard');
-  const s = d.sales;
-  mount(page, html`${kpis([
-    { k: 'Vendas do dia', v: fmt.money(s.today), cls: 'green' }, { k: 'Nº de vendas hoje', v: s.today_count }, { k: 'Vendas do mês', v: fmt.money(s.month), cls: 'green' }, { k: 'Ticket médio', v: fmt.money(d.ticket_avg) },
-    { k: 'Produtos vendidos (mês)', v: fmt.num(d.items_sold_month) },
-    ...(d.finance ? [{ k: 'Faturamento (mês)', v: fmt.money(s.month) }, { k: 'Lucro estimado (mês)', v: fmt.money(d.estimated_profit_month), cls: d.estimated_profit_month >= 0 ? 'green' : 'red' }, { k: 'Despesas (mês)', v: fmt.money(d.finance.expenses_month), cls: 'amber' },
-      { k: 'Contas a pagar', v: fmt.money(d.finance.payable), cls: 'red' }, { k: 'Contas a receber', v: fmt.money(d.finance.receivable) }] : []),
-    { k: 'Estoque baixo', v: d.low_stock.length, cls: d.low_stock.length ? 'red' : '' },
-    { k: 'Situação do caixa', v: d.open_cash.length ? `Aberto (${d.open_cash.length})` : 'Fechado', cls: d.open_cash.length ? 'green' : 'amber' }])}
-    <div class="grid2">${chartCard('daily', 'Vendas dos últimos 30 dias')}
-    <div class="card"><h3>Produtos mais vendidos (mês)</h3><div id="top"></div></div>
-    <div class="card"><h3>Desempenho dos vendedores (mês)</h3><div id="sel"></div></div>
-    <div class="card"><h3>Produtos com estoque baixo</h3><div id="low"></div></div></div>`);
-  chart($('#daily'), 'bar', d.daily.map((x) => fmt.date(x.day).slice(0, 5)), [{ label: 'Vendas', data: d.daily.map((x) => x.total) }], { money: true });
-  dataTable($('#top'), { rows: d.top_products, search: false, columns: [{ key: 'name', label: 'Produto' }, { key: 'qty', label: 'Qtd', num: true, fmt: fmt.num }, { key: 'total', label: 'Total', num: true, fmt: fmt.money }] });
-  dataTable($('#sel'), { rows: d.sellers, search: false, columns: [{ key: 'name', label: 'Vendedor' }, { key: 'sales', label: 'Vendas', num: true }, { key: 'total', label: 'Total', num: true, fmt: fmt.money }] });
-  dataTable($('#low'), { rows: d.low_stock, search: false, empty: 'Nenhum produto abaixo do mínimo.', columns: [{ key: 'name', label: 'Produto' }, { key: 'quantity', label: 'Estoque', num: true, fmt: fmt.num }, { key: 'min_stock', label: 'Mínimo', num: true, fmt: fmt.num }] });
+  const s = d.sales, me = App.state.me;
+  const hour = new Date().getHours();
+  const hello = hour < 12 ? 'Bom dia' : hour < 18 ? 'Boa tarde' : 'Boa noite';
+  const dayTxt = (() => { const t = new Date().toLocaleDateString('pt-BR', { weekday: 'long', day: '2-digit', month: 'long' }); return t[0].toUpperCase() + t.slice(1); })();
+  const cashOpen = d.open_cash.length > 0;
+  const fin = d.finance;
+  const alerts = [
+    !writable() && ['red', '⛔', 'Assinatura inativa: o sistema está em modo somente leitura', '/loja/assinatura', 'Regularizar', me.user.role === 'owner'],
+    can('sales.create') && !cashOpen && writable() && ['amber', '🔐', 'O caixa está fechado', '/loja/pdv', 'Abrir caixa', true],
+    d.low_stock.length > 0 && ['red', '📦', `${d.low_stock.length} produto(s) com estoque baixo`, '/loja/produtos?low=true', 'Ver produtos', true],
+    d.overdue?.payables > 0 && ['red', '💳', `${d.overdue.payables} conta(s) a pagar vencida(s)`, '/loja/financeiro', 'Ver contas', true],
+    d.overdue?.receivables > 0 && ['amber', '🧾', `${d.overdue.receivables} recebimento(s) de clientes em atraso`, '/loja/financeiro', 'Cobrar', true],
+    d.overdue?.payables_due_soon > 0 && ['blue', '📅', `${fmt.money(d.overdue.payables_due_soon)} em contas vencendo nos próximos 3 dias`, '/loja/financeiro', 'Ver', true],
+  ].filter((a) => a && a[5] !== false);
+
+  const big = [
+    ['Vendas hoje', s.today, 'money', trend(pctChange(s.today, d.compare.yesterday), 'vs ontem'), 'g2', d.hourly.map((x) => x.total)],
+    ['Vendas do mês', s.month, 'money', trend(pctChange(s.month, d.compare.last_month_to_date), 'vs mês passado'), 'g1', d.daily.map((x) => x.total)],
+    ['Ticket médio', d.ticket_avg, 'money', html`<span class="tr">${s.month_count} venda(s) no mês</span>`, 'g3', d.daily.map((x) => x.total)],
+    fin ? ['Lucro estimado do mês', d.estimated_profit_month, 'money', html`<span class="tr">despesas ${fmt.money(fin.expenses_month)}</span>`, 'g4', d.daily.map((x) => x.total)]
+      : ['Itens vendidos no mês', d.items_sold_month, 'int', html`<span class="tr">${s.today_count} venda(s) hoje</span>`, 'g4', d.daily.map((x) => x.total)],
+  ];
+
+  mount(page, html`<div class="dash">
+    <div class="dash-hero"><div><div class="dash-hello">${hello}, ${me.user.name.split(' ')[0]} 👋</div>
+      <div class="dash-sub">${dayTxt} · ${d.company.name} · plano ${d.company.plan || '—'}</div></div>
+      <div class="dash-tools">
+        <span class="cash-pill ${cashOpen ? 'on' : 'off'}"><span class="dot"></span>${cashOpen ? `Caixa aberto${d.open_cash.length > 1 ? ` (${d.open_cash.length})` : ''}` : 'Caixa fechado'}</span>
+        ${can('products.edit') && writable() ? html`<button class="btn ghost" id="qprod">${icon('plus')} Produto</button>` : ''}
+        ${can('sales.create') && writable() ? html`<a class="btn green lg" href="#/loja/pdv">${icon('cart')} Abrir PDV</a>` : ''}
+        <button class="iconbtn dash-ref" id="ref" title="Atualizar">${icon('repeat')}</button></div></div>
+
+    <div class="dash-top">${big.map(([k, v, t, sub, cls], i) => html`<div class="dash-big ${cls}"><div class="k">${k}</div><div class="v" data-v="${v ?? 0}" data-t="${t}">0</div><div class="s">${sub}</div><div class="sp"><canvas id="sp${i}"></canvas></div></div>`)}</div>
+
+    ${alerts.length ? html`<div class="dash-card dash-alerts"><div class="dash-h"><h3>Precisa da sua atenção</h3><span class="badge red">${alerts.length}</span></div>
+      ${alerts.map(([col, ic, txt, href, cta]) => html`<a class="dash-alert ${col}" href="#${href}"><span class="ic">${ic}</span><span class="t">${txt}</span><span class="cta">${cta} →</span></a>`)}</div>`
+      : html`<div class="dash-card dash-ok">✅ Tudo em dia na loja. Boas vendas!</div>`}
+
+    <div class="dash-grid">
+      <div class="dash-card"><div class="dash-h"><h3>Vendas</h3><div class="seg sm" id="tabs"><button data-t="h" class="on">Hoje por hora</button><button data-t="7">7 dias</button><button data-t="30">30 dias</button></div></div>
+        <div class="dash-chart"><canvas id="main"></canvas></div></div>
+      <div class="dash-card"><div class="dash-h"><h3>Formas de pagamento</h3><span class="small muted">no mês</span></div>
+        ${d.methods.length ? html`<div class="dash-donut"><canvas id="donut"></canvas><div class="center"><b id="donutTot">${fmt.money(d.methods.reduce((t, m) => t + Number(m.total), 0))}</b><span>recebido</span></div></div><div class="dash-legend">${d.methods.map((m) => html`<a><i style="background:${PAY_COLORS[m.method] || '#999'}"></i>${PAY_NAMES[m.method] || m.method}<b>${fmt.money(m.total)}</b></a>`)}</div>`
+          : html`<div class="empty">Nenhuma venda no mês ainda.</div>`}</div>
+    </div>
+
+    ${fin ? html`<div class="dash-mini">
+      ${[['Faturamento do mês', fmt.money(s.month), 'green', '/loja/relatorios?r=sales', '💰'], ['Contas a pagar', fmt.money(fin.payable), 'red', '/loja/financeiro', '💳'], ['Contas a receber', fmt.money(fin.receivable), 'blue', '/loja/financeiro', '🧾'],
+        ['Despesas do mês', fmt.money(fin.expenses_month), 'amber', '/loja/financeiro', '📉'], ['Itens vendidos no mês', fmt.num(d.items_sold_month), 'blue', '/loja/relatorios?r=products', '📦']]
+        .map(([k, v, col, href, ic]) => html`<a class="dash-kpi ${col}" href="#${href}"><span class="ic">${ic}</span><div><div class="k">${k}</div><div class="v">${v}</div></div></a>`)}</div>` : ''}
+
+    <div class="dash-grid two">
+      <div class="dash-card"><div class="dash-h"><h3>🏆 Produtos mais vendidos</h3><span class="small muted">no mês</span></div><div id="top"></div></div>
+      <div class="dash-card"><div class="dash-h"><h3>👥 Desempenho dos vendedores</h3><span class="small muted">no mês</span></div><div id="sel"></div></div>
+    </div>
+    <div class="dash-grid two">
+      <div class="dash-card"><div class="dash-h"><h3>⚠️ Estoque baixo</h3>${d.low_stock.length ? html`<a href="#/loja/estoque" class="small">ir para o estoque</a>` : ''}</div><div id="low"></div></div>
+      <div class="dash-card"><div class="dash-h"><h3>🧾 Últimas vendas</h3>${can('sales.view') ? html`<a href="#/loja/vendas" class="small">ver todas</a>` : ''}</div><div class="dash-feed one" id="recent"></div></div>
+    </div>
+  </div>`);
+
+  // contadores e mini graficos
+  $$('.dash-big .v').forEach((el) => countUp(el, Number(el.dataset.v), el.dataset.t === 'money' ? fmt.money : (x) => Math.round(x).toLocaleString('pt-BR')));
+  ['#7fe0b8', '#13a36e', '#5fb4e8', '#ffd166'].forEach((col, i) => spark($('#sp' + i), big[i][5].map(Number), col));
+
+  // grafico principal
+  let main;
+  const draw = (k) => {
+    if (!window.Chart) return; if (main) main.destroy();
+    let labels, data;
+    if (k === 'h') { labels = d.hourly.map((x) => `${x.hour}h`); data = d.hourly.map((x) => Number(x.total)); }
+    else { const arr = d.daily.slice(-Number(k)); labels = arr.map((x) => fmt.date(x.day).slice(0, 5)); data = arr.map((x) => Number(x.total)); }
+    const g = $('#main').getContext('2d').createLinearGradient(0, 0, 0, 320); g.addColorStop(0, '#13a36e'); g.addColorStop(1, '#1d437333');
+    main = new Chart($('#main'), { type: 'bar', data: { labels, datasets: [{ label: 'Vendas', data, backgroundColor: g, borderRadius: 7, maxBarThickness: 38 }] },
+      options: { responsive: true, maintainAspectRatio: false, interaction: { mode: 'index', intersect: false }, plugins: { legend: { display: false }, tooltip: { backgroundColor: '#0b2545', padding: 12, cornerRadius: 10, callbacks: { label: (c) => ' ' + fmt.money(c.parsed.y) } } },
+        scales: { y: { beginAtZero: true, grid: { color: '#eef2f7' }, border: { display: false }, ticks: { callback: (v) => 'R$ ' + Number(v).toLocaleString('pt-BR') } }, x: { grid: { display: false }, border: { display: false } } } } });
+    App.charts.push(main);
+  };
+  draw('h');
+  $$('#tabs button').forEach((b) => b.onclick = () => { $$('#tabs button').forEach((x) => x.classList.remove('on')); b.classList.add('on'); draw(b.dataset.t); });
+
+  // formas de pagamento
+  if (window.Chart && d.methods.length) {
+    App.charts.push(new Chart($('#donut'), { type: 'doughnut', data: { labels: d.methods.map((m) => PAY_NAMES[m.method] || m.method), datasets: [{ data: d.methods.map((m) => Number(m.total)), backgroundColor: d.methods.map((m) => PAY_COLORS[m.method] || '#999'), borderColor: '#fff', borderWidth: 3, hoverOffset: 10 }] },
+      options: { cutout: '72%', responsive: true, maintainAspectRatio: false, plugins: { legend: { display: false }, tooltip: { backgroundColor: '#0b2545', padding: 10, cornerRadius: 10, callbacks: { label: (c) => ' ' + fmt.money(c.parsed) } } } } }));
+  }
+
+  // rankings
+  const bars = (el, rows, nameK, valK, sub, empty) => {
+    const max = Math.max(1, ...rows.map((r) => Number(r[valK])));
+    mount(el, rows.length ? rows.slice(0, 6).map((r, i) => html`<div class="dash-bar"><span class="pos">${i + 1}</span><div class="grow"><div class="row space"><b>${r[nameK]}</b><span class="small muted">${sub(r)}</span></div><div class="track"><div class="fill" style="--w:${Math.max(4, Number(r[valK]) / max * 100)}%"></div></div></div></div>`) : html`<div class="empty">${empty}</div>`);
+  };
+  bars($('#top'), d.top_products, 'name', 'total', (r) => `${fmt.num(r.qty)} un · ${fmt.money(r.total)}`, 'As vendas do mês aparecerão aqui.');
+  bars($('#sel'), d.sellers, 'name', 'total', (r) => `${r.sales} venda(s) · ${fmt.money(r.total)}`, 'Nenhuma venda no mês ainda.');
+
+  // estoque baixo
+  mount($('#low'), d.low_stock.length ? d.low_stock.map((p) => { const pct = p.min_stock > 0 ? Math.min(100, (Number(p.quantity) / Number(p.min_stock)) * 100) : 0; return html`<div class="dash-stock"><div class="row space"><b>${p.name}</b><span class="small ${Number(p.quantity) <= 0 ? 'zero' : ''}">${fmt.num(p.quantity)} de mín. ${fmt.num(p.min_stock)}</span></div><div class="track"><div class="fill low" style="--w:${Math.max(3, pct)}%"></div></div></div>`; })
+    : html`<div class="dash-ok-in">✅ Nenhum produto abaixo do mínimo.</div>`);
+
+  // ultimas vendas
+  mount($('#recent'), d.recent.length ? d.recent.map((v) => html`<div class="it click" data-sale="${v.id}"><span class="ic">${v.status === 'completed' ? '🧾' : '↩️'}</span><div class="grow"><div class="row space"><b>Venda #${v.id}</b><b>${fmt.money(v.total)}</b></div><div class="small muted">${v.items} item(ns) · ${v.customer || 'Consumidor'} · ${v.seller || '—'} · ${ago(v.created_at)}${v.status !== 'completed' ? ' · ' + STATUS[v.status][0] : ''}</div></div></div>`)
+    : html`<div class="empty">${can('sales.view') ? 'Nenhuma venda ainda. Abra o PDV para começar!' : 'Sem permissão para ver vendas.'}</div>`);
+  $$('[data-sale]').forEach((el) => el.onclick = () => guard(() => showSale(el.dataset.sale)));
+
+  setTimeout(() => $$('.dash .fill').forEach((f) => f.classList.add('go')), 50);
+  $('#ref').onclick = () => renderRoute();
+  const qp = $('#qprod'); if (qp) qp.onclick = () => guard(() => productForm());
 }, S);
 
 // ---------------- PRODUTOS ----------------
