@@ -3,34 +3,136 @@
 const M = { roles: ['admin'], auth: true };
 const opts = (list, v = 'id', l = 'name') => list.map((x) => [x[v], x[l]]);
 
+const ACTION_LABELS = {
+  'company.created': ['Nova empresa cadastrada', '🏪'], 'subscription.payment_confirmed': ['Pagamento confirmado', '💰'], 'subscription.overdue': ['Assinatura em atraso', '⏰'],
+  'subscription.suspended': ['Acesso suspenso', '⛔'], 'company.cancelled': ['Assinatura cancelada', '✖️'], 'company.blocked': ['Empresa bloqueada', '🔒'], 'company.active': ['Empresa ativada', '✅'],
+  'reseller.created': ['Novo revendedor', '🤝'], 'withdrawal.requested': ['Saque solicitado', '🏦'], 'withdrawal.paid': ['Saque pago', '🏦'], 'backup.manual': ['Backup manual', '🗄️'],
+  'plan.created': ['Plano criado', '📦'], 'plan.updated': ['Plano alterado', '📦'], 'integrations.updated': ['Integrações alteradas', '⚙️'], 'user.password_changed': ['Senha alterada', '🔑'],
+  'sale.created': ['Venda registrada', '🧾'], 'sale.cancelled': ['Venda cancelada', '↩️'], 'sale.returned': ['Devolução registrada', '↩️'], 'cash.opened': ['Caixa aberto', '🔓'], 'cash.closed': ['Caixa fechado', '🔐'],
+  'cash.withdrawal': ['Sangria de caixa', '💸'], 'cash.supply': ['Suprimento de caixa', '💵'], 'customer.created': ['Cliente cadastrado', '🙋'], 'stock.in': ['Entrada de estoque', '📥'], 'stock.out': ['Saída de estoque', '📤'],
+  'stock.inventory': ['Inventário', '📋'], 'stock.transfer': ['Transferência de estoque', '🔀'], 'purchase.created': ['Compra registrada', '🛒'], 'purchase.received': ['Mercadoria recebida', '📦'],
+  'subscription.renew': ['Renovação gerada', '🔁'], 'subscription.expiring': ['Assinatura a vencer', '📅'], 'backup.company': ['Backup de empresa', '🗄️'], 'backup.verified': ['Backup verificado', '🗄️'],
+  'company.updated': ['Cadastro atualizado', '✏️'], 'company.suspended': ['Empresa suspensa', '⛔'], 'company.exported': ['Dados exportados', '📤'], 'subscription.plan_changed': ['Plano alterado', '🔄'],
+  'user.2fa_enabled': ['2FA ativado', '🛡️'], 'user.password_reset': ['Senha redefinida', '🔑'], 'product.updated': ['Produto alterado', '✏️'], 'payable.paid': ['Conta paga', '💳'], 'receivable.received': ['Recebimento', '💰'], 'product.created': ['Produto cadastrado', '📦'], 'staff.created': ['Funcionário criado', '👤'], 'subscription.checkout_link': ['Link de pagamento gerado', '🔗'],
+};
+const actionLabel = (a) => ACTION_LABELS[a] || [a.split('.').pop().replace(/_/g, ' ').replace(/^./, (x) => x.toUpperCase()), '•'];
+const ago = (d) => { const s = Math.max(1, Math.round((Date.now() - new Date(d)) / 1000)); if (s < 60) return 'agora'; const m = Math.round(s / 60); if (m < 60) return `há ${m} min`; const h = Math.round(m / 60); if (h < 24) return `há ${h} h`; return fmt.date(d); };
+function countUp(el, to, f) { const t0 = performance.now(); const run = (t) => { const k = Math.min(1, (t - t0) / 900); el.textContent = f(to * (1 - Math.pow(1 - k, 3))); if (k < 1) requestAnimationFrame(run); else el.textContent = f(to); }; requestAnimationFrame(run); }
+function spark(canvas, data, color) {
+  if (!window.Chart || !canvas) return;
+  if (data.length < 2) data = [0, ...(data.length ? data : [0])];
+  const g = canvas.getContext('2d').createLinearGradient(0, 0, 0, 60); g.addColorStop(0, color + '66'); g.addColorStop(1, color + '00');
+  App.charts.push(new Chart(canvas, { type: 'line', data: { labels: data.map((_, i) => i), datasets: [{ data, borderColor: color, backgroundColor: g, fill: true, tension: .4, pointRadius: 0, borderWidth: 2 }] },
+    options: { responsive: true, maintainAspectRatio: false, plugins: { legend: { display: false }, tooltip: { enabled: false } }, scales: { x: { display: false }, y: { display: false, beginAtZero: true } }, animation: { duration: 900 } } }));
+}
+
 route('/master', async (q) => {
   const page = layout('Dashboard administrativo');
-  const from = q.from || daysAgo(365), to = q.to || today();
+  const presets = [['7d', 'Últimos 7 dias', 7], ['30d', '30 dias', 30], ['90d', '90 dias', 90], ['12m', '12 meses', 365]];
+  const range = q.range || (q.from ? 'custom' : '12m');
+  const days = (presets.find((p) => p[0] === range) || [])[2];
+  const from = q.from || daysAgo(days || 365), to = q.to || today();
   const d = await GET('/master/dashboard' + qs({ from, to }));
-  const c = d.counts;
-  mount(page, html`<div class="toolbar"><label class="f">De<input type="date" id="from" value="${from}"></label><label class="f">Até<input type="date" id="to" value="${to}"></label>
-    <button class="btn ghost" id="apply" style="align-self:flex-end">Aplicar período</button></div>
-    <h3>Clientes e plataforma</h3>${kpis([
-    { k: 'Empresas cadastradas', v: c.companies }, { k: 'Lojas cadastradas', v: c.branches }, { k: 'Clientes ativos', v: c.active, cls: 'green' }, { k: 'Pendentes', v: c.pending, cls: 'amber' },
-    { k: 'Em atraso', v: c.overdue, cls: 'red' }, { k: 'Bloqueados/suspensos', v: c.blocked, cls: 'red' }, { k: 'Cancelados', v: c.cancelled }, { k: 'Usuários', v: c.users },
-    { k: 'Revendedores', v: `${c.resellers} (${c.resellers_active} ativos)` }, { k: 'Revendedores suspensos', v: c.resellers_suspended },
-    { k: 'Assinaturas vigentes', v: c.subs_current, cls: 'green' }, { k: 'Próximas do vencimento', v: c.subs_expiring, cls: 'amber' }, { k: 'Vencidas', v: c.subs_expired, cls: 'red' }])}
-    <h3>Receita</h3>${kpis([
-    { k: 'Faturamento hoje', v: fmt.money(d.revenue.day), cls: 'green' }, { k: 'Semana', v: fmt.money(d.revenue.week) }, { k: 'Mês', v: fmt.money(d.revenue.month) }, { k: 'Ano', v: fmt.money(d.revenue.year) },
-    { k: 'MRR', v: fmt.money(d.mrr), cls: 'green' }, { k: 'ARR', v: fmt.money(d.arr) }, { k: 'Comissões pendentes', v: fmt.money(d.commissions.pending), cls: 'amber' }, { k: 'Comissões pagas', v: fmt.money(d.commissions.paid) },
-    { k: 'Inadimplência', v: fmt.money(d.delinquency), cls: 'red' }, { k: 'Cancelamento (30 dias)', v: fmt.pct(d.churn_rate) },
-    { k: 'Novos clientes no mês', v: `${d.growth.this_month}${d.growth.pct != null ? ` (${d.growth.pct > 0 ? '+' : ''}${fmt.pct(d.growth.pct)})` : ''}` }])}
-    <div class="grid2">${chartCard('c1', 'Crescimento de assinantes')}${chartCard('c2', 'Faturamento mensal')}${chartCard('c3', 'Novas empresas')}${chartCard('c4', 'Cancelamentos')}
-    ${chartCard('c5', 'Assinaturas por plano')}${chartCard('c6', 'Desempenho dos revendedores')}${chartCard('c7', 'Evolução das comissões')}</div>`);
-  $('#apply').onclick = () => go('/master' + qs({ from: $('#from').value, to: $('#to').value }));
-  const ch = d.charts, L = (a) => a.map((x) => x.month), V = (a, k = 'total') => a.map((x) => Number(x[k]));
-  chart($('#c1'), 'line', L(ch.subscribers), [{ label: 'Assinantes', data: V(ch.subscribers) }]);
-  chart($('#c2'), 'bar', L(ch.revenue_by_month), [{ label: 'Faturamento', data: V(ch.revenue_by_month) }], { money: true });
-  chart($('#c3'), 'bar', L(ch.new_companies), [{ label: 'Novas empresas', data: V(ch.new_companies) }]);
-  chart($('#c4'), 'bar', L(ch.cancellations), [{ label: 'Cancelamentos', data: V(ch.cancellations), backgroundColor: '#d64545' }]);
-  chart($('#c5'), 'doughnut', ch.sales_by_plan.map((x) => x.plan), [{ data: V(ch.sales_by_plan) }]);
-  chart($('#c6'), 'bar', ch.resellers.map((x) => x.name), [{ label: 'Clientes', data: V(ch.resellers, 'clients') }, { label: 'Comissões (R$)', data: V(ch.resellers, 'commissions') }]);
-  chart($('#c7'), 'line', L(ch.commissions_by_month), [{ label: 'Comissões', data: V(ch.commissions_by_month) }], { money: true });
+  const c = d.counts, ch = d.charts, at = d.attention;
+  const hour = new Date().getHours();
+  const hello = hour < 12 ? 'Bom dia' : hour < 18 ? 'Boa tarde' : 'Boa noite';
+  const L = (a) => a.map((x) => { const [y, m] = x.month.split('-'); return ['jan', 'fev', 'mar', 'abr', 'mai', 'jun', 'jul', 'ago', 'set', 'out', 'nov', 'dez'][m - 1] + '/' + y.slice(2); });
+  const V = (a, k = 'total') => a.map((x) => Number(x[k]));
+  const growthTxt = d.growth.pct == null ? 'primeiro mês' : `${d.growth.pct >= 0 ? '▲' : '▼'} ${fmt.pct(Math.abs(d.growth.pct))} vs mês anterior`;
+
+  const alerts = [
+    at.payments_overdue > 0 && ['red', '⏰', `${at.payments_overdue} cobrança(s) vencida(s) sem pagamento`, '/master/pagamentos?status=pending', 'Ver cobranças'],
+    at.withdrawals_open > 0 && ['amber', '🏦', `${at.withdrawals_open} saque(s) aguardando você · ${fmt.money(at.withdrawals_amount)}`, '/master/saques', 'Analisar'],
+    c.subs_expiring > 0 && ['amber', '📅', `${c.subs_expiring} assinatura(s) próximas do vencimento`, '/master/assinaturas?status=expiring', 'Ver'],
+    at.companies_pending > 0 && ['blue', '🕓', `${at.companies_pending} cliente(s) aguardando o 1º pagamento`, '/master/empresas?status=pending', 'Ver'],
+    at.support_unread > 0 && ['blue', '💬', `${at.support_unread} mensagem(ns) de suporte não lida(s)`, '/master/suporte', 'Abrir'],
+    at.backup_status === 'failed' ? ['red', '🗄️', 'O último backup falhou', '/master/backup', 'Verificar'] : !at.backup_at ? ['amber', '🗄️', 'Nenhum backup verificado ainda', '/master/backup', 'Fazer backup'] : null,
+  ].filter(Boolean);
+
+  mount(page, html`<div class="dash">
+    <div class="dash-hero"><div><div class="dash-hello">${hello}, ${App.state.me.user.name.split(' ')[0]} 👋</div>
+      <div class="dash-sub">${(() => { const t = new Date().toLocaleDateString('pt-BR', { weekday: 'long', day: '2-digit', month: 'long', year: 'numeric' }); return t[0].toUpperCase() + t.slice(1); })()} · atualizado às <span id="upd">${new Date().toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' })}</span></div></div>
+      <div class="dash-tools"><div class="seg">${presets.map(([k, l]) => html`<button data-r="${k}" class="${range === k ? 'on' : ''}">${l}</button>`)}<button data-r="custom" class="${range === 'custom' ? 'on' : ''}">Período…</button></div>
+        <button class="btn green" id="newc">${icon('plus')} Novo cliente</button><button class="iconbtn dash-ref" id="ref" title="Atualizar">${icon('repeat')}</button></div></div>
+    <div class="dash-custom ${range === 'custom' ? '' : 'hidden'}" id="custom"><input type="date" id="from" value="${from}"><span>até</span><input type="date" id="to" value="${to}"><button class="btn ghost sm" id="apply">Aplicar</button></div>
+
+    <div class="dash-top">
+      ${[['MRR · receita recorrente', d.mrr, 'money', `ARR ${fmt.money(d.arr)}`, 'g1', V(ch.revenue_by_month)],
+        ['Faturamento do mês', d.revenue.month, 'money', `Hoje ${fmt.money(d.revenue.day)} · Semana ${fmt.money(d.revenue.week)}`, 'g2', V(ch.revenue_by_month)],
+        ['Clientes ativos', c.active, 'int', `${c.companies} empresas · ${c.branches} lojas`, 'g3', V(ch.subscribers)],
+        ['Novos clientes no mês', d.growth.this_month, 'int', growthTxt, 'g4', V(ch.new_companies)]].map(([k, v, t, sub, cls, data], i) => html`
+        <div class="dash-big ${cls}"><div class="k">${k}</div><div class="v" data-v="${v}" data-t="${t}">0</div><div class="s">${sub}</div><div class="sp"><canvas id="sp${i}"></canvas></div></div>`)}
+    </div>
+
+    ${alerts.length ? html`<div class="dash-card dash-alerts"><div class="dash-h"><h3>Precisa da sua atenção</h3><span class="badge red">${alerts.length}</span></div>
+      ${alerts.map(([col, ic, txt, href, cta]) => html`<a class="dash-alert ${col}" href="#${href}"><span class="ic">${ic}</span><span class="t">${txt}</span><span class="cta">${cta} →</span></a>`)}</div>`
+      : html`<div class="dash-card dash-ok">✅ Tudo em dia: nenhuma pendência no momento.</div>`}
+
+    <div class="dash-grid">
+      <div class="dash-card dash-main"><div class="dash-h"><h3>Evolução</h3><div class="seg sm" id="tabs">
+        ${[['rev', 'Faturamento'], ['sub', 'Assinantes'], ['new', 'Novas empresas'], ['can', 'Cancelamentos'], ['com', 'Comissões']].map(([k, l], i) => html`<button data-t="${k}" class="${i === 0 ? 'on' : ''}">${l}</button>`)}</div></div>
+        <div class="dash-chart"><canvas id="main"></canvas></div></div>
+      <div class="dash-card"><div class="dash-h"><h3>Clientes por situação</h3></div><div class="dash-donut"><canvas id="donut"></canvas><div class="center"><b>${c.companies}</b><span>empresas</span></div></div>
+        <div class="dash-legend" id="legend"></div></div>
+    </div>
+
+    <div class="dash-mini">
+      ${[['Lojas cadastradas', c.branches, 'blue', '/master/empresas', '🏬'], ['Pendentes', c.pending, 'amber', '/master/empresas?status=pending', '🕓'], ['Em atraso', c.overdue, 'red', '/master/empresas?status=overdue', '⏰'], ['Bloqueados/suspensos', c.blocked, 'red', '/master/empresas?status=suspended', '⛔'],
+        ['Cancelados', c.cancelled, 'gray', '/master/empresas?status=cancelled', '✖️'], ['Assinaturas vigentes', c.subs_current, 'green', '/master/assinaturas?status=active', '🔁'], ['Próx. do vencimento', c.subs_expiring, 'amber', '/master/assinaturas?status=expiring', '📅'],
+        ['Vencidas', c.subs_expired, 'red', '/master/assinaturas?status=overdue', '📉'], ['Usuários', c.users, 'blue', '/master/usuarios', '👥'], ['Revendedores ativos', `${c.resellers_active}/${c.resellers}`, 'blue', '/master/revendedores', '🤝'],
+        ['Comissões pendentes', fmt.money(d.commissions.pending), 'amber', '/master/comissoes', '⏳'], ['Comissões pagas', fmt.money(d.commissions.paid), 'green', '/master/comissoes', '✔️'], ['Inadimplência', fmt.money(d.delinquency), 'red', '/master/pagamentos?status=pending', '⚠️'],
+        ['Cancelamento 30 dias', fmt.pct(d.churn_rate), 'gray', '/master/auditoria?action=company.cancelled', '📊'], ['Faturamento no ano', fmt.money(d.revenue.year), 'green', '/master/pagamentos?status=confirmed', '🏆']]
+        .map(([k, v, col, href, ic]) => html`<a class="dash-kpi ${col}" href="#${href}"><span class="ic">${ic}</span><div><div class="k">${k}</div><div class="v">${v}</div></div></a>`)}
+    </div>
+
+    <div class="dash-grid two">
+      <div class="dash-card"><div class="dash-h"><h3>Desempenho dos revendedores</h3><a href="#/master/revendedores" class="small">ver todos</a></div><div id="rank"></div></div>
+      <div class="dash-card"><div class="dash-h"><h3>Vendas por plano</h3></div><div class="dash-plans" id="plans"></div></div>
+    </div>
+    <div class="dash-card"><div class="dash-h"><h3>Atividade recente</h3><a href="#/master/auditoria" class="small">auditoria completa</a></div>
+      <div class="dash-feed">${d.recent.length ? d.recent.map((r) => { const [t, ic] = actionLabel(r.action); return html`<div class="it"><span class="ic">${ic}</span><div><b>${t}</b>${r.company ? html` · ${r.company}` : ''}<div class="small muted">${r.user_name || 'Sistema'} · ${ago(r.created_at)}</div></div></div>`; }) : html`<div class="muted">Nenhuma atividade ainda.</div>`}</div></div>
+  </div>`);
+
+  // contadores e mini graficos
+  $$('.dash-big .v').forEach((el) => countUp(el, Number(el.dataset.v), el.dataset.t === 'money' ? fmt.money : (x) => Math.round(x).toLocaleString('pt-BR')));
+  [['#13a36e'], ['#5fb4e8'], ['#7fe0b8'], ['#ffd166']].forEach(([col], i) => spark($('#sp' + i), [V(ch.revenue_by_month), V(ch.revenue_by_month), V(ch.subscribers), V(ch.new_companies)][i], col));
+
+  // grafico principal com abas
+  let main;
+  const series = { rev: ['Faturamento', ch.revenue_by_month, true, 'bar'], sub: ['Assinantes', ch.subscribers, false, 'line'], new: ['Novas empresas', ch.new_companies, false, 'bar'], can: ['Cancelamentos', ch.cancellations, false, 'bar'], com: ['Comissões', ch.commissions_by_month, true, 'line'] };
+  const draw = (k) => {
+    if (!window.Chart) return; if (main) main.destroy();
+    const [label, data, money, type] = series[k];
+    const ctx = $('#main').getContext('2d'); const g = ctx.createLinearGradient(0, 0, 0, 320); g.addColorStop(0, k === 'can' ? '#d64545' : '#13a36e'); g.addColorStop(1, k === 'can' ? '#d6454533' : '#1d437333');
+    main = new Chart($('#main'), { type, data: { labels: L(data), datasets: [{ label, data: V(data), backgroundColor: type === 'line' ? (k === 'com' ? '#c98a0b22' : '#13a36e22') : g, borderColor: k === 'com' ? '#c98a0b' : k === 'can' ? '#d64545' : '#13a36e', borderWidth: type === 'line' ? 3 : 0, borderRadius: 8, fill: true, tension: .35, pointRadius: 4, pointBackgroundColor: '#fff', maxBarThickness: 46 }] },
+      options: { responsive: true, maintainAspectRatio: false, interaction: { mode: 'index', intersect: false }, plugins: { legend: { display: false }, tooltip: { backgroundColor: '#0b2545', padding: 12, cornerRadius: 10, callbacks: { label: (c2) => ' ' + (money ? fmt.money(c2.parsed.y) : c2.parsed.y.toLocaleString('pt-BR')) } } },
+        scales: { y: { beginAtZero: true, grid: { color: '#eef2f7' }, border: { display: false }, ticks: { callback: (v) => (money ? 'R$ ' + Number(v).toLocaleString('pt-BR') : v), precision: 0 } }, x: { grid: { display: false }, border: { display: false } } } } });
+    App.charts.push(main);
+  };
+  draw('rev');
+  $$('#tabs button').forEach((b) => b.onclick = () => { $$('#tabs button').forEach((x) => x.classList.remove('on')); b.classList.add('on'); draw(b.dataset.t); });
+
+  // rosca clicavel
+  const parts = [['Ativos', c.active, '#13a36e', 'active'], ['Pendentes', c.pending, '#f2b134', 'pending'], ['Em atraso', c.overdue, '#e8743b', 'overdue'], ['Bloq./suspensos', c.blocked, '#d64545', 'suspended'], ['Cancelados', c.cancelled, '#a0aec0', 'cancelled']];
+  if (window.Chart) {
+    const dn = new Chart($('#donut'), { type: 'doughnut', data: { labels: parts.map((p) => p[0]), datasets: [{ data: parts.map((p) => p[1]), backgroundColor: parts.map((p) => p[2]), borderColor: '#fff', borderWidth: 3, hoverOffset: 10 }] },
+      options: { cutout: '72%', responsive: true, maintainAspectRatio: false, plugins: { legend: { display: false }, tooltip: { backgroundColor: '#0b2545', padding: 10, cornerRadius: 10 } }, onClick: (_e, els) => { if (els[0]) go('/master/empresas?status=' + parts[els[0].index][3]); }, onHover: (e, els) => { e.native.target.style.cursor = els.length ? 'pointer' : 'default'; } } });
+    App.charts.push(dn);
+  }
+  mount($('#legend'), parts.map(([l, v, col, st]) => html`<a href="#/master/empresas?status=${st}"><i style="background:${col}"></i>${l}<b>${v}</b></a>`));
+
+  // ranking de revendedores
+  const maxR = Math.max(1, ...ch.resellers.map((r) => Number(r.commissions)));
+  mount($('#rank'), ch.resellers.length ? ch.resellers.slice(0, 6).map((r, i) => html`<div class="dash-bar"><span class="pos">${i + 1}</span><div class="grow"><div class="row space"><b>${r.name}</b><span class="small muted">${r.clients} cliente(s) · ${fmt.money(r.commissions)}</span></div><div class="track"><div class="fill" style="--w:${Math.max(4, (Number(r.commissions) / maxR) * 100)}%"></div></div></div></div>`) : html`<div class="muted">Nenhum revendedor ainda. <a href="#/master/revendedores">Cadastrar</a></div>`);
+  const totP = Math.max(1, ch.sales_by_plan.reduce((t, p) => t + Number(p.total), 0));
+  mount($('#plans'), ch.sales_by_plan.map((p, i) => html`<div class="dash-plan"><div class="row space"><b>${p.plan}</b><span>${p.total} assinatura(s) · ${fmt.pct(Number(p.total) / totP * 100)}</span></div><div class="track"><div class="fill c${i}" style="--w:${Math.max(3, Number(p.total) / totP * 100)}%"></div></div></div>`));
+  setTimeout(() => $$('.dash .fill').forEach((f) => f.classList.add('go')), 50);
+
+  // filtros e acoes
+  $$('.dash-tools .seg button').forEach((b) => b.onclick = () => { if (b.dataset.r === 'custom') { $('#custom').classList.toggle('hidden'); return; } go('/master' + qs({ range: b.dataset.r })); });
+  $('#apply').onclick = () => go('/master' + qs({ range: 'custom', from: $('#from').value, to: $('#to').value }));
+  $('#ref').onclick = () => renderRoute();
+  $('#newc').onclick = () => guard(newCompany);
 }, M);
 
 // ---------------- EMPRESAS ----------------

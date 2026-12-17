@@ -90,12 +90,23 @@ router.get('/dashboard', async (req, res) => {
     commissions_by_month: await series(`SELECT to_char(date_trunc('month', created_at),'YYYY-MM') AS month, sum(amount) AS total
         FROM commissions WHERE created_at::date BETWEEN $1 AND $2 GROUP BY 1 ORDER BY 1`),
   };
+  const attention = await one(`SELECT
+      (SELECT count(*) FROM subscription_payments WHERE status='pending' AND due_date < CURRENT_DATE) AS payments_overdue,
+      (SELECT count(*) FROM subscription_payments WHERE status='pending') AS payments_pending,
+      (SELECT count(*) FROM withdrawals WHERE status IN ('requested','approved')) AS withdrawals_open,
+      (SELECT COALESCE(sum(amount),0) FROM withdrawals WHERE status IN ('requested','approved')) AS withdrawals_amount,
+      (SELECT count(*) FROM notifications WHERE company_id IS NULL AND read_at IS NULL) AS support_unread,
+      (SELECT status FROM backups WHERE kind <> 'company' ORDER BY id DESC LIMIT 1) AS backup_status,
+      (SELECT finished_at FROM backups WHERE kind <> 'company' AND status='verified' ORDER BY id DESC LIMIT 1) AS backup_at,
+      (SELECT count(*) FROM companies WHERE status='pending') AS companies_pending`);
+  const recent = (await db.query(`SELECT a.action, a.created_at, u.name AS user_name, c.trade_name AS company FROM audit_logs a
+      LEFT JOIN users u ON u.id=a.user_id LEFT JOIN companies c ON c.id=a.company_id ORDER BY a.id DESC LIMIT 10`)).rows;
   const mrr = round2(mrrRow.mrr);
   res.json({
     counts, revenue, mrr, arr: round2(mrr * 12), commissions: comm, delinquency: delinquency.total,
     churn_rate: churn.base ? round2((churn.cancelled_30 / churn.base) * 100) : 0,
     growth: { ...growth, pct: growth.last_month ? round2(((growth.this_month - growth.last_month) / growth.last_month) * 100) : null },
-    charts, period: { from, to },
+    charts, attention, recent, period: { from, to },
   });
 });
 
