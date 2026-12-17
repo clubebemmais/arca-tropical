@@ -1,0 +1,68 @@
+const express = require('express');
+const path = require('path');
+const crypto = require('crypto');
+const helmet = require('helmet');
+const { rateLimit } = require('express-rate-limit');
+const db = require('./db');
+const { HttpError } = require('./lib/http');
+const { loadSession } = require('./middleware/auth');
+const billing = require('./services/billing');
+
+function createApp() {
+  const app = express();
+  app.disable('x-powered-by');
+  if (process.env.TRUST_PROXY) app.set('trust proxy', process.env.TRUST_PROXY === 'true' ? 1 : process.env.TRUST_PROXY);
+
+  app.use(helmet({
+    contentSecurityPolicy: {
+      directives: {
+        defaultSrc: ["'self'"], scriptSrc: ["'self'", 'https://cdn.jsdelivr.net'], styleSrc: ["'self'", "'unsafe-inline'"],
+        imgSrc: ["'self'", 'data:', 'https:'], connectSrc: ["'self'"], fontSrc: ["'self'", 'data:'], objectSrc: ["'none'"], frameAncestors: ["'none'"],
+      },
+    },
+  }));
+
+  // Webhook de pagamento precisa do corpo bruto para validar a assinatura
+  app.post('/api/webhooks/payments', express.raw({ type: '*/*', limit: '1mb' }), async (req, res) => {
+    const secret = process.env.PAYMENT_WEBHOOK_SECRET;
+    if (!secret) throw new HttpError(503, 'Gateway de pagamento não configurado');
+    const sig = String(req.headers['x-signature'] || '');
+    const expected = crypto.createHmac('sha256', secret).update(req.body).digest('hex');
+    if (sig.length !== expected.length || !crypto.timingSafeEqual(Buffer.from(sig), Buffer.from(expected))) throw new HttpError(401, 'Assinatura inválida');
+    const evt = JSON.parse(req.body.toString());
+    if (evt.status === 'confirmed') await billing.confirmPayment({ req, paymentId: evt.payment_id, gatewayRef: evt.gateway_ref, method: evt.method });
+    else if (evt.status === 'refunded' || evt.status === 'fraud') await billing.reversePayment({ req, paymentId: evt.payment_id, reason: evt.status === 'fraud' ? 'fraud' : 'refund' });
+    res.json({ ok: true });
+  });
+
+  app.use(express.json({ limit: '2mb' }));
+  app.use('/api', rateLimit({ windowMs: 60 * 1000, limit: Number(process.env.API_RATE_LIMIT || 600), standardHeaders: true, legacyHeaders: false }));
+  app.use('/api', loadSession);
+
+  app.get('/api/health', async (_req, res) => {
+    await db.query('SELECT 1');
+    res.json({ ok: true, time: new Date().toISOString() });
+  });
+  app.use('/api/auth', require('./routes/auth').router);
+  app.use('/api/public', require('./routes/public'));
+  app.use('/api/master', require('./routes/master'));
+  app.use('/api/store', require('./routes/store'));
+  app.use('/api/reseller', require('./routes/reseller'));
+  app.use('/api', (_req, _res, next) => next(new HttpError(404, 'Rota não encontrada')));
+
+  app.use(express.static(path.join(__dirname, '..', 'public'), { maxAge: process.env.NODE_ENV === 'production' ? '1h' : 0 }));
+  app.get(/^\/(?!api).*/, (_req, res) => res.sendFile(path.join(__dirname, '..', 'public', 'index.html')));
+
+  // eslint-disable-next-line no-unused-vars
+  app.use((err, req, res, _next) => {
+    if (err instanceof HttpError) return res.status(err.status).json({ error: err.message, details: err.details });
+    if (err.type === 'entity.parse.failed') return res.status(400).json({ error: 'JSON inválido' });
+    if (err.code === '23503') return res.status(400).json({ error: 'Registro relacionado inválido ou em uso' });
+    if (err.code === '22P02') return res.status(400).json({ error: 'Identificador inválido' });
+    console.error(`[erro] ${req.method} ${req.originalUrl}:`, err);
+    res.status(500).json({ error: 'Erro interno. A equipe foi notificada.' });
+  });
+  return app;
+}
+
+module.exports = { createApp };

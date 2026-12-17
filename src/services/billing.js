@@ -1,0 +1,294 @@
+// Regras de negocio de empresas, assinaturas, pagamentos e comissoes.
+const db = require('../db');
+const sec = require('../lib/security');
+const { HttpError, round2 } = require('../lib/http');
+const { audit } = require('../lib/audit');
+const { sendMail } = require('../lib/mailer');
+
+const CYCLE_MONTHS = { monthly: 1, quarterly: 3, semiannual: 6, annual: 12 };
+
+function addMonths(dateStr, months) {
+  const d = new Date(dateStr + 'T12:00:00Z');
+  const day = d.getUTCDate();
+  d.setUTCMonth(d.getUTCMonth() + months);
+  if (d.getUTCDate() < day) d.setUTCDate(0); // ajusta fim de mes
+  return d.toISOString().slice(0, 10);
+}
+function addDays(dateStr, days) {
+  const d = new Date(dateStr + 'T12:00:00Z');
+  d.setUTCDate(d.getUTCDate() + days);
+  return d.toISOString().slice(0, 10);
+}
+const today = () => new Date().toISOString().slice(0, 10);
+
+async function applyCoupon(c, code, price) {
+  if (!code) return { couponId: null, discount: 0 };
+  const { rows } = await c.query(
+    `SELECT * FROM coupons WHERE code = $1 AND active AND (valid_until IS NULL OR valid_until >= CURRENT_DATE)
+       AND (max_uses IS NULL OR used_count < max_uses) FOR UPDATE`, [code.toUpperCase()]);
+  const cp = rows[0];
+  if (!cp) throw new HttpError(400, 'Cupom inválido ou expirado');
+  const discount = round2(Math.min(price, (cp.percent_off ? price * cp.percent_off / 100 : 0) + Number(cp.amount_off || 0)));
+  await c.query('UPDATE coupons SET used_count = used_count + 1 WHERE id = $1', [cp.id]);
+  return { couponId: cp.id, discount };
+}
+
+/**
+ * Cria empresa + filial principal + proprietario + assinatura (+ primeira cobranca).
+ * data: { company:{...}, owner:{name,email,password?,send_invite}, subscription:{plan_id,billing_cycle,payment_method,coupon,start_trial,notes, price?, discount?}, reseller_id }
+ */
+async function createCompany({ req, data, actorUserId }) {
+  return db.tx(async (c) => {
+    const plan = (await c.query('SELECT * FROM plans WHERE id = $1 AND active', [data.subscription.plan_id])).rows[0];
+    if (!plan) throw new HttpError(400, 'Plano inválido');
+
+    const emailTaken = await c.query('SELECT 1 FROM users WHERE email = $1', [data.owner.email.toLowerCase()]);
+    if (emailTaken.rows.length) throw new HttpError(409, 'E-mail de login já cadastrado');
+
+    let tenantId = 1;
+    if (data.reseller_id) {
+      const r = (await c.query('SELECT * FROM resellers WHERE id = $1', [data.reseller_id])).rows[0];
+      if (!r || r.status !== 'active') throw new HttpError(400, 'Revendedor inválido ou suspenso');
+      const t = (await c.query('SELECT id FROM tenants WHERE reseller_id = $1', [r.id])).rows[0];
+      if (r.white_label && t) tenantId = t.id;
+    }
+
+    const co = data.company;
+    const comp = (await c.query(
+      `INSERT INTO companies (tenant_id, legal_name, trade_name, cnpj, state_registration, city_registration, tax_regime, cnae,
+         phone, whatsapp, email, zip, street, number, complement, district, city, state,
+         owner_name, owner_cpf, owner_phone, owner_whatsapp, owner_email, owner_birthdate, reseller_id, status, notes)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,$25,'pending',$26)
+       RETURNING *`,
+      [tenantId, co.legal_name, co.trade_name, co.cnpj || null, co.state_registration, co.city_registration, co.tax_regime, co.cnae,
+        co.phone, co.whatsapp, co.email, co.zip, co.street, co.number, co.complement, co.district, co.city, co.state || null,
+        data.owner.name, co.owner_cpf, co.owner_phone, co.owner_whatsapp, data.owner.email.toLowerCase(), co.owner_birthdate || null,
+        data.reseller_id || null, co.notes || null]
+    )).rows[0];
+
+    await c.query('INSERT INTO branches (company_id, name, address) VALUES ($1,$2,$3)',
+      [comp.id, 'Loja principal', [co.street, co.number, co.district, co.city].filter(Boolean).join(', ') || null]);
+
+    if (data.reseller_id) await c.query('INSERT INTO reseller_clients (reseller_id, company_id) VALUES ($1,$2)', [data.reseller_id, comp.id]);
+
+    // Proprietario
+    const tempPassword = data.owner.password || sec.temporaryPassword();
+    if (data.owner.password) {
+      const p = sec.validatePasswordStrength(data.owner.password);
+      if (p) throw new HttpError(400, 'Senha fraca: ' + p);
+    }
+    const owner = (await c.query(
+      `INSERT INTO users (company_id, role, name, username, email, password_hash, must_change_password)
+       VALUES ($1,'owner',$2,$3,$4,$5,$6) RETURNING id, email`,
+      [comp.id, data.owner.name, data.owner.username || null, data.owner.email.toLowerCase(),
+        await sec.hashPassword(tempPassword), !data.owner.password || !data.owner.self_signup]
+    )).rows[0];
+
+    // Assinatura
+    const s = data.subscription;
+    const cycle = s.billing_cycle || 'monthly';
+    const basePrice = s.price != null ? Number(s.price) : round2(plan.price_monthly * CYCLE_MONTHS[cycle]);
+    const { couponId, discount: couponDiscount } = await applyCoupon(c, s.coupon, basePrice);
+    const discount = round2(Number(s.discount || 0) + couponDiscount);
+    const charge = round2(basePrice - discount);
+    const start = s.contracted_at || today();
+    const trial = s.start_trial && plan.trial_days > 0;
+    const status = trial ? 'trial' : charge === 0 ? 'active' : 'pending';
+    const sub = (await c.query(
+      `INSERT INTO subscriptions (company_id, plan_id, status, billing_cycle, price, discount, coupon_id, payment_method,
+         contracted_at, activated_at, current_period_end, grace_days, reseller_id, notes)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,
+         COALESCE((SELECT (value->>'grace_days')::int FROM system_settings WHERE key='subscription'),5),$12,$13)
+       RETURNING *`,
+      [comp.id, plan.id, status, cycle, basePrice, discount, couponId, s.payment_method || null, start,
+        status === 'pending' ? null : start,
+        trial ? addDays(start, plan.trial_days) : status === 'active' ? addMonths(start, CYCLE_MONTHS[cycle]) : null,
+        data.reseller_id || null, s.notes || null]
+    )).rows[0];
+
+    if (charge > 0) {
+      await c.query(
+        `INSERT INTO subscription_payments (subscription_id, company_id, amount, due_date, method, is_first)
+         VALUES ($1,$2,$3,$4,$5,true)`,
+        [sub.id, comp.id, round2(charge + Number(plan.setup_fee || 0)), trial ? addDays(start, plan.trial_days) : start, s.payment_method || null]);
+    }
+    if (status !== 'pending') await c.query("UPDATE companies SET status = 'active' WHERE id = $1", [comp.id]);
+
+    await audit({ client: c, req, userId: actorUserId, companyId: comp.id, action: 'company.created', entity: 'companies', entityId: comp.id,
+      data: { plan: plan.name, status, reseller_id: data.reseller_id || null } });
+
+    // Convite / senha temporaria
+    let mail = null;
+    if (!data.owner.password && data.owner.send_invite !== false) {
+      mail = await sendMail({
+        to: owner.email,
+        subject: 'Bem-vindo ao ARCA TROPICAL SISTEMAS PRO',
+        text: `Sua loja "${comp.trade_name}" foi cadastrada.\nAcesse ${process.env.APP_URL || 'http://localhost:3000'} com o e-mail ${owner.email}\nSenha temporária: ${tempPassword}\nVocê deverá trocá-la no primeiro acesso.`,
+      });
+    }
+    return {
+      company: comp, subscription: sub, owner_user_id: owner.id,
+      temporary_password: data.owner.password ? undefined : tempPassword,
+      invite_delivered: mail ? mail.delivered : undefined,
+    };
+  });
+}
+
+async function commissionRule(c) {
+  return (await c.query('SELECT * FROM commission_rules WHERE active ORDER BY id DESC LIMIT 1')).rows[0];
+}
+
+/** Confirma um pagamento de assinatura: ativa/renova a assinatura e gera comissoes. Idempotente. */
+async function confirmPayment({ req, paymentId, gatewayRef, method }) {
+  return db.tx(async (c) => {
+    const pay = (await c.query('SELECT * FROM subscription_payments WHERE id = $1 FOR UPDATE', [paymentId])).rows[0];
+    if (!pay) throw new HttpError(404, 'Pagamento não encontrado');
+    if (pay.status === 'confirmed') return { already: true, payment: pay };
+    if (pay.status !== 'pending' && pay.status !== 'failed') throw new HttpError(400, `Pagamento em situação "${pay.status}" não pode ser confirmado`);
+
+    await c.query(`UPDATE subscription_payments SET status='confirmed', paid_at=now(), gateway_ref=COALESCE($2,gateway_ref), method=COALESCE($3,method) WHERE id=$1`,
+      [pay.id, gatewayRef || null, method || null]);
+
+    const sub = (await c.query('SELECT * FROM subscriptions WHERE id = $1 FOR UPDATE', [pay.subscription_id])).rows[0];
+    if (['cancelled', 'ended'].includes(sub.status)) throw new HttpError(400, 'Assinatura encerrada; crie uma nova assinatura');
+    const t = today();
+    const base = sub.current_period_end && sub.current_period_end > t && sub.status !== 'pending' ? sub.current_period_end : t;
+    const newEnd = sub.status === 'trial' && sub.current_period_end
+      ? addMonths(sub.current_period_end, CYCLE_MONTHS[sub.billing_cycle])
+      : addMonths(base, CYCLE_MONTHS[sub.billing_cycle]);
+    await c.query(`UPDATE subscriptions SET status='active', activated_at=COALESCE(activated_at, CURRENT_DATE), current_period_end=$2, updated_at=now() WHERE id=$1`,
+      [sub.id, newEnd]);
+    await c.query(`UPDATE companies SET status='active', updated_at=now() WHERE id=$1 AND status <> 'blocked'`, [sub.company_id]);
+
+    // Comissoes (somente sobre pagamento confirmado)
+    const created = [];
+    const resellerId = sub.reseller_id;
+    if (resellerId) {
+      const rule = await commissionRule(c);
+      const r = (await c.query('SELECT * FROM resellers WHERE id = $1', [resellerId])).rows[0];
+      const releaseAt = addDays(t, rule.release_days);
+      const add = async (rid, kind, pct) => {
+        const amount = round2(pay.amount * pct / 100 + (kind === 'referral' ? 0 : Number(rule.fixed_amount || 0)));
+        if (amount <= 0) return;
+        const row = (await c.query(
+          `INSERT INTO commissions (reseller_id, company_id, subscription_payment_id, kind, base_amount, pct, amount, release_at)
+           VALUES ($1,$2,$3,$4,$5,$6,$7,$8) ON CONFLICT DO NOTHING RETURNING *`,
+          [rid, sub.company_id, pay.id, kind, pay.amount, pct, amount, releaseAt])).rows[0];
+        if (row) created.push(row);
+      };
+      if (r && r.status === 'active') {
+        await add(r.id, pay.is_first ? 'first_sale' : 'recurring', pay.is_first ? rule.first_sale_pct : rule.recurring_pct);
+        if (r.parent_reseller_id) {
+          const parent = (await c.query('SELECT status FROM resellers WHERE id=$1', [r.parent_reseller_id])).rows[0];
+          if (parent?.status === 'active') await add(r.parent_reseller_id, 'referral', rule.referral_pct);
+        }
+      }
+    }
+    await audit({ client: c, req, companyId: sub.company_id, action: 'subscription.payment_confirmed', entity: 'subscription_payments', entityId: pay.id,
+      data: { amount: pay.amount, new_period_end: newEnd, commissions: created.map((x) => x.amount) } });
+    return { payment: { ...pay, status: 'confirmed' }, period_end: newEnd, commissions: created };
+  });
+}
+
+/** Estorno / fraude: estorna comissoes ainda nao pagas e lanca debito para as ja pagas. */
+async function reversePayment({ req, paymentId, reason }) {
+  const status = reason === 'fraud' ? 'fraud' : 'refunded';
+  return db.tx(async (c) => {
+    const pay = (await c.query('SELECT * FROM subscription_payments WHERE id = $1 FOR UPDATE', [paymentId])).rows[0];
+    if (!pay) throw new HttpError(404, 'Pagamento não encontrado');
+    if (pay.status !== 'confirmed') throw new HttpError(400, 'Apenas pagamentos confirmados podem ser estornados');
+    await c.query('UPDATE subscription_payments SET status=$2 WHERE id=$1', [pay.id, status]);
+    const comms = (await c.query("SELECT * FROM commissions WHERE subscription_payment_id=$1 AND kind <> 'chargeback' FOR UPDATE", [pay.id])).rows;
+    for (const cm of comms) {
+      if (cm.status === 'paid') {
+        await c.query(
+          `INSERT INTO commissions (reseller_id, company_id, subscription_payment_id, kind, base_amount, pct, amount, status, release_at)
+           VALUES ($1,$2,$3,'chargeback',$4,$5,$6,'available',CURRENT_DATE) ON CONFLICT DO NOTHING`,
+          [cm.reseller_id, cm.company_id, pay.id, cm.base_amount, cm.pct, -cm.amount]);
+      } else if (cm.status !== 'reversed') {
+        await c.query("UPDATE commissions SET status='reversed', withdrawal_id=NULL WHERE id=$1", [cm.id]);
+      }
+    }
+    await audit({ client: c, req, companyId: pay.company_id, action: 'subscription.payment_' + status, entity: 'subscription_payments', entityId: pay.id });
+    return { ok: true, status };
+  });
+}
+
+async function notify(c, companyId, kind, title, body) {
+  await c.query('INSERT INTO notifications (company_id, kind, title, body) VALUES ($1,$2,$3,$4)', [companyId, kind, title, body]);
+}
+
+/**
+ * Rotina diaria (idempotente). Usa advisory lock para que apenas uma instancia execute.
+ * Nunca apaga dados: apenas muda status e restringe a escrita.
+ */
+async function runDailyJob(refDate = today()) {
+  const summary = { expiring: 0, overdue: 0, suspended: 0, trial_ended: 0, commissions_released: 0, invoices: 0 };
+  await db.tx(async (c) => {
+    const lock = await c.query('SELECT pg_try_advisory_xact_lock(424242) AS ok');
+    if (!lock.rows[0].ok) return;
+    const settings = (await c.query("SELECT value FROM system_settings WHERE key='subscription'")).rows[0]?.value || {};
+    const warnDays = Math.max(...(settings.warn_days_before || [7]));
+
+    // Libera comissoes cujo prazo venceu (pagamento ainda confirmado)
+    const rel = await c.query(
+      `UPDATE commissions cm SET status='available' FROM subscription_payments p
+        WHERE cm.subscription_payment_id = p.id AND cm.status='pending' AND cm.release_at <= $1 AND p.status='confirmed'`, [refDate]);
+    summary.commissions_released = rel.rowCount;
+
+    // Proximas do vencimento
+    const exp = await c.query(
+      `UPDATE subscriptions SET status='expiring', updated_at=now()
+        WHERE status='active' AND current_period_end IS NOT NULL AND current_period_end >= $1 AND current_period_end <= ($1::date + $2::int)
+        RETURNING id, company_id, current_period_end`, [refDate, warnDays]);
+    for (const s of exp.rows) {
+      await notify(c, s.company_id, 'subscription_expiring', 'Assinatura próxima do vencimento', `Sua assinatura vence em ${s.current_period_end}.`);
+      const owner = (await c.query("SELECT email FROM users WHERE company_id=$1 AND role='owner' AND status='active' LIMIT 1", [s.company_id])).rows[0];
+      if (owner) await sendMail({ to: owner.email, subject: 'Sua assinatura ARCA TROPICAL está próxima do vencimento', text: `Vencimento: ${s.current_period_end}.` });
+    }
+    summary.expiring = exp.rowCount;
+
+    // Vencidas -> em atraso (gera cobranca do novo periodo se nao houver pendente)
+    const od = await c.query(
+      `UPDATE subscriptions SET status='overdue', updated_at=now()
+        WHERE status IN ('active','expiring') AND current_period_end < $1 RETURNING *`, [refDate]);
+    for (const s of od.rows) {
+      await c.query("UPDATE companies SET status='overdue' WHERE id=$1 AND status='active'", [s.company_id]);
+      const pend = await c.query("SELECT 1 FROM subscription_payments WHERE subscription_id=$1 AND status='pending'", [s.id]);
+      if (!pend.rows.length) {
+        await c.query(`INSERT INTO subscription_payments (subscription_id, company_id, amount, due_date, method) VALUES ($1,$2,$3,$4,$5)`,
+          [s.id, s.company_id, round2(s.price - s.discount), s.current_period_end, s.payment_method]);
+        summary.invoices++;
+      }
+      await notify(c, s.company_id, 'subscription_overdue', 'Pagamento em atraso', `Regularize em até ${s.grace_days} dias para evitar a suspensão.`);
+      await audit({ client: c, companyId: s.company_id, action: 'subscription.overdue', entity: 'subscriptions', entityId: s.id });
+    }
+    summary.overdue = od.rowCount;
+
+    // Tolerancia esgotada -> suspensa (somente leitura, dados preservados)
+    const sp = await c.query(
+      `UPDATE subscriptions SET status='suspended', updated_at=now()
+        WHERE status='overdue' AND (current_period_end + grace_days) < $1 RETURNING id, company_id`, [refDate]);
+    for (const s of sp.rows) {
+      await c.query("UPDATE companies SET status='suspended' WHERE id=$1 AND status IN ('active','overdue')", [s.company_id]);
+      await notify(c, s.company_id, 'subscription_suspended', 'Acesso suspenso', 'Seus dados estão preservados. Após a confirmação do pagamento o acesso é reativado.');
+      await audit({ client: c, companyId: s.company_id, action: 'subscription.suspended', entity: 'subscriptions', entityId: s.id });
+    }
+    summary.suspended = sp.rowCount;
+
+    // Fim do teste gratis sem pagamento
+    const tr = await c.query(
+      `UPDATE subscriptions SET status='pending', updated_at=now() WHERE status='trial' AND current_period_end < $1 RETURNING id, company_id`, [refDate]);
+    for (const s of tr.rows) {
+      await c.query("UPDATE companies SET status='pending' WHERE id=$1 AND status='active'", [s.company_id]);
+      await notify(c, s.company_id, 'trial_ended', 'Período de teste encerrado', 'Confirme o pagamento para continuar operando.');
+    }
+    summary.trial_ended = tr.rowCount;
+
+    await c.query(`INSERT INTO system_settings (key, value) VALUES ('last_daily_run', $1)
+                   ON CONFLICT (key) DO UPDATE SET value = $1, updated_at = now()`, [JSON.stringify({ date: refDate, summary })]);
+  });
+  return summary;
+}
+
+module.exports = { createCompany, confirmPayment, reversePayment, runDailyJob, addMonths, addDays, today, CYCLE_MONTHS };

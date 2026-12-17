@@ -1,0 +1,872 @@
+// Painel do Cliente - sistema da loja fisica. Toda consulta e filtrada por req.company.id.
+const express = require('express');
+const { z } = require('zod');
+const ExcelJS = require('exceljs');
+const db = require('../db');
+const sec = require('../lib/security');
+const { HttpError, parse, round2 } = require('../lib/http');
+const { audit } = require('../lib/audit');
+const {
+  requireAuth, companyContext, requireWritable, requirePermission, requireModule, hasPermission, ALL_PERMISSIONS,
+} = require('../middleware/auth');
+
+const router = express.Router();
+router.use(requireAuth(), companyContext);
+// Toda escrita exige assinatura apta (leitura e exportacao sempre liberadas)
+router.use((req, res, next) => (req.method === 'GET' ? next() : requireWritable(req, res, next)));
+
+const cid = (req) => req.company.id;
+const opt = z.string().trim().max(1000).optional().nullable();
+const money = z.coerce.number().nonnegative();
+const qty = z.coerce.number().positive();
+
+async function defaultBranch(c, companyId, branchId) {
+  const { rows } = await c.query(
+    'SELECT id FROM branches WHERE company_id=$1 AND active AND ($2::bigint IS NULL OR id=$2) ORDER BY id LIMIT 1', [companyId, branchId || null]);
+  if (!rows[0]) throw new HttpError(400, 'Loja (filial) inválida');
+  return rows[0].id;
+}
+
+// Autorizacao de supervisor: usuario atual com permissao OU credenciais de quem tem.
+async function authorize(req, perm, authz) {
+  if (hasPermission(req.user, perm)) return req.user.id;
+  if (!authz?.email || !authz?.password) throw new HttpError(403, `Operação exige autorização (${perm})`, { code: 'AUTH_REQUIRED', permission: perm });
+  const u = (await db.query("SELECT * FROM users WHERE email=$1 AND company_id=$2 AND status='active'", [authz.email.toLowerCase(), cid(req)])).rows[0];
+  if (!u || !(await sec.verifyPassword(authz.password, u.password_hash)) || !hasPermission(u, perm))
+    throw new HttpError(403, 'Autorização recusada');
+  return u.id;
+}
+const authzSchema = z.object({ email: z.string(), password: z.string() }).optional();
+
+async function stockMove(c, { companyId, branchId, productId, kind, delta, userId, reference, lot, expires_on, allowNegative = false }) {
+  await c.query(`INSERT INTO stock (company_id, branch_id, product_id, quantity) VALUES ($1,$2,$3,0) ON CONFLICT (branch_id, product_id) DO NOTHING`,
+    [companyId, branchId, productId]);
+  const cur = (await c.query('SELECT quantity FROM stock WHERE branch_id=$1 AND product_id=$2 AND company_id=$3 FOR UPDATE', [branchId, productId, companyId])).rows[0];
+  const next = Math.round((Number(cur.quantity) + Number(delta)) * 1000) / 1000;
+  if (next < 0 && !allowNegative) {
+    const p = (await c.query('SELECT name FROM products WHERE id=$1', [productId])).rows[0];
+    throw new HttpError(409, `Estoque insuficiente: ${p?.name} (disponível ${cur.quantity})`);
+  }
+  await c.query('UPDATE stock SET quantity=$3 WHERE branch_id=$1 AND product_id=$2', [branchId, productId, next]);
+  await c.query(`INSERT INTO stock_movements (company_id, branch_id, product_id, kind, quantity, balance_after, lot, expires_on, reference, user_id)
+    VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)`, [companyId, branchId, productId, kind, delta, next, lot || null, expires_on || null, reference || null, userId]);
+  return next;
+}
+
+// ================= DASHBOARD =================
+router.get('/dashboard', async (req, res) => {
+  const id = cid(req);
+  const one = async (sql) => (await db.query(sql, [id])).rows[0];
+  const sales = await one(`SELECT
+    COALESCE(sum(total) FILTER (WHERE created_at::date = CURRENT_DATE),0) AS today,
+    count(*) FILTER (WHERE created_at::date = CURRENT_DATE) AS today_count,
+    COALESCE(sum(total) FILTER (WHERE created_at >= date_trunc('month', now())),0) AS month,
+    count(*) FILTER (WHERE created_at >= date_trunc('month', now())) AS month_count,
+    COALESCE(sum(total - cost_total) FILTER (WHERE created_at >= date_trunc('month', now())),0) AS month_gross_profit
+    FROM sales WHERE company_id=$1 AND status='completed'`);
+  const fin = await one(`SELECT
+    (SELECT COALESCE(sum(amount),0) FROM accounts_payable WHERE company_id=$1 AND status='open') AS payable,
+    (SELECT COALESCE(sum(amount),0) FROM accounts_receivable WHERE company_id=$1 AND status='open') AS receivable,
+    (SELECT COALESCE(sum(amount),0) FROM financial_transactions WHERE company_id=$1 AND kind='expense' AND occurred_on >= date_trunc('month', now())) AS expenses_month`);
+  const items = await one(`SELECT COALESCE(sum(si.quantity),0) AS sold FROM sale_items si JOIN sales s ON s.id=si.sale_id
+    WHERE s.company_id=$1 AND s.status='completed' AND s.created_at >= date_trunc('month', now())`);
+  const low = (await db.query(`SELECT p.id, p.name, p.min_stock, COALESCE(sum(st.quantity),0) AS quantity FROM products p
+    LEFT JOIN stock st ON st.product_id=p.id WHERE p.company_id=$1 AND p.active GROUP BY p.id
+    HAVING COALESCE(sum(st.quantity),0) <= p.min_stock ORDER BY quantity LIMIT 10`, [id])).rows;
+  const top = (await db.query(`SELECT p.name, sum(si.quantity) AS qty, sum(si.total) AS total FROM sale_items si
+    JOIN sales s ON s.id=si.sale_id JOIN products p ON p.id=si.product_id
+    WHERE s.company_id=$1 AND s.status='completed' AND s.created_at >= date_trunc('month', now())
+    GROUP BY p.name ORDER BY total DESC LIMIT 10`, [id])).rows;
+  const sellers = (await db.query(`SELECT COALESCE(u.name,'—') AS name, count(*) AS sales, sum(s.total) AS total FROM sales s
+    LEFT JOIN users u ON u.id=s.seller_id WHERE s.company_id=$1 AND s.status='completed' AND s.created_at >= date_trunc('month', now())
+    GROUP BY u.name ORDER BY total DESC`, [id])).rows;
+  const daily = (await db.query(`SELECT to_char(d,'YYYY-MM-DD') AS day, COALESCE((SELECT sum(total) FROM sales s WHERE s.company_id=$1 AND s.status='completed' AND s.created_at::date=d),0) AS total
+    FROM generate_series(CURRENT_DATE - 29, CURRENT_DATE, interval '1 day') d ORDER BY d`, [id])).rows;
+  const cash = (await db.query(`SELECT cr.id, b.name AS branch, cr.opened_at, cr.opening_amount FROM cash_registers cr JOIN branches b ON b.id=cr.branch_id
+    WHERE cr.company_id=$1 AND cr.status='open'`, [id])).rows;
+  const canFin = hasPermission(req.user, 'finance.view');
+  res.json({
+    sales, items_sold_month: items.sold,
+    ticket_avg: sales.month_count ? round2(sales.month / sales.month_count) : 0,
+    estimated_profit_month: canFin ? round2(sales.month_gross_profit - fin.expenses_month) : null,
+    finance: canFin ? fin : null, low_stock: low, top_products: top, sellers, daily, open_cash: cash,
+    company: { name: req.company.trade_name, plan: req.company.plan_name, subscription_status: req.company.sub_status, writable: req.company.writable, modules: req.company.modules },
+  });
+});
+
+// ================= FILIAIS (LOJAS) =================
+router.get('/branches', async (req, res) => res.json((await db.query('SELECT * FROM branches WHERE company_id=$1 ORDER BY id', [cid(req)])).rows));
+router.post('/branches', requirePermission('staff.manage'), async (req, res) => {
+  const d = parse(z.object({ name: z.string().min(2), address: opt }), req.body);
+  const n = (await db.query('SELECT count(*) AS n FROM branches WHERE company_id=$1 AND active', [cid(req)])).rows[0].n;
+  if (n >= req.company.max_branches) throw new HttpError(403, `Limite do plano: ${req.company.max_branches} loja(s). Faça upgrade para adicionar mais.`, { code: 'PLAN_LIMIT' });
+  const { rows } = await db.query('INSERT INTO branches (company_id, name, address) VALUES ($1,$2,$3) RETURNING *', [cid(req), d.name, d.address]);
+  await audit({ req, action: 'branch.created', entity: 'branches', entityId: rows[0].id });
+  res.status(201).json(rows[0]);
+});
+
+// ================= CATEGORIAS / MARCAS =================
+for (const t of ['categories', 'brands']) {
+  router.get('/' + t, async (req, res) => res.json((await db.query(`SELECT * FROM ${t} WHERE company_id=$1 ORDER BY name`, [cid(req)])).rows));
+  router.post('/' + t, requirePermission('products.edit'), async (req, res) => {
+    const { name } = parse(z.object({ name: z.string().trim().min(1) }), req.body);
+    const { rows } = await db.query(`INSERT INTO ${t} (company_id, name) VALUES ($1,$2) ON CONFLICT (company_id, name) DO UPDATE SET name=EXCLUDED.name RETURNING *`, [cid(req), name]);
+    res.status(201).json(rows[0]);
+  });
+}
+
+// ================= PRODUTOS =================
+const productSchema = z.object({
+  name: z.string().trim().min(1), internal_code: opt, barcode: opt, sku: opt,
+  category_id: z.coerce.number().int().optional().nullable(), brand_id: z.coerce.number().int().optional().nullable(),
+  description: opt, photo_url: opt, unit: z.string().max(6).optional(), cost: money.optional(), price: money,
+  min_stock: z.coerce.number().min(0).optional(), max_stock: z.coerce.number().min(0).optional().nullable(),
+  ncm: opt, cest: opt, fiscal_origin: opt, active: z.boolean().optional(),
+});
+async function checkRefs(req, d) {
+  for (const [field, table] of [['category_id', 'categories'], ['brand_id', 'brands']]) {
+    if (d[field]) {
+      const ok = await db.query(`SELECT 1 FROM ${table} WHERE id=$1 AND company_id=$2`, [d[field], cid(req)]);
+      if (!ok.rows.length) throw new HttpError(400, `${field} inválido`);
+    }
+  }
+}
+const productCols = ['name', 'internal_code', 'barcode', 'sku', 'category_id', 'brand_id', 'description', 'photo_url', 'unit', 'cost', 'price', 'min_stock', 'max_stock', 'ncm', 'cest', 'fiscal_origin', 'active'];
+const productVals = (d) => [d.name, d.internal_code || null, d.barcode || null, d.sku || null, d.category_id || null, d.brand_id || null, d.description || null,
+  d.photo_url || null, d.unit || 'UN', d.cost ?? 0, d.price, d.min_stock ?? 0, d.max_stock ?? null, d.ncm || null, d.cest || null, d.fiscal_origin || null, d.active !== false];
+const uniqueErr = (e) => { if (e.code === '23505') throw new HttpError(409, 'Código de barras ou SKU já cadastrado nesta empresa'); throw e; };
+
+router.get('/products', async (req, res) => {
+  const { q, low, barcode, inactive } = req.query;
+  const { rows } = await db.query(
+    `SELECT p.*, c.name AS category, b.name AS brand, COALESCE((SELECT sum(quantity) FROM stock s WHERE s.product_id=p.id),0) AS stock,
+            CASE WHEN p.price > 0 THEN round((p.price - p.cost) / p.price * 100, 2) ELSE 0 END AS margin_pct
+       FROM products p LEFT JOIN categories c ON c.id=p.category_id LEFT JOIN brands b ON b.id=p.brand_id
+      WHERE p.company_id=$1 AND ($2::text IS NULL OR p.name ILIKE '%'||$2||'%' OR p.sku ILIKE $2||'%' OR p.internal_code ILIKE $2||'%' OR p.barcode = $2)
+        AND ($3::text IS NULL OR p.barcode=$3) AND ($4::boolean OR p.active)
+      ORDER BY p.name LIMIT 1000`, [cid(req), q || null, barcode || null, inactive === 'true']);
+  res.json(low === 'true' ? rows.filter((r) => Number(r.stock) <= Number(r.min_stock)) : rows);
+});
+router.get('/products/:id', async (req, res) => {
+  const p = (await db.query('SELECT * FROM products WHERE id=$1 AND company_id=$2', [req.params.id, cid(req)])).rows[0];
+  if (!p) throw new HttpError(404, 'Produto não encontrado');
+  p.stock = (await db.query('SELECT s.branch_id, b.name AS branch, s.quantity FROM stock s JOIN branches b ON b.id=s.branch_id WHERE s.product_id=$1 AND s.company_id=$2', [p.id, cid(req)])).rows;
+  res.json(p);
+});
+router.post('/products', requirePermission('products.edit'), async (req, res) => {
+  const d = parse(productSchema.extend({ initial_stock: z.coerce.number().min(0).optional(), branch_id: z.coerce.number().int().optional() }), req.body);
+  await checkRefs(req, d);
+  const out = await db.tx(async (c) => {
+    const p = (await c.query(`INSERT INTO products (company_id, ${productCols.join(',')}) VALUES ($1,${productCols.map((_, i) => '$' + (i + 2)).join(',')}) RETURNING *`,
+      [cid(req), ...productVals(d)]).catch(uniqueErr)).rows[0];
+    if (d.initial_stock > 0) {
+      const branch = await defaultBranch(c, cid(req), d.branch_id);
+      await stockMove(c, { companyId: cid(req), branchId: branch, productId: p.id, kind: 'in', delta: d.initial_stock, userId: req.user.id, reference: 'Estoque inicial' });
+    }
+    await audit({ client: c, req, action: 'product.created', entity: 'products', entityId: p.id });
+    return p;
+  });
+  res.status(201).json(out);
+});
+router.put('/products/:id', requirePermission('products.edit'), async (req, res) => {
+  const d = parse(productSchema, req.body);
+  await checkRefs(req, d);
+  const { rows } = await db.query(`UPDATE products SET ${productCols.map((k, i) => `${k}=$${i + 3}`).join(',')}, updated_at=now() WHERE id=$1 AND company_id=$2 RETURNING *`,
+    [req.params.id, cid(req), ...productVals(d)]).catch(uniqueErr);
+  if (!rows[0]) throw new HttpError(404, 'Produto não encontrado');
+  await audit({ req, action: 'product.updated', entity: 'products', entityId: rows[0].id, data: { price: d.price, cost: d.cost } });
+  res.json(rows[0]);
+});
+router.delete('/products/:id', requirePermission('products.edit'), async (req, res) => {
+  const { rows } = await db.query('UPDATE products SET active=false, updated_at=now() WHERE id=$1 AND company_id=$2 RETURNING id', [req.params.id, cid(req)]);
+  if (!rows[0]) throw new HttpError(404, 'Produto não encontrado');
+  await audit({ req, action: 'product.deactivated', entity: 'products', entityId: req.params.id });
+  res.json({ ok: true });
+});
+
+const XLS_COLS = [['name', 'Nome'], ['internal_code', 'Código interno'], ['barcode', 'Código de barras'], ['sku', 'SKU'], ['unit', 'Unidade'],
+  ['cost', 'Custo'], ['price', 'Preço de venda'], ['min_stock', 'Estoque mínimo'], ['max_stock', 'Estoque máximo'], ['ncm', 'NCM'], ['cest', 'CEST'], ['fiscal_origin', 'Origem fiscal'], ['stock', 'Estoque atual']];
+
+router.get('/products-export.xlsx', async (req, res) => {
+  const rows = (await db.query(`SELECT p.*, COALESCE((SELECT sum(quantity) FROM stock s WHERE s.product_id=p.id),0) AS stock FROM products p WHERE company_id=$1 AND active ORDER BY name`, [cid(req)])).rows;
+  const wb = new ExcelJS.Workbook();
+  const ws = wb.addWorksheet('Produtos');
+  ws.columns = XLS_COLS.map(([key, header]) => ({ key, header, width: key === 'name' ? 40 : 16 }));
+  ws.getRow(1).font = { bold: true };
+  rows.forEach((r) => ws.addRow(r));
+  res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
+  res.setHeader('Content-Disposition', 'attachment; filename="produtos.xlsx"');
+  await wb.xlsx.write(res);
+  res.end();
+});
+
+// Importacao: corpo binario .xlsx (Content-Type application/octet-stream). Atualiza por SKU/codigo de barras ou cria.
+router.post('/products-import', requirePermission('products.edit'), express.raw({ type: '*/*', limit: '10mb' }), async (req, res) => {
+  const wb = new ExcelJS.Workbook();
+  try { await wb.xlsx.load(req.body); } catch { throw new HttpError(400, 'Arquivo .xlsx inválido'); }
+  const ws = wb.worksheets[0];
+  const header = ws.getRow(1).values.map((v) => String(v || '').trim().toLowerCase());
+  const idx = Object.fromEntries(XLS_COLS.map(([k, h]) => [k, header.indexOf(h.toLowerCase())]));
+  if (idx.name < 0 || idx.price < 0) throw new HttpError(400, 'Planilha precisa das colunas "Nome" e "Preço de venda" (use o modelo exportado)');
+  const result = { created: 0, updated: 0, errors: [] };
+  const cell = (row, k) => { if (idx[k] < 0) return undefined; const v = row.getCell(idx[k]).value; return v && typeof v === 'object' && 'result' in v ? v.result : v; };
+  const branch = await defaultBranch(db, cid(req));
+  for (let i = 2; i <= ws.rowCount; i++) {
+    const row = ws.getRow(i);
+    if (!cell(row, 'name')) continue;
+    const raw = Object.fromEntries(XLS_COLS.filter(([k]) => k !== 'stock').map(([k]) => [k, cell(row, k) == null ? undefined : String(cell(row, k))]));
+    const r = productSchema.safeParse(raw);
+    if (!r.success) { result.errors.push({ line: i, error: r.error.issues[0].path.join('.') + ': ' + r.error.issues[0].message }); continue; }
+    const d = r.data;
+    try {
+      await db.tx(async (c) => {
+        const ex = (await c.query('SELECT id FROM products WHERE company_id=$1 AND ((sku IS NOT NULL AND sku=$2) OR (barcode IS NOT NULL AND barcode=$3)) LIMIT 1', [cid(req), d.sku || null, d.barcode || null])).rows[0];
+        let pid;
+        if (ex) {
+          await c.query(`UPDATE products SET ${productCols.map((k, j) => `${k}=$${j + 3}`).join(',')}, updated_at=now() WHERE id=$1 AND company_id=$2`, [ex.id, cid(req), ...productVals(d)]);
+          pid = ex.id; result.updated++;
+        } else {
+          pid = (await c.query(`INSERT INTO products (company_id, ${productCols.join(',')}) VALUES ($1,${productCols.map((_, j) => '$' + (j + 2)).join(',')}) RETURNING id`, [cid(req), ...productVals(d)])).rows[0].id;
+          result.created++;
+        }
+        const st = cell(row, 'stock');
+        if (st != null && st !== '' && !Number.isNaN(Number(st))) {
+          const cur = (await c.query('SELECT quantity FROM stock WHERE branch_id=$1 AND product_id=$2', [branch, pid])).rows[0]?.quantity || 0;
+          const delta = Number(st) - Number(cur);
+          if (delta !== 0) await stockMove(c, { companyId: cid(req), branchId: branch, productId: pid, kind: 'inventory', delta, userId: req.user.id, reference: 'Importação Excel', allowNegative: true });
+        }
+      });
+    } catch (e) { result.errors.push({ line: i, error: e.code === '23505' ? 'código duplicado' : e.message }); }
+  }
+  await audit({ req, action: 'product.imported', entity: 'products', data: { created: result.created, updated: result.updated, errors: result.errors.length } });
+  res.json(result);
+});
+
+// ================= ESTOQUE =================
+router.get('/stock', requirePermission('stock.view'), async (req, res) => {
+  const { rows } = await db.query(`SELECT p.id AS product_id, p.name, p.sku, p.barcode, p.min_stock, p.max_stock, b.id AS branch_id, b.name AS branch, COALESCE(s.quantity,0) AS quantity
+    FROM products p CROSS JOIN branches b LEFT JOIN stock s ON s.product_id=p.id AND s.branch_id=b.id
+    WHERE p.company_id=$1 AND b.company_id=$1 AND p.active AND b.active AND ($2::bigint IS NULL OR b.id=$2) ORDER BY p.name, b.id`, [cid(req), req.query.branch_id || null]);
+  res.json(rows);
+});
+router.get('/stock/movements', requirePermission('stock.view'), async (req, res) => {
+  const { rows } = await db.query(`SELECT m.*, p.name AS product, b.name AS branch, u.name AS user_name FROM stock_movements m
+    JOIN products p ON p.id=m.product_id JOIN branches b ON b.id=m.branch_id LEFT JOIN users u ON u.id=m.user_id
+    WHERE m.company_id=$1 AND ($2::bigint IS NULL OR m.product_id=$2) ORDER BY m.id DESC LIMIT 500`, [cid(req), req.query.product_id || null]);
+  res.json(rows);
+});
+router.post('/stock/movements', requirePermission('products.edit'), async (req, res) => {
+  const d = parse(z.object({
+    product_id: z.coerce.number().int(), branch_id: z.coerce.number().int().optional(), kind: z.enum(['in', 'out', 'adjust', 'inventory']),
+    quantity: z.coerce.number(), lot: opt, expires_on: opt, reference: opt, unit_cost: money.optional(),
+  }), req.body);
+  const out = await db.tx(async (c) => {
+    const p = (await c.query('SELECT id, cost FROM products WHERE id=$1 AND company_id=$2', [d.product_id, cid(req)])).rows[0];
+    if (!p) throw new HttpError(404, 'Produto não encontrado');
+    const branch = await defaultBranch(c, cid(req), d.branch_id);
+    let delta = d.quantity;
+    if (d.kind === 'in') { if (delta <= 0) throw new HttpError(400, 'Quantidade deve ser positiva'); }
+    else if (d.kind === 'out') { if (delta <= 0) throw new HttpError(400, 'Quantidade deve ser positiva'); delta = -delta; }
+    else if (d.kind === 'inventory') {
+      if (delta < 0) throw new HttpError(400, 'Contagem não pode ser negativa');
+      const cur = (await c.query('SELECT quantity FROM stock WHERE branch_id=$1 AND product_id=$2', [branch, p.id])).rows[0]?.quantity || 0;
+      delta = d.quantity - Number(cur);
+    }
+    const balance = await stockMove(c, { companyId: cid(req), branchId: branch, productId: p.id, kind: d.kind, delta, userId: req.user.id, reference: d.reference, lot: d.lot, expires_on: d.expires_on, allowNegative: d.kind !== 'out' });
+    if (d.kind === 'in' && d.unit_cost != null) await c.query('UPDATE products SET cost=$3 WHERE id=$1 AND company_id=$2', [p.id, cid(req), d.unit_cost]);
+    await audit({ client: c, req, action: 'stock.' + d.kind, entity: 'products', entityId: p.id, data: { delta, balance } });
+    return { balance };
+  });
+  res.status(201).json(out);
+});
+router.post('/stock/transfer', requirePermission('products.edit'), async (req, res) => {
+  const d = parse(z.object({ product_id: z.coerce.number().int(), from_branch_id: z.coerce.number().int(), to_branch_id: z.coerce.number().int(), quantity: qty }), req.body);
+  if (d.from_branch_id === d.to_branch_id) throw new HttpError(400, 'Lojas de origem e destino iguais');
+  await db.tx(async (c) => {
+    const p = (await c.query('SELECT id FROM products WHERE id=$1 AND company_id=$2', [d.product_id, cid(req)])).rows[0];
+    if (!p) throw new HttpError(404, 'Produto não encontrado');
+    const from = await defaultBranch(c, cid(req), d.from_branch_id);
+    const to = await defaultBranch(c, cid(req), d.to_branch_id);
+    const ref = `Transferência ${from}→${to}`;
+    await stockMove(c, { companyId: cid(req), branchId: from, productId: p.id, kind: 'transfer_out', delta: -d.quantity, userId: req.user.id, reference: ref });
+    await stockMove(c, { companyId: cid(req), branchId: to, productId: p.id, kind: 'transfer_in', delta: d.quantity, userId: req.user.id, reference: ref });
+    await audit({ client: c, req, action: 'stock.transfer', entity: 'products', entityId: p.id, data: d });
+  });
+  res.json({ ok: true });
+});
+router.get('/stock/stale', requirePermission('stock.view'), async (req, res) => {
+  const days = Number(req.query.days || 60);
+  const { rows } = await db.query(`SELECT p.id, p.name, COALESCE(sum(s.quantity),0) AS quantity,
+      (SELECT max(sa.created_at) FROM sale_items si JOIN sales sa ON sa.id=si.sale_id WHERE si.product_id=p.id AND sa.status='completed') AS last_sale
+    FROM products p LEFT JOIN stock s ON s.product_id=p.id WHERE p.company_id=$1 AND p.active GROUP BY p.id
+    HAVING COALESCE(sum(s.quantity),0) > 0 AND COALESCE((SELECT max(sa.created_at) FROM sale_items si JOIN sales sa ON sa.id=si.sale_id WHERE si.product_id=p.id AND sa.status='completed'), '1970-01-01') < now() - ($2 || ' days')::interval
+    ORDER BY last_sale NULLS FIRST`, [cid(req), String(days)]);
+  res.json(rows);
+});
+router.get('/stock/expiring', requirePermission('stock.view'), async (req, res) => {
+  const { rows } = await db.query(`SELECT m.lot, m.expires_on, p.name, b.name AS branch, sum(m.quantity) AS quantity FROM stock_movements m
+    JOIN products p ON p.id=m.product_id JOIN branches b ON b.id=m.branch_id
+    WHERE m.company_id=$1 AND m.expires_on IS NOT NULL AND m.expires_on <= CURRENT_DATE + 30
+    GROUP BY m.lot, m.expires_on, p.name, b.name HAVING sum(m.quantity) > 0 ORDER BY m.expires_on`, [cid(req)]);
+  res.json(rows);
+});
+
+// ================= CAIXA =================
+router.get('/cash/current', async (req, res) => {
+  const branch = await defaultBranch(db, cid(req), req.query.branch_id);
+  const cr = (await db.query(`SELECT * FROM cash_registers WHERE company_id=$1 AND branch_id=$2 AND status='open'`, [cid(req), branch])).rows[0];
+  if (!cr) return res.json({ open: false, branch_id: branch });
+  const sum = (await db.query(`SELECT method, kind, sum(amount) AS total FROM cash_movements WHERE cash_register_id=$1 GROUP BY method, kind ORDER BY method, kind`, [cr.id])).rows;
+  const expectedCash = (await db.query(`SELECT COALESCE(sum(amount),0) AS v FROM cash_movements WHERE cash_register_id=$1 AND method='cash'`, [cr.id])).rows[0].v;
+  res.json({ open: true, register: cr, summary: sum, expected_cash: expectedCash });
+});
+router.post('/cash/open', requirePermission('sales.create'), async (req, res) => {
+  const d = parse(z.object({ branch_id: z.coerce.number().int().optional(), opening_amount: money.default(0) }), req.body);
+  const out = await db.tx(async (c) => {
+    const branch = await defaultBranch(c, cid(req), d.branch_id);
+    const cr = (await c.query(`INSERT INTO cash_registers (company_id, branch_id, opened_by, opening_amount) VALUES ($1,$2,$3,$4) RETURNING *`,
+      [cid(req), branch, req.user.id, d.opening_amount]).catch((e) => { if (e.code === '23505') throw new HttpError(409, 'Já existe caixa aberto nesta loja'); throw e; })).rows[0];
+    await c.query(`INSERT INTO cash_movements (company_id, cash_register_id, kind, method, amount, user_id) VALUES ($1,$2,'opening','cash',$3,$4)`, [cid(req), cr.id, d.opening_amount, req.user.id]);
+    await audit({ client: c, req, action: 'cash.opened', entity: 'cash_registers', entityId: cr.id, data: { opening_amount: d.opening_amount } });
+    return cr;
+  });
+  res.status(201).json(out);
+});
+router.post('/cash/:id/movement', requirePermission('sales.create'), async (req, res) => {
+  const d = parse(z.object({ kind: z.enum(['withdrawal', 'supply']), amount: qty, notes: opt, authorization: authzSchema }), req.body);
+  if (d.kind === 'withdrawal') await authorize(req, 'finance.view', d.authorization);
+  await db.tx(async (c) => {
+    const cr = (await c.query(`SELECT * FROM cash_registers WHERE id=$1 AND company_id=$2 AND status='open' FOR UPDATE`, [req.params.id, cid(req)])).rows[0];
+    if (!cr) throw new HttpError(404, 'Caixa aberto não encontrado');
+    if (d.kind === 'withdrawal') {
+      const cash = (await c.query(`SELECT COALESCE(sum(amount),0) AS v FROM cash_movements WHERE cash_register_id=$1 AND method='cash'`, [cr.id])).rows[0].v;
+      if (d.amount > cash) throw new HttpError(400, `Saldo em dinheiro insuficiente (R$ ${cash.toFixed(2)})`);
+    }
+    await c.query(`INSERT INTO cash_movements (company_id, cash_register_id, kind, method, amount, notes, user_id) VALUES ($1,$2,$3,'cash',$4,$5,$6)`,
+      [cid(req), cr.id, d.kind, d.kind === 'withdrawal' ? -d.amount : d.amount, d.notes, req.user.id]);
+    await audit({ client: c, req, action: 'cash.' + d.kind, entity: 'cash_registers', entityId: cr.id, data: { amount: d.amount, notes: d.notes } });
+  });
+  res.status(201).json({ ok: true });
+});
+router.post('/cash/:id/close', requirePermission('sales.create'), async (req, res) => {
+  const d = parse(z.object({ closing_amount: money }), req.body);
+  const out = await db.tx(async (c) => {
+    const cr = (await c.query(`SELECT * FROM cash_registers WHERE id=$1 AND company_id=$2 AND status='open' FOR UPDATE`, [req.params.id, cid(req)])).rows[0];
+    if (!cr) throw new HttpError(404, 'Caixa aberto não encontrado');
+    const expected = (await c.query(`SELECT COALESCE(sum(amount),0) AS v FROM cash_movements WHERE cash_register_id=$1 AND method='cash'`, [cr.id])).rows[0].v;
+    const diff = round2(d.closing_amount - expected);
+    const r = (await c.query(`UPDATE cash_registers SET status='closed', closed_by=$2, closed_at=now(), expected_amount=$3, closing_amount=$4, difference=$5 WHERE id=$1 RETURNING *`,
+      [cr.id, req.user.id, expected, d.closing_amount, diff])).rows[0];
+    await audit({ client: c, req, action: 'cash.closed', entity: 'cash_registers', entityId: cr.id, data: { expected, closing: d.closing_amount, difference: diff } });
+    return r;
+  });
+  res.json(out);
+});
+router.get('/cash/history', async (req, res) => {
+  const { rows } = await db.query(`SELECT cr.*, b.name AS branch, uo.name AS opened_by_name, uc.name AS closed_by_name FROM cash_registers cr
+    JOIN branches b ON b.id=cr.branch_id JOIN users uo ON uo.id=cr.opened_by LEFT JOIN users uc ON uc.id=cr.closed_by
+    WHERE cr.company_id=$1 ORDER BY cr.id DESC LIMIT 200`, [cid(req)]);
+  res.json(rows);
+});
+
+// ================= VENDAS (PDV) =================
+const saleSchema = z.object({
+  client_uuid: z.string().uuid(),
+  branch_id: z.coerce.number().int().optional(),
+  customer_id: z.coerce.number().int().optional().nullable(),
+  seller_id: z.coerce.number().int().optional().nullable(),
+  items: z.array(z.object({ product_id: z.coerce.number().int(), quantity: qty, discount: money.optional() })).min(1).max(500),
+  discount: money.optional(),
+  payments: z.array(z.object({
+    method: z.enum(['cash', 'pix', 'debit', 'credit', 'transfer', 'store_credit']), amount: qty,
+    installments: z.coerce.number().int().min(1).max(24).optional(),
+  })).min(1),
+  authorization: authzSchema,
+});
+
+router.post('/sales', requirePermission('sales.create'), async (req, res) => {
+  const d = parse(saleSchema, req.body);
+  // Idempotencia: venda reenviada pela fila offline nao duplica
+  const dup = (await db.query('SELECT id FROM sales WHERE company_id=$1 AND client_uuid=$2', [cid(req), d.client_uuid])).rows[0];
+  if (dup) return res.status(200).json({ ...(await loadSale(req, dup.id)), duplicate: true });
+
+  const hasDiscount = (d.discount || 0) > 0 || d.items.some((i) => (i.discount || 0) > 0);
+  if (hasDiscount) await authorize(req, 'sales.discount', d.authorization);
+
+  const id = await db.tx(async (c) => {
+    const branch = await defaultBranch(c, cid(req), d.branch_id);
+    const cr = (await c.query(`SELECT id FROM cash_registers WHERE company_id=$1 AND branch_id=$2 AND status='open'`, [cid(req), branch])).rows[0];
+    if (!cr) throw new HttpError(409, 'Abra o caixa antes de vender', { code: 'CASH_CLOSED' });
+    let customer = null;
+    if (d.customer_id) {
+      customer = (await c.query('SELECT * FROM customers WHERE id=$1 AND company_id=$2 AND active FOR UPDATE', [d.customer_id, cid(req)])).rows[0];
+      if (!customer) throw new HttpError(400, 'Cliente inválido');
+    }
+    let sellerId = req.user.id;
+    if (d.seller_id) {
+      const s = (await c.query("SELECT id FROM users WHERE id=$1 AND company_id=$2 AND status='active'", [d.seller_id, cid(req)])).rows[0];
+      if (!s) throw new HttpError(400, 'Vendedor inválido');
+      sellerId = s.id;
+    }
+    // Precos sempre do banco
+    const ids = [...new Set(d.items.map((i) => i.product_id))];
+    const prods = (await c.query('SELECT * FROM products WHERE company_id=$1 AND id = ANY($2) AND active', [cid(req), ids])).rows;
+    const pmap = new Map(prods.map((p) => [Number(p.id), p]));
+    let subtotal = 0, itemDiscount = 0, costTotal = 0;
+    const lines = d.items.map((i) => {
+      const p = pmap.get(i.product_id);
+      if (!p) throw new HttpError(400, `Produto ${i.product_id} inválido ou inativo`);
+      const gross = round2(p.price * i.quantity);
+      const disc = round2(i.discount || 0);
+      if (disc > gross) throw new HttpError(400, `Desconto maior que o valor do item ${p.name}`);
+      subtotal += gross; itemDiscount += disc; costTotal += p.cost * i.quantity;
+      return { p, quantity: i.quantity, disc, total: round2(gross - disc) };
+    });
+    subtotal = round2(subtotal);
+    const discount = round2(itemDiscount + (d.discount || 0));
+    const total = round2(subtotal - discount);
+    if (total < 0) throw new HttpError(400, 'Desconto maior que o total');
+    const paid = round2(d.payments.reduce((s, p) => s + p.amount, 0));
+    const cashPaid = round2(d.payments.filter((p) => p.method === 'cash').reduce((s, p) => s + p.amount, 0));
+    if (paid < total) throw new HttpError(400, `Pagamento insuficiente: falta R$ ${(total - paid).toFixed(2)}`);
+    const change = round2(paid - total);
+    if (change > cashPaid) throw new HttpError(400, 'Troco só é permitido sobre pagamento em dinheiro');
+    const credit = round2(d.payments.filter((p) => p.method === 'store_credit').reduce((s, p) => s + p.amount, 0));
+    if (credit > 0) {
+      if (!customer) throw new HttpError(400, 'Credário exige cliente identificado');
+      const open = (await c.query("SELECT COALESCE(sum(amount),0) AS v FROM accounts_receivable WHERE company_id=$1 AND customer_id=$2 AND status='open'", [cid(req), customer.id])).rows[0].v;
+      if (open + credit > customer.credit_limit) throw new HttpError(400, `Limite de crédito excedido (disponível R$ ${Math.max(0, customer.credit_limit - open).toFixed(2)})`);
+    }
+
+    const sale = (await c.query(`INSERT INTO sales (company_id, branch_id, cash_register_id, customer_id, seller_id, client_uuid, subtotal, discount, total, cost_total, paid, change)
+      VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12) RETURNING id`,
+    [cid(req), branch, cr.id, customer?.id || null, sellerId, d.client_uuid, subtotal, discount, total, round2(costTotal), paid, change])).rows[0];
+
+    for (const l of lines) {
+      await c.query(`INSERT INTO sale_items (company_id, sale_id, product_id, quantity, unit_price, unit_cost, discount, total) VALUES ($1,$2,$3,$4,$5,$6,$7,$8)`,
+        [cid(req), sale.id, l.p.id, l.quantity, l.p.price, l.p.cost, l.disc, l.total]);
+      await stockMove(c, { companyId: cid(req), branchId: branch, productId: l.p.id, kind: 'sale', delta: -l.quantity, userId: req.user.id, reference: `Venda #${sale.id}` });
+    }
+    for (const p of d.payments) {
+      const amount = p.method === 'cash' ? round2(p.amount - change) : p.amount;
+      if (amount <= 0) continue;
+      await c.query('INSERT INTO payments (company_id, sale_id, method, amount, installments) VALUES ($1,$2,$3,$4,$5)', [cid(req), sale.id, p.method, amount, p.installments || 1]);
+      await c.query(`INSERT INTO cash_movements (company_id, cash_register_id, kind, method, amount, sale_id, user_id) VALUES ($1,$2,'sale',$3,$4,$5,$6)`,
+        [cid(req), cr.id, p.method, amount, sale.id, req.user.id]);
+      if (p.method === 'store_credit') {
+        const n = p.installments || 1;
+        for (let k = 0; k < n; k++) {
+          const part = k === n - 1 ? round2(amount - round2(amount / n) * (n - 1)) : round2(amount / n);
+          await c.query(`INSERT INTO accounts_receivable (company_id, customer_id, sale_id, description, amount, due_date) VALUES ($1,$2,$3,$4,$5, CURRENT_DATE + ($6 || ' months')::interval)`,
+            [cid(req), customer.id, sale.id, `Venda #${sale.id} - parcela ${k + 1}/${n}`, part, String(k + 1)]);
+        }
+      }
+    }
+    const received = round2(total - credit);
+    if (received > 0) await c.query(`INSERT INTO financial_transactions (company_id, kind, category, description, amount, source, source_id) VALUES ($1,'income','Vendas',$2,$3,'sale',$4)`,
+      [cid(req), `Venda #${sale.id}`, received, sale.id]);
+    if (customer) await c.query('UPDATE customers SET loyalty_points = loyalty_points + $2 WHERE id=$1', [customer.id, Math.floor(total)]);
+    await audit({ client: c, req, action: 'sale.created', entity: 'sales', entityId: sale.id, data: { total, discount } });
+    return sale.id;
+  }).catch(async (e) => {
+    // Corrida entre duas sincronizacoes simultaneas da mesma venda
+    if (e.code === '23505' && String(e.constraint).includes('client_uuid')) {
+      const ex = (await db.query('SELECT id FROM sales WHERE company_id=$1 AND client_uuid=$2', [cid(req), d.client_uuid])).rows[0];
+      if (ex) return -ex.id;
+    }
+    throw e;
+  });
+  if (id < 0) return res.status(200).json({ ...(await loadSale(req, -id)), duplicate: true });
+  res.status(201).json(await loadSale(req, id));
+});
+
+async function loadSale(req, id) {
+  const s = (await db.query(`SELECT s.*, c.name AS customer, u.name AS seller, b.name AS branch FROM sales s LEFT JOIN customers c ON c.id=s.customer_id
+    LEFT JOIN users u ON u.id=s.seller_id JOIN branches b ON b.id=s.branch_id WHERE s.id=$1 AND s.company_id=$2`, [id, cid(req)])).rows[0];
+  if (!s) throw new HttpError(404, 'Venda não encontrada');
+  s.items = (await db.query('SELECT si.*, p.name FROM sale_items si JOIN products p ON p.id=si.product_id WHERE si.sale_id=$1 AND si.company_id=$2', [id, cid(req)])).rows;
+  s.payments = (await db.query('SELECT method, amount, installments FROM payments WHERE sale_id=$1 AND company_id=$2', [id, cid(req)])).rows;
+  s.company = req.company.trade_name;
+  return s;
+}
+
+router.get('/sales', requirePermission('sales.view'), async (req, res) => {
+  const { from, to, status } = req.query;
+  const { rows } = await db.query(`SELECT s.id, s.created_at, s.total, s.discount, s.status, c.name AS customer, u.name AS seller, b.name AS branch,
+      (SELECT string_agg(DISTINCT method, ', ') FROM payments p WHERE p.sale_id=s.id) AS methods
+    FROM sales s LEFT JOIN customers c ON c.id=s.customer_id LEFT JOIN users u ON u.id=s.seller_id JOIN branches b ON b.id=s.branch_id
+    WHERE s.company_id=$1 AND ($2::date IS NULL OR s.created_at::date >= $2) AND ($3::date IS NULL OR s.created_at::date <= $3) AND ($4::text IS NULL OR s.status=$4)
+    ORDER BY s.id DESC LIMIT 1000`, [cid(req), from || null, to || null, status || null]);
+  res.json(rows);
+});
+router.get('/sales/:id', async (req, res) => {
+  const s = await loadSale(req, req.params.id);
+  if (!hasPermission(req.user, 'sales.view') && Number(s.seller_id) !== Number(req.user.id)) throw new HttpError(403, 'Acesso negado');
+  res.json(s);
+});
+
+// Cancelamento (mesmo dia/caixa aberto) e devolucao: estornam estoque, caixa, financeiro e credario.
+async function reverseSale(req, id, mode, reason) {
+  return db.tx(async (c) => {
+    const s = (await c.query('SELECT * FROM sales WHERE id=$1 AND company_id=$2 FOR UPDATE', [id, cid(req)])).rows[0];
+    if (!s) throw new HttpError(404, 'Venda não encontrada');
+    if (s.status !== 'completed') throw new HttpError(400, 'Venda já cancelada/devolvida');
+    const recv = (await c.query("SELECT count(*) AS n FROM accounts_receivable WHERE sale_id=$1 AND status='received'", [s.id])).rows[0].n;
+    if (recv > 0) throw new HttpError(400, 'Venda possui parcelas de credário já recebidas; estorne-as no financeiro antes.');
+    const cr = (await c.query("SELECT id FROM cash_registers WHERE company_id=$1 AND branch_id=$2 AND status='open'", [cid(req), s.branch_id])).rows[0];
+    if (!cr) throw new HttpError(409, 'Abra o caixa para registrar o estorno');
+    const items = (await c.query('SELECT * FROM sale_items WHERE sale_id=$1', [s.id])).rows;
+    for (const i of items) {
+      await stockMove(c, { companyId: cid(req), branchId: s.branch_id, productId: i.product_id, kind: mode === 'cancel' ? 'sale_cancel' : 'return', delta: i.quantity, userId: req.user.id, reference: `${mode === 'cancel' ? 'Cancelamento' : 'Devolução'} venda #${s.id}` });
+    }
+    const pays = (await c.query("SELECT * FROM payments WHERE sale_id=$1 AND method <> 'store_credit'", [s.id])).rows;
+    for (const p of pays) {
+      await c.query(`INSERT INTO cash_movements (company_id, cash_register_id, kind, method, amount, sale_id, notes, user_id) VALUES ($1,$2,'cancel',$3,$4,$5,$6,$7)`,
+        [cid(req), cr.id, p.method, -p.amount, s.id, reason, req.user.id]);
+    }
+    await c.query("UPDATE accounts_receivable SET status='cancelled' WHERE sale_id=$1 AND status='open'", [s.id]);
+    const refunded = round2(pays.reduce((t, p) => t + p.amount, 0));
+    if (refunded > 0) await c.query(`INSERT INTO financial_transactions (company_id, kind, category, description, amount, source, source_id) VALUES ($1,'expense','Estornos de vendas',$2,$3,'sale',$4)`,
+      [cid(req), `${mode === 'cancel' ? 'Cancelamento' : 'Devolução'} venda #${s.id}`, refunded, s.id]);
+    if (s.customer_id) await c.query('UPDATE customers SET loyalty_points = GREATEST(0, loyalty_points - $2) WHERE id=$1', [s.customer_id, Math.floor(s.total)]);
+    await c.query(`UPDATE sales SET status=$2, cancelled_by=$3, cancel_reason=$4 WHERE id=$1`, [s.id, mode === 'cancel' ? 'cancelled' : 'returned', req.user.id, reason]);
+    await audit({ client: c, req, action: 'sale.' + (mode === 'cancel' ? 'cancelled' : 'returned'), entity: 'sales', entityId: s.id, data: { reason, total: s.total } });
+    return { ok: true };
+  });
+}
+router.post('/sales/:id/cancel', async (req, res) => {
+  const d = parse(z.object({ reason: z.string().min(3), authorization: authzSchema }), req.body);
+  await authorize(req, 'sales.cancel', d.authorization);
+  res.json(await reverseSale(req, req.params.id, 'cancel', d.reason));
+});
+router.post('/sales/:id/return', async (req, res) => {
+  const d = parse(z.object({ reason: z.string().min(3), authorization: authzSchema }), req.body);
+  await authorize(req, 'sales.cancel', d.authorization);
+  res.json(await reverseSale(req, req.params.id, 'return', d.reason));
+});
+
+// ================= CLIENTES =================
+const customerSchema = z.object({
+  name: z.string().trim().min(2), document: opt, email: z.string().email().optional().nullable().or(z.literal('')), phone: opt, whatsapp: opt,
+  address: opt, credit_limit: money.optional(), active: z.boolean().optional(),
+});
+router.get('/customers', async (req, res) => {
+  const { rows } = await db.query(`SELECT c.*, (SELECT COALESCE(sum(amount),0) FROM accounts_receivable a WHERE a.customer_id=c.id AND a.status='open') AS open_balance
+    FROM customers c WHERE company_id=$1 AND ($2::text IS NULL OR name ILIKE '%'||$2||'%' OR document ILIKE $2||'%') ORDER BY name LIMIT 1000`, [cid(req), req.query.q || null]);
+  res.json(rows);
+});
+router.get('/customers/:id', async (req, res) => {
+  const c = (await db.query('SELECT * FROM customers WHERE id=$1 AND company_id=$2', [req.params.id, cid(req)])).rows[0];
+  if (!c) throw new HttpError(404, 'Cliente não encontrado');
+  c.sales = (await db.query('SELECT id, created_at, total, status FROM sales WHERE customer_id=$1 AND company_id=$2 ORDER BY id DESC LIMIT 200', [c.id, cid(req)])).rows;
+  c.receivables = (await db.query('SELECT * FROM accounts_receivable WHERE customer_id=$1 AND company_id=$2 ORDER BY due_date', [c.id, cid(req)])).rows;
+  res.json(c);
+});
+router.post('/customers', async (req, res) => {
+  const d = parse(customerSchema, req.body);
+  const { rows } = await db.query(`INSERT INTO customers (company_id, name, document, email, phone, whatsapp, address, credit_limit) VALUES ($1,$2,$3,$4,$5,$6,$7,$8) RETURNING *`,
+    [cid(req), d.name, d.document || null, d.email || null, d.phone, d.whatsapp, d.address, d.credit_limit || 0])
+    .catch((e) => { if (e.code === '23505') throw new HttpError(409, 'CPF/CNPJ já cadastrado'); throw e; });
+  await audit({ req, action: 'customer.created', entity: 'customers', entityId: rows[0].id });
+  res.status(201).json(rows[0]);
+});
+router.put('/customers/:id', async (req, res) => {
+  const d = parse(customerSchema, req.body);
+  if (d.credit_limit != null && !hasPermission(req.user, 'finance.view')) {
+    const cur = (await db.query('SELECT credit_limit FROM customers WHERE id=$1 AND company_id=$2', [req.params.id, cid(req)])).rows[0];
+    if (cur && Number(cur.credit_limit) !== Number(d.credit_limit)) throw new HttpError(403, 'Alterar limite de crédito exige permissão financeira');
+  }
+  const { rows } = await db.query(`UPDATE customers SET name=$3, document=$4, email=$5, phone=$6, whatsapp=$7, address=$8, credit_limit=COALESCE($9,credit_limit), active=COALESCE($10,active)
+    WHERE id=$1 AND company_id=$2 RETURNING *`, [req.params.id, cid(req), d.name, d.document || null, d.email || null, d.phone, d.whatsapp, d.address, d.credit_limit ?? null, d.active ?? null])
+    .catch((e) => { if (e.code === '23505') throw new HttpError(409, 'CPF/CNPJ já cadastrado'); throw e; });
+  if (!rows[0]) throw new HttpError(404, 'Cliente não encontrado');
+  await audit({ req, action: 'customer.updated', entity: 'customers', entityId: rows[0].id });
+  res.json(rows[0]);
+});
+
+// ================= FORNECEDORES E COMPRAS =================
+const supplierSchema = z.object({ name: z.string().min(2), document: opt, email: opt, phone: opt, address: opt, active: z.boolean().optional() });
+router.get('/suppliers', requireModule('suppliers'), async (req, res) => res.json((await db.query('SELECT * FROM suppliers WHERE company_id=$1 ORDER BY name', [cid(req)])).rows));
+router.post('/suppliers', requireModule('suppliers'), requirePermission('products.edit'), async (req, res) => {
+  const d = parse(supplierSchema, req.body);
+  const { rows } = await db.query('INSERT INTO suppliers (company_id, name, document, email, phone, address) VALUES ($1,$2,$3,$4,$5,$6) RETURNING *',
+    [cid(req), d.name, d.document || null, d.email, d.phone, d.address]).catch((e) => { if (e.code === '23505') throw new HttpError(409, 'Documento já cadastrado'); throw e; });
+  await audit({ req, action: 'supplier.created', entity: 'suppliers', entityId: rows[0].id });
+  res.status(201).json(rows[0]);
+});
+router.put('/suppliers/:id', requireModule('suppliers'), requirePermission('products.edit'), async (req, res) => {
+  const d = parse(supplierSchema, req.body);
+  const { rows } = await db.query('UPDATE suppliers SET name=$3, document=$4, email=$5, phone=$6, address=$7, active=COALESCE($8,active) WHERE id=$1 AND company_id=$2 RETURNING *',
+    [req.params.id, cid(req), d.name, d.document || null, d.email, d.phone, d.address, d.active ?? null]);
+  if (!rows[0]) throw new HttpError(404, 'Fornecedor não encontrado');
+  res.json(rows[0]);
+});
+
+router.get('/purchases', requireModule('purchases'), async (req, res) => {
+  const { rows } = await db.query(`SELECT p.*, s.name AS supplier, b.name AS branch FROM purchases p LEFT JOIN suppliers s ON s.id=p.supplier_id JOIN branches b ON b.id=p.branch_id
+    WHERE p.company_id=$1 ORDER BY p.id DESC LIMIT 500`, [cid(req)]);
+  res.json(rows);
+});
+router.post('/purchases', requireModule('purchases'), requirePermission('products.edit'), async (req, res) => {
+  const d = parse(z.object({
+    supplier_id: z.coerce.number().int(), branch_id: z.coerce.number().int().optional(), status: z.enum(['quote', 'ordered']).default('ordered'),
+    items: z.array(z.object({ product_id: z.coerce.number().int(), quantity: qty, unit_cost: money })).min(1),
+  }), req.body);
+  const out = await db.tx(async (c) => {
+    const sup = (await c.query('SELECT id FROM suppliers WHERE id=$1 AND company_id=$2', [d.supplier_id, cid(req)])).rows[0];
+    if (!sup) throw new HttpError(400, 'Fornecedor inválido');
+    const branch = await defaultBranch(c, cid(req), d.branch_id);
+    const total = round2(d.items.reduce((s, i) => s + i.quantity * i.unit_cost, 0));
+    const p = (await c.query('INSERT INTO purchases (company_id, branch_id, supplier_id, status, total) VALUES ($1,$2,$3,$4,$5) RETURNING *', [cid(req), branch, sup.id, d.status, total])).rows[0];
+    for (const i of d.items) {
+      const ok = await c.query('SELECT 1 FROM products WHERE id=$1 AND company_id=$2', [i.product_id, cid(req)]);
+      if (!ok.rows.length) throw new HttpError(400, `Produto ${i.product_id} inválido`);
+      await c.query('INSERT INTO purchase_items (company_id, purchase_id, product_id, quantity, unit_cost) VALUES ($1,$2,$3,$4,$5)', [cid(req), p.id, i.product_id, i.quantity, i.unit_cost]);
+    }
+    await audit({ client: c, req, action: 'purchase.created', entity: 'purchases', entityId: p.id, data: { total } });
+    return p;
+  });
+  res.status(201).json(out);
+});
+// Recebimento: entra no estoque, atualiza custo e gera conta a pagar
+router.post('/purchases/:id/receive', requireModule('purchases'), requirePermission('products.edit'), async (req, res) => {
+  const d = parse(z.object({ due_date: z.string(), installments: z.coerce.number().int().min(1).max(24).default(1) }), req.body);
+  await db.tx(async (c) => {
+    const p = (await c.query("SELECT * FROM purchases WHERE id=$1 AND company_id=$2 FOR UPDATE", [req.params.id, cid(req)])).rows[0];
+    if (!p) throw new HttpError(404, 'Compra não encontrada');
+    if (!['ordered', 'quote'].includes(p.status)) throw new HttpError(400, 'Compra já recebida ou cancelada');
+    const items = (await c.query('SELECT * FROM purchase_items WHERE purchase_id=$1', [p.id])).rows;
+    for (const i of items) {
+      await stockMove(c, { companyId: cid(req), branchId: p.branch_id, productId: i.product_id, kind: 'in', delta: i.quantity, userId: req.user.id, reference: `Compra #${p.id}` });
+      await c.query('UPDATE products SET cost=$3, updated_at=now() WHERE id=$1 AND company_id=$2', [i.product_id, cid(req), i.unit_cost]);
+    }
+    const n = d.installments;
+    for (let k = 0; k < n; k++) {
+      const part = k === n - 1 ? round2(p.total - round2(p.total / n) * (n - 1)) : round2(p.total / n);
+      await c.query(`INSERT INTO accounts_payable (company_id, supplier_id, purchase_id, description, cost_center, amount, due_date) VALUES ($1,$2,$3,$4,'Compras',$5, $6::date + ($7 || ' months')::interval)`,
+        [cid(req), p.supplier_id, p.id, `Compra #${p.id} - parcela ${k + 1}/${n}`, part, d.due_date, String(k)]);
+    }
+    await c.query("UPDATE purchases SET status='received', received_at=now() WHERE id=$1", [p.id]);
+    await audit({ client: c, req, action: 'purchase.received', entity: 'purchases', entityId: p.id });
+  });
+  res.json({ ok: true });
+});
+router.post('/purchases/:id/cancel', requireModule('purchases'), requirePermission('products.edit'), async (req, res) => {
+  const r = await db.query("UPDATE purchases SET status='cancelled' WHERE id=$1 AND company_id=$2 AND status IN ('quote','ordered') RETURNING id", [req.params.id, cid(req)]);
+  if (!r.rows[0]) throw new HttpError(400, 'Compra não pode ser cancelada');
+  await audit({ req, action: 'purchase.cancelled', entity: 'purchases', entityId: req.params.id });
+  res.json({ ok: true });
+});
+
+// ================= FINANCEIRO =================
+const fin = [requireModule('finance'), requirePermission('finance.view')];
+router.get('/finance/payables', ...fin, async (req, res) => {
+  res.json((await db.query(`SELECT a.*, s.name AS supplier FROM accounts_payable a LEFT JOIN suppliers s ON s.id=a.supplier_id WHERE a.company_id=$1 AND ($2::text IS NULL OR a.status=$2) ORDER BY a.due_date`, [cid(req), req.query.status || null])).rows);
+});
+router.post('/finance/payables', ...fin, async (req, res) => {
+  const d = parse(z.object({ description: z.string().min(2), amount: qty, due_date: z.string(), cost_center: opt, supplier_id: z.coerce.number().int().optional().nullable() }), req.body);
+  if (d.supplier_id) { const ok = await db.query('SELECT 1 FROM suppliers WHERE id=$1 AND company_id=$2', [d.supplier_id, cid(req)]); if (!ok.rows.length) throw new HttpError(400, 'Fornecedor inválido'); }
+  const { rows } = await db.query('INSERT INTO accounts_payable (company_id, supplier_id, description, cost_center, amount, due_date) VALUES ($1,$2,$3,$4,$5,$6) RETURNING *',
+    [cid(req), d.supplier_id || null, d.description, d.cost_center, d.amount, d.due_date]);
+  await audit({ req, action: 'payable.created', entity: 'accounts_payable', entityId: rows[0].id, data: { amount: d.amount } });
+  res.status(201).json(rows[0]);
+});
+router.post('/finance/payables/:id/pay', ...fin, async (req, res) => {
+  await db.tx(async (c) => {
+    const a = (await c.query("SELECT * FROM accounts_payable WHERE id=$1 AND company_id=$2 AND status='open' FOR UPDATE", [req.params.id, cid(req)])).rows[0];
+    if (!a) throw new HttpError(404, 'Conta em aberto não encontrada');
+    await c.query("UPDATE accounts_payable SET status='paid', paid_at=CURRENT_DATE WHERE id=$1", [a.id]);
+    await c.query(`INSERT INTO financial_transactions (company_id, kind, category, cost_center, description, amount, source, source_id) VALUES ($1,'expense',$2,$3,$4,$5,'payable',$6)`,
+      [cid(req), a.purchase_id ? 'Compras' : 'Despesas', a.cost_center, a.description, a.amount, a.id]);
+    await audit({ client: c, req, action: 'payable.paid', entity: 'accounts_payable', entityId: a.id, data: { amount: a.amount } });
+  });
+  res.json({ ok: true });
+});
+router.get('/finance/receivables', ...fin, async (req, res) => {
+  res.json((await db.query(`SELECT a.*, c.name AS customer, (a.status='open' AND a.due_date < CURRENT_DATE) AS overdue FROM accounts_receivable a LEFT JOIN customers c ON c.id=a.customer_id
+    WHERE a.company_id=$1 AND ($2::text IS NULL OR a.status=$2) ORDER BY a.due_date`, [cid(req), req.query.status || null])).rows);
+});
+router.post('/finance/receivables', ...fin, async (req, res) => {
+  const d = parse(z.object({ description: z.string().min(2), amount: qty, due_date: z.string(), customer_id: z.coerce.number().int().optional().nullable() }), req.body);
+  if (d.customer_id) { const ok = await db.query('SELECT 1 FROM customers WHERE id=$1 AND company_id=$2', [d.customer_id, cid(req)]); if (!ok.rows.length) throw new HttpError(400, 'Cliente inválido'); }
+  const { rows } = await db.query('INSERT INTO accounts_receivable (company_id, customer_id, description, amount, due_date) VALUES ($1,$2,$3,$4,$5) RETURNING *',
+    [cid(req), d.customer_id || null, d.description, d.amount, d.due_date]);
+  await audit({ req, action: 'receivable.created', entity: 'accounts_receivable', entityId: rows[0].id });
+  res.status(201).json(rows[0]);
+});
+router.post('/finance/receivables/:id/receive', ...fin, async (req, res) => {
+  await db.tx(async (c) => {
+    const a = (await c.query("SELECT * FROM accounts_receivable WHERE id=$1 AND company_id=$2 AND status='open' FOR UPDATE", [req.params.id, cid(req)])).rows[0];
+    if (!a) throw new HttpError(404, 'Conta em aberto não encontrada');
+    await c.query("UPDATE accounts_receivable SET status='received', received_at=CURRENT_DATE WHERE id=$1", [a.id]);
+    await c.query(`INSERT INTO financial_transactions (company_id, kind, category, description, amount, source, source_id) VALUES ($1,'income',$2,$3,$4,'receivable',$5)`,
+      [cid(req), a.sale_id ? 'Credário' : 'Receitas', a.description, a.amount, a.id]);
+    await audit({ client: c, req, action: 'receivable.received', entity: 'accounts_receivable', entityId: a.id, data: { amount: a.amount } });
+  });
+  res.json({ ok: true });
+});
+router.get('/finance/transactions', ...fin, async (req, res) => {
+  res.json((await db.query(`SELECT * FROM financial_transactions WHERE company_id=$1 AND ($2::date IS NULL OR occurred_on >= $2) AND ($3::date IS NULL OR occurred_on <= $3) ORDER BY occurred_on DESC, id DESC LIMIT 1000`,
+    [cid(req), req.query.from || null, req.query.to || null])).rows);
+});
+router.post('/finance/transactions', ...fin, async (req, res) => {
+  const d = parse(z.object({ kind: z.enum(['income', 'expense', 'transfer']), category: opt, cost_center: opt, description: z.string().min(2), amount: qty, occurred_on: opt }), req.body);
+  const { rows } = await db.query(`INSERT INTO financial_transactions (company_id, kind, category, cost_center, description, amount, occurred_on, source) VALUES ($1,$2,$3,$4,$5,$6,COALESCE($7::date,CURRENT_DATE),'manual') RETURNING *`,
+    [cid(req), d.kind, d.category, d.cost_center, d.description, d.amount, d.occurred_on || null]);
+  await audit({ req, action: 'transaction.created', entity: 'financial_transactions', entityId: rows[0].id, data: d });
+  res.status(201).json(rows[0]);
+});
+router.get('/finance/cashflow', ...fin, async (req, res) => {
+  const { rows } = await db.query(`SELECT to_char(occurred_on,'YYYY-MM') AS month,
+      sum(amount) FILTER (WHERE kind='income') AS income, sum(amount) FILTER (WHERE kind='expense') AS expense
+    FROM financial_transactions WHERE company_id=$1 AND occurred_on >= CURRENT_DATE - interval '12 months' GROUP BY 1 ORDER BY 1`, [cid(req)]);
+  const projected = (await db.query(`SELECT
+    (SELECT COALESCE(sum(amount),0) FROM accounts_receivable WHERE company_id=$1 AND status='open' AND due_date <= CURRENT_DATE + 30) AS in_30,
+    (SELECT COALESCE(sum(amount),0) FROM accounts_payable WHERE company_id=$1 AND status='open' AND due_date <= CURRENT_DATE + 30) AS out_30`, [cid(req)])).rows[0];
+  res.json({ months: rows.map((r) => ({ ...r, income: r.income || 0, expense: r.expense || 0, balance: round2((r.income || 0) - (r.expense || 0)) })), projected });
+});
+// DRE gerencial
+router.get('/finance/dre', ...fin, async (req, res) => {
+  const from = req.query.from || new Date(new Date().getFullYear(), new Date().getMonth(), 1).toISOString().slice(0, 10);
+  const to = req.query.to || new Date().toISOString().slice(0, 10);
+  const s = (await db.query(`SELECT COALESCE(sum(subtotal),0) AS gross, COALESCE(sum(discount),0) AS discounts, COALESCE(sum(total),0) AS net, COALESCE(sum(cost_total),0) AS cogs
+    FROM sales WHERE company_id=$1 AND status='completed' AND created_at::date BETWEEN $2 AND $3`, [cid(req), from, to])).rows[0];
+  const exp = (await db.query(`SELECT COALESCE(category,'Outras') AS category, sum(amount) AS total FROM financial_transactions
+    WHERE company_id=$1 AND kind='expense' AND COALESCE(category,'') NOT IN ('Compras','Estornos de vendas') AND occurred_on BETWEEN $2 AND $3 GROUP BY 1 ORDER BY 2 DESC`, [cid(req), from, to])).rows;
+  const other = (await db.query(`SELECT COALESCE(sum(amount),0) AS v FROM financial_transactions WHERE company_id=$1 AND kind='income' AND source='manual' AND occurred_on BETWEEN $2 AND $3`, [cid(req), from, to])).rows[0].v;
+  const expenses = round2(exp.reduce((t, e) => t + e.total, 0));
+  const grossProfit = round2(s.net - s.cogs);
+  res.json({
+    period: { from, to }, gross_revenue: s.gross, discounts: s.discounts, net_revenue: s.net, cogs: s.cogs, gross_profit: grossProfit,
+    gross_margin_pct: s.net ? round2(grossProfit / s.net * 100) : 0, operating_expenses: exp, other_income: other,
+    net_result: round2(grossProfit + other - expenses),
+  });
+});
+
+// ================= RELATORIOS =================
+async function sendReport(res, format, name, columns, rows) {
+  if (format === 'xlsx') {
+    const wb = new ExcelJS.Workbook();
+    const ws = wb.addWorksheet(name.slice(0, 30));
+    ws.columns = columns.map(([key, header]) => ({ key, header, width: 20 }));
+    ws.getRow(1).font = { bold: true };
+    rows.forEach((r) => ws.addRow(r));
+    res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
+    res.setHeader('Content-Disposition', `attachment; filename="${name}.xlsx"`);
+    await wb.xlsx.write(res);
+    return res.end();
+  }
+  res.json({ columns: columns.map(([key, header]) => ({ key, header })), rows });
+}
+const range = (q) => [q.from || '1970-01-01', q.to || '2999-12-31'];
+const REPORTS = {
+  sales: { perm: 'sales.view', cols: [['day', 'Data'], ['count', 'Vendas'], ['gross', 'Bruto'], ['discount', 'Descontos'], ['total', 'Líquido'], ['profit', 'Lucro bruto']],
+    sql: `SELECT to_char(created_at::date,'YYYY-MM-DD') AS day, count(*) AS count, sum(subtotal) AS gross, sum(discount) AS discount, sum(total) AS total, sum(total-cost_total) AS profit
+      FROM sales WHERE company_id=$1 AND status='completed' AND created_at::date BETWEEN $2 AND $3 GROUP BY 1 ORDER BY 1` },
+  products: { perm: 'reports.view', cols: [['name', 'Produto'], ['qty', 'Quantidade'], ['total', 'Faturamento'], ['profit', 'Lucro bruto'], ['margin', 'Margem %']],
+    sql: `SELECT p.name, sum(si.quantity) AS qty, sum(si.total) AS total, sum(si.total - si.unit_cost*si.quantity) AS profit,
+      round(CASE WHEN sum(si.total)>0 THEN sum(si.total - si.unit_cost*si.quantity)/sum(si.total)*100 ELSE 0 END,2) AS margin
+      FROM sale_items si JOIN sales s ON s.id=si.sale_id JOIN products p ON p.id=si.product_id
+      WHERE s.company_id=$1 AND s.status='completed' AND s.created_at::date BETWEEN $2 AND $3 GROUP BY p.name ORDER BY total DESC` },
+  stock: { perm: 'stock.view', cols: [['name', 'Produto'], ['quantity', 'Estoque'], ['min_stock', 'Mínimo'], ['cost_value', 'Valor (custo)'], ['price_value', 'Valor (venda)']],
+    sql: `SELECT p.name, COALESCE(sum(s.quantity),0) AS quantity, p.min_stock, round(COALESCE(sum(s.quantity),0)*p.cost,2) AS cost_value, round(COALESCE(sum(s.quantity),0)*p.price,2) AS price_value
+      FROM products p LEFT JOIN stock s ON s.product_id=p.id WHERE p.company_id=$1 AND p.active AND $2::text IS NOT NULL AND $3::text IS NOT NULL GROUP BY p.id ORDER BY p.name` },
+  sellers: { perm: 'reports.view', cols: [['name', 'Vendedor'], ['count', 'Vendas'], ['total', 'Total'], ['ticket', 'Ticket médio']],
+    sql: `SELECT COALESCE(u.name,'—') AS name, count(*) AS count, sum(s.total) AS total, round(avg(s.total),2) AS ticket FROM sales s LEFT JOIN users u ON u.id=s.seller_id
+      WHERE s.company_id=$1 AND s.status='completed' AND s.created_at::date BETWEEN $2 AND $3 GROUP BY u.name ORDER BY total DESC` },
+  cash: { perm: 'finance.view', cols: [['id', 'Caixa'], ['branch', 'Loja'], ['opened_at', 'Abertura'], ['closed_at', 'Fechamento'], ['expected_amount', 'Esperado'], ['closing_amount', 'Contado'], ['difference', 'Diferença']],
+    sql: `SELECT cr.id, b.name AS branch, to_char(cr.opened_at,'DD/MM/YYYY HH24:MI') AS opened_at, to_char(cr.closed_at,'DD/MM/YYYY HH24:MI') AS closed_at, cr.expected_amount, cr.closing_amount, cr.difference
+      FROM cash_registers cr JOIN branches b ON b.id=cr.branch_id WHERE cr.company_id=$1 AND cr.opened_at::date BETWEEN $2 AND $3 ORDER BY cr.id DESC` },
+  customers: { perm: 'reports.view', cols: [['name', 'Cliente'], ['purchases', 'Compras'], ['total', 'Total comprado'], ['open_balance', 'Em aberto']],
+    sql: `SELECT c.name, count(s.id) AS purchases, COALESCE(sum(s.total),0) AS total,
+      (SELECT COALESCE(sum(amount),0) FROM accounts_receivable a WHERE a.customer_id=c.id AND a.status='open') AS open_balance
+      FROM customers c LEFT JOIN sales s ON s.customer_id=c.id AND s.status='completed' AND s.created_at::date BETWEEN $2 AND $3 WHERE c.company_id=$1 GROUP BY c.id ORDER BY total DESC` },
+  suppliers: { perm: 'reports.view', module: 'suppliers', cols: [['name', 'Fornecedor'], ['purchases', 'Compras'], ['total', 'Total']],
+    sql: `SELECT s.name, count(p.id) AS purchases, COALESCE(sum(p.total),0) AS total FROM suppliers s LEFT JOIN purchases p ON p.supplier_id=s.id AND p.status='received' AND p.created_at::date BETWEEN $2 AND $3
+      WHERE s.company_id=$1 GROUP BY s.id ORDER BY total DESC` },
+  finance: { perm: 'finance.view', module: 'finance', cols: [['occurred_on', 'Data'], ['kind', 'Tipo'], ['category', 'Categoria'], ['description', 'Descrição'], ['amount', 'Valor']],
+    sql: `SELECT to_char(occurred_on,'YYYY-MM-DD') AS occurred_on, CASE kind WHEN 'income' THEN 'Receita' WHEN 'expense' THEN 'Despesa' ELSE 'Transferência' END AS kind, category, description, amount
+      FROM financial_transactions WHERE company_id=$1 AND occurred_on BETWEEN $2 AND $3 ORDER BY occurred_on, id` },
+};
+router.get('/reports/:name', async (req, res) => {
+  const r = REPORTS[req.params.name];
+  if (!r) throw new HttpError(404, 'Relatório não encontrado');
+  if (req.params.name !== 'sales' && !req.company.modules.includes('reports')) throw new HttpError(403, 'Relatórios avançados não incluídos no plano', { code: 'PLAN_MODULE' });
+  if (r.module && !req.company.modules.includes(r.module)) throw new HttpError(403, 'Módulo não incluído no plano', { code: 'PLAN_MODULE' });
+  if (!hasPermission(req.user, r.perm)) throw new HttpError(403, `Permissão necessária: ${r.perm}`);
+  const rows = (await db.query(r.sql, [cid(req), ...range(req.query)])).rows;
+  await sendReport(res, req.query.format, `relatorio-${req.params.name}`, r.cols, rows);
+});
+
+// ================= FUNCIONARIOS =================
+const ROLE_DEFAULTS = {
+  manager: ['sales.view', 'sales.create', 'sales.discount', 'sales.cancel', 'products.edit', 'stock.view', 'reports.view', 'finance.view'],
+  cashier: ['sales.create'], seller: ['sales.create', 'sales.view'], stockist: ['stock.view', 'products.edit'], finance: ['finance.view', 'reports.view', 'sales.view'],
+};
+router.get('/staff', requirePermission('staff.manage'), async (req, res) => {
+  res.json((await db.query(`SELECT id, name, username, email, role, permissions, status, last_login_at, totp_enabled FROM users WHERE company_id=$1 AND status <> 'deleted' ORDER BY id`, [cid(req)])).rows);
+});
+router.post('/staff', requirePermission('staff.manage'), async (req, res) => {
+  const d = parse(z.object({
+    name: z.string().min(2), email: z.string().email(), username: opt, role: z.enum(['manager', 'cashier', 'stockist', 'finance', 'seller']),
+    permissions: z.array(z.enum(ALL_PERMISSIONS)).optional(), password: z.string().optional(),
+  }), req.body);
+  const out = await db.tx(async (c) => {
+    await c.query('SELECT id FROM companies WHERE id=$1 FOR UPDATE', [cid(req)]); // serializa contagem de limite
+    const n = (await c.query("SELECT count(*) AS n FROM users WHERE company_id=$1 AND status IN ('active','suspended','blocked')", [cid(req)])).rows[0].n;
+    if (n >= req.company.max_users) throw new HttpError(403, `Limite do plano: ${req.company.max_users} usuário(s). Faça upgrade para adicionar mais.`, { code: 'PLAN_LIMIT' });
+    if (d.password) { const p = sec.validatePasswordStrength(d.password); if (p) throw new HttpError(400, 'Senha fraca: ' + p); }
+    const temp = d.password || sec.temporaryPassword();
+    const perms = d.permissions || ROLE_DEFAULTS[d.role];
+    if (perms.includes('staff.manage') && req.user.role !== 'owner') throw new HttpError(403, 'Somente o proprietário concede gestão de funcionários');
+    const u = (await c.query(`INSERT INTO users (company_id, role, name, username, email, password_hash, must_change_password, permissions) VALUES ($1,$2,$3,$4,$5,$6,true,$7) RETURNING id, name, email, role, permissions`,
+      [cid(req), d.role, d.name, d.username || null, d.email.toLowerCase(), await sec.hashPassword(temp), perms])
+      .catch((e) => { if (e.code === '23505') throw new HttpError(409, 'E-mail já cadastrado'); throw e; })).rows[0];
+    await audit({ client: c, req, action: 'staff.created', entity: 'users', entityId: u.id, data: { role: d.role, permissions: perms } });
+    return { ...u, temporary_password: d.password ? undefined : temp };
+  });
+  res.status(201).json(out);
+});
+router.put('/staff/:id', requirePermission('staff.manage'), async (req, res) => {
+  const d = parse(z.object({ name: z.string().min(2).optional(), role: z.enum(['manager', 'cashier', 'stockist', 'finance', 'seller']).optional(), permissions: z.array(z.enum(ALL_PERMISSIONS)).optional(), status: z.enum(['active', 'suspended', 'blocked']).optional() }), req.body);
+  const target = (await db.query('SELECT * FROM users WHERE id=$1 AND company_id=$2', [req.params.id, cid(req)])).rows[0];
+  if (!target) throw new HttpError(404, 'Funcionário não encontrado');
+  if (target.role === 'owner') throw new HttpError(400, 'O proprietário não pode ser alterado aqui');
+  if (d.permissions?.includes('staff.manage') && req.user.role !== 'owner') throw new HttpError(403, 'Somente o proprietário concede gestão de funcionários');
+  const { rows } = await db.query(`UPDATE users SET name=COALESCE($3,name), role=COALESCE($4,role), permissions=COALESCE($5,permissions), status=COALESCE($6,status), updated_at=now()
+    WHERE id=$1 AND company_id=$2 RETURNING id, name, email, role, permissions, status`, [target.id, cid(req), d.name, d.role, d.permissions, d.status]);
+  if (d.status && d.status !== 'active') await db.query('UPDATE user_sessions SET revoked_at=now() WHERE user_id=$1 AND revoked_at IS NULL', [target.id]);
+  await audit({ req, action: 'staff.updated', entity: 'users', entityId: target.id, data: d });
+  res.json(rows[0]);
+});
+router.post('/staff/:id/reset-password', requirePermission('staff.manage'), async (req, res) => {
+  const temp = sec.temporaryPassword();
+  const { rows } = await db.query(`UPDATE users SET password_hash=$3, must_change_password=true, failed_logins=0, locked_until=NULL WHERE id=$1 AND company_id=$2 AND role <> 'owner' RETURNING id`,
+    [req.params.id, cid(req), await sec.hashPassword(temp)]);
+  if (!rows[0]) throw new HttpError(404, 'Funcionário não encontrado');
+  await db.query('UPDATE user_sessions SET revoked_at=now() WHERE user_id=$1 AND revoked_at IS NULL', [req.params.id]);
+  await audit({ req, action: 'staff.password_reset', entity: 'users', entityId: req.params.id });
+  res.json({ temporary_password: temp });
+});
+
+// ================= MINHA ASSINATURA / NOTIFICACOES / EXPORTACAO =================
+router.get('/subscription', async (req, res) => {
+  const sub = (await db.query(`SELECT s.*, p.name AS plan, p.max_users, p.max_branches, p.modules FROM subscriptions s JOIN plans p ON p.id=s.plan_id WHERE s.company_id=$1 ORDER BY s.id DESC LIMIT 1`, [cid(req)])).rows[0];
+  const payments = (await db.query('SELECT id, amount, due_date, paid_at, method, status FROM subscription_payments WHERE company_id=$1 ORDER BY id DESC', [cid(req)])).rows;
+  const usage = (await db.query(`SELECT (SELECT count(*) FROM users WHERE company_id=$1 AND status IN ('active','suspended','blocked')) AS users,
+    (SELECT count(*) FROM branches WHERE company_id=$1 AND active) AS branches`, [cid(req)])).rows[0];
+  res.json({ subscription: sub, payments, usage, writable: req.company.writable });
+});
+router.get('/notifications', async (req, res) => {
+  res.json((await db.query('SELECT * FROM notifications WHERE company_id=$1 ORDER BY id DESC LIMIT 50', [cid(req)])).rows);
+});
+// Exportacao dos dados da propria empresa (disponivel inclusive em modo somente leitura)
+router.get('/export', async (req, res) => {
+  if (req.user.role !== 'owner') throw new HttpError(403, 'Somente o proprietário pode exportar todos os dados');
+  const data = await require('../services/backup').exportCompany(cid(req));
+  await audit({ req, action: 'company.self_export', entity: 'companies', entityId: cid(req) });
+  res.setHeader('Content-Disposition', 'attachment; filename="meus-dados.json"');
+  res.json(data);
+});
+
+module.exports = router;

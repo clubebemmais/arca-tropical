@@ -1,0 +1,30 @@
+{
+  "name": "arca-tropical-sistemas-pro",
+  "version": "1.0.0",
+  "description": "ARCA TROPICAL SISTEMAS PRO - SaaS multiempresa de gestão comercial",
+  "main": "src/server.js",
+  "scripts": {
+    "start": "node src/server.js",
+    "migrate": "node scripts/migrate.js",
+    "provision-admin": "node scripts/provision-admin.js",
+    "test": "node --test --test-concurrency=1 test/*.test.js",
+    "backup:full": "node scripts/backup.js",
+    "restore:full": "node scripts/restore.js"
+  },
+  "license": "UNLICENSED",
+  "dependencies": {
+    "bcryptjs": "^3.0.3",
+    "dotenv": "^18.0.10",
+    "exceljs": "^4.4.0",
+    "express": "^5.3.0",
+    "express-rate-limit": "^8.7.6",
+    "helmet": "^9.0.0",
+    "nodemailer": "^10.6.7",
+    "pg": "^8.23.1",
+    "zod": "^4.6.7"
+  },
+  "engines": {
+    "node": ">=20"
+  },
+  "private": true
+}
