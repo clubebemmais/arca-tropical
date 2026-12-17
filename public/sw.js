@@ -1,10 +1,10 @@
 // Service worker: app shell em cache para abrir sem internet (o PDV usa fila local de vendas).
 // A API nunca e servida do cache.
-const VERSION = 'arca-v11';
+const VERSION = 'arca-v12';
 const SHELL = [
   '/', '/index.html', '/css/app.css', '/manifest.webmanifest', '/img/logo.svg', '/img/icon-192.png',
   '/vendor/chart.umd.min.js', '/vendor/qrcode.js',
-  '/js/core.js', '/js/public.js', '/js/master.js', '/js/admin2.js', '/js/store.js', '/js/growth.js', '/js/reports.js', '/js/pdv.js', '/js/reseller.js', '/js/main.js', '/js/site.js',
+  '/js/core.js', '/js/public.js', '/js/master.js', '/js/admin2.js', '/js/store.js', '/js/growth.js', '/js/reports.js', '/js/credit.js', '/js/pdv.js', '/js/reseller.js', '/js/main.js', '/js/site.js',
 ];
 
 self.addEventListener('install', (e) => {

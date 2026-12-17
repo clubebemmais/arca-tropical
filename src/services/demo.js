@@ -94,6 +94,27 @@ async function createDemo({ ip, hours = 24 }) {
         await c.query(`UPDATE cash_registers SET status='closed', closed_by=$2, closed_at=$3, expected_amount=$4, closing_amount=$4, difference=0 WHERE id=$1`, [cr, user, close, round2(100 + cashIn)]);
       }
     }
+    // historico resumido dos 5 meses anteriores (para relatorios e credito): vendas sem movimentar o estoque atual
+    for (let day = 150; day >= 14; day--) {
+      const base = new Date(); base.setUTCDate(base.getUTCDate() - day); base.setUTCHours(11, 0, 0, 0);
+      const n = 7 + Math.floor(rand() * 6) + Math.floor((150 - day) / 40); // movimento cresce aos poucos
+      for (let k = 0; k < n; k++) {
+        const at = new Date(base.getTime() + rand() * 11 * 3600 * 1000);
+        const items = []; const used = new Set();
+        for (let j = 0, m = 1 + Math.floor(rand() * 3); j < m; j++) { const pr = pick(prods); if (used.has(pr.id)) continue; used.add(pr.id); items.push({ p: pr, q: 1 + Math.floor(rand() * 2) }); }
+        const total = round2(items.reduce((t, i) => t + i.p.price * i.q, 0)), cost = round2(items.reduce((t, i) => t + i.p.cost * i.q, 0));
+        const method = pick(METHODS), fee = round2(total * ({ debit: 1.99, credit: 3.19 }[method] || 0) / 100);
+        const sale = (await c.query(`INSERT INTO sales (company_id, branch_id, customer_id, seller_id, client_uuid, subtotal, discount, total, cost_total, paid, change, fee_total, created_at)
+          VALUES ($1,$2,$3,$4,$5,$6,0,$6,$7,$6,0,$8,$9) RETURNING id`, [cid, branch, rand() < 0.3 ? pick(customers) : null, rand() < 0.4 ? seller : user, crypto.randomUUID(), total, cost, fee, at])).rows[0].id;
+        for (const i of items) await c.query(`INSERT INTO sale_items (company_id, sale_id, product_id, quantity, unit_price, unit_cost, discount, total) VALUES ($1,$2,$3,$4,$5,$6,0,$7)`, [cid, sale, i.p.id, i.q, i.p.price, i.p.cost, round2(i.p.price * i.q)]);
+        await c.query('INSERT INTO payments (company_id, sale_id, method, amount, fee) VALUES ($1,$2,$3,$4,$5)', [cid, sale, method, total, fee]);
+        await c.query(`INSERT INTO financial_transactions (company_id, kind, category, description, amount, source, source_id, occurred_on) VALUES ($1,'income','Vendas',$2,$3,'sale',$4,$5::date)`, [cid, `Venda #${sale}`, total, sale, at]);
+      }
+      if (base.getUTCDate() === 5) {
+        for (const [cat, desc, amt] of [['Aluguel', 'Aluguel da loja (exemplo)', 900], ['Energia', 'Conta de energia (exemplo)', 280 + Math.round(rand() * 80)], ['Internet e telefone', 'Internet (exemplo)', 119.9]])
+          await c.query(`INSERT INTO financial_transactions (company_id, kind, category, description, amount, source, occurred_on) VALUES ($1,'expense',$2,$3,$4,'manual',$5::date)`, [cid, cat, desc, amt, base]);
+      }
+    }
     for (const p of prods) {
       await c.query('INSERT INTO stock (company_id, branch_id, product_id, quantity) VALUES ($1,$2,$3,$4)', [cid, branch, p.id, p.stock]);
     }

@@ -203,7 +203,7 @@ const ICONS = {
   link: 'M10 13a5 5 0 0 0 7.5.5l3-3a5 5 0 0 0-7-7l-1.7 1.7M14 11a5 5 0 0 0-7.5-.5l-3 3a5 5 0 0 0 7 7l1.7-1.7', trophy: 'M8 21h8M12 17v4M7 4h10v5a5 5 0 0 1-10 0zM17 5h3v2a3 3 0 0 1-3 3M7 5H4v2a3 3 0 0 0 3 3',
   apps: 'M4 4h6v6H4zM14 4h6v6h-6zM4 14h6v6H4zM17 14v6M14 17h6', target: 'M12 22a10 10 0 1 0 0-20 10 10 0 0 0 0 20zM12 18a6 6 0 1 0 0-12 6 6 0 0 0 0 12zM12 14a2 2 0 1 0 0-4 2 2 0 0 0 0 4z',
   tag: 'M20.6 13.4l-7.2 7.2a2 2 0 0 1-2.8 0L2 12V2h10l8.6 8.6a2 2 0 0 1 0 2.8zM7 7h.01', clipboard: 'M9 2h6v4H9zM16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2M8 12h8M8 16h5',
-  trend: 'M3 17l6-6 4 4 8-8M15 7h6v6', funnel: 'M3 4h18l-7 8v6l-4 2v-8z', megaphone: 'M3 11v2a1 1 0 0 0 1 1h2l5 4V6L6 10H4a1 1 0 0 0-1 1zM15.5 8.5a5 5 0 0 1 0 7M18.4 5.6a9 9 0 0 1 0 12.8', pulse: 'M3 12h4l3-8 4 16 3-8h4',
+  coin: 'M12 22a10 10 0 1 0 0-20 10 10 0 0 0 0 20zM15 8.5c-.6-.9-1.7-1.5-3-1.5-1.9 0-3 1-3 2.3 0 3 6 1.7 6 4.7 0 1.3-1.2 2.5-3 2.5-1.4 0-2.6-.6-3.2-1.6M12 5.5v1.5M12 17v1.5', trend: 'M3 17l6-6 4 4 8-8M15 7h6v6', funnel: 'M3 4h18l-7 8v6l-4 2v-8z', megaphone: 'M3 11v2a1 1 0 0 0 1 1h2l5 4V6L6 10H4a1 1 0 0 0-1 1zM15.5 8.5a5 5 0 0 1 0 7M18.4 5.6a9 9 0 0 1 0 12.8', pulse: 'M3 12h4l3-8 4 16 3-8h4',
   menu: 'M3 6h18M3 12h18M3 18h18', x: 'M18 6 6 18M6 6l12 12', logout: 'M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4M16 17l5-5-5-5M21 12H9', plus: 'M12 5v14M5 12h14',
   download: 'M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4M7 10l5 5 5-5M12 15V3', upload: 'M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4M17 8l-5-5-5 5M12 3v12', bell: 'M18 8a6 6 0 0 0-12 0c0 7-3 9-3 9h18s-3-2-3-9M13.7 21a2 2 0 0 1-3.4 0',
 };
@@ -253,7 +253,7 @@ function menuFor(me) {
     ['/master/planos', 'Planos e cupons', 'layers'], ['/master/assinaturas', 'Assinaturas', 'repeat'], ['/master/pagamentos', 'Pagamentos', 'card'], ['/master/comissoes', 'Comissões', 'percent'],
     ['/master/saques', 'Saques', 'wallet'], ['/master/relatorios', 'Relatórios', 'chart'], ['/master/backup', 'Central de Backup', 'db'], ['/master/configuracoes', 'Configurações', 'gear'],
     ['/master/aplicativos', 'Loja de aplicativos', 'apps'], ['/master/auditoria', 'Auditoria', 'shield'], ['/master/suporte', 'Suporte e chamados', 'help'],
-    ['/master/metricas', 'Métricas do SaaS', 'trend'], ['/master/leads', 'Leads e funil', 'funnel'], ['/master/cobranca', 'Cobrança', 'bell'], ['/master/comunicados', 'Comunicados', 'megaphone'], ['/master/saude', 'Saúde do sistema', 'pulse'],
+    ['/master/metricas', 'Métricas do SaaS', 'trend'], ['/master/leads', 'Leads e funil', 'funnel'], ['/master/cobranca', 'Cobrança', 'bell'], ['/master/credito', 'Crédito para lojistas', 'coin'], ['/master/comunicados', 'Comunicados', 'megaphone'], ['/master/saude', 'Saúde do sistema', 'pulse'],
   ];
   if (role === 'reseller') return [
     ['/revenda', 'Dashboard', 'home'], ['/revenda/cadastro', 'Meu cadastro', 'user'], ['/revenda/clientes', 'Clientes', 'building'], ['/revenda/indicacoes', 'Indicações e propostas', 'link'],
@@ -265,7 +265,7 @@ function menuFor(me) {
     can('stock.view') && ['/loja/estoque', 'Estoque', 'boxes'], can('sales.view') && ['/loja/vendas', 'Vendas', 'receipt'], can('sales.create') && ['/loja/orcamentos', 'Orçamentos', 'clipboard'], ['/loja/clientes', 'Clientes', 'users'], ['/loja/metas', 'Metas e comissões', 'target'],
     hasModule('suppliers') && ['/loja/fornecedores', 'Fornecedores', 'truck'], hasModule('purchases') && ['/loja/compras', 'Compras', 'bag'],
     hasModule('finance') && can('finance.view') && ['/loja/financeiro', 'Financeiro', 'money'], ['/loja/relatorios', 'Relatórios', 'chart'],
-    can('staff.manage') && ['/loja/funcionarios', 'Funcionários', 'user'], ['owner', 'manager', 'finance'].includes(me.user.role) && ['/loja/fiscal', 'Nota fiscal', 'file'], ['/loja/aplicativos', 'Loja de aplicativos', 'apps'], ['/loja/configuracoes', 'Configurações', 'gear'],
+    can('staff.manage') && ['/loja/funcionarios', 'Funcionários', 'user'], ['owner', 'manager', 'finance'].includes(me.user.role) && ['/loja/fiscal', 'Nota fiscal', 'file'], ['owner', 'manager', 'finance'].includes(me.user.role) && ['/loja/credito', 'Crédito para o negócio', 'coin'], ['/loja/aplicativos', 'Loja de aplicativos', 'apps'], ['/loja/configuracoes', 'Configurações', 'gear'],
     me.user.role === 'owner' && ['/loja/assinatura', 'Minha assinatura', 'card'], ['/loja/suporte', 'Suporte', 'help'],
   ].filter(Boolean);
 }

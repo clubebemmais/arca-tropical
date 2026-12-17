@@ -14,7 +14,7 @@ const {
 const router = express.Router();
 router.use(requireAuth(), companyContext);
 // Loja de demonstracao: bloqueia o que envia mensagens ou conecta servicos externos
-const DEMO_BLOCKED = [/^\/staff/, /^\/settings\/mercadopago/, /^\/settings\/alerts/, /^\/apps\//, /^\/support\//, /^\/subscription\//, /^\/fiscal/, /^\/pix\//];
+const DEMO_BLOCKED = [/^\/staff/, /^\/settings\/mercadopago/, /^\/settings\/alerts/, /^\/apps\//, /^\/support\//, /^\/subscription\//, /^\/fiscal/, /^\/pix\//, /^\/credit\//];
 router.use((req, res, next) => {
   if (req.company.is_demo && req.method !== 'GET' && DEMO_BLOCKED.some((r) => r.test(req.path)))
     throw new HttpError(403, 'Indisponível na demonstração. Crie sua conta grátis para usar este recurso.', { code: 'DEMO_LIMIT' });
@@ -1036,5 +1036,6 @@ router.get('/export', async (req, res) => {
 
 require('./store-growth')(router, { cid, authorize, authzSchema, balanceMove, defaultBranch });
 require('./store-support')(router, { cid });
+require('./credit').storeRoutes(router, { cid });
 
 module.exports = router;
