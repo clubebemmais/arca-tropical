@@ -24,11 +24,11 @@ function planCards(plans, ref) {
 
 // ---------------- PAGINA INICIAL (landing) ----------------
 const LP_FEATURES = [
+  ['apps', 'Loja de aplicativos', 'Integre com lojas virtuais, marketplaces, CRM, crédito e assinatura eletrônica direto pelo painel.'],
   ['cart', 'PDV rápido', 'Leitor de código de barras, pagamento misto, troco automático e comprovante. Funciona mesmo quando a internet cai.'],
   ['boxes', 'Estoque inteligente', 'Entradas, inventário, lotes, validade, transferência entre lojas e alerta de estoque mínimo.'],
-  ['money', 'Financeiro e DRE', 'Contas a pagar e receber, fluxo de caixa, credário com limite por cliente e DRE gerencial.'],
+  ['money', 'Financeiro e relatórios', 'Contas a pagar e receber, fluxo de caixa, credário, DRE e relatórios em Excel prontos para o contador.'],
   ['users', 'Equipe sob controle', 'Cada funcionário vê só o que você liberar. Desconto e cancelamento com senha do gerente.'],
-  ['chart', 'Relatórios em Excel', 'Vendas, lucratividade, estoque, caixa e vendedores em um clique, prontos para o contador.'],
   ['shield', 'Seguro de verdade', 'Dados isolados por empresa, 2FA, auditoria de cada operação e backups criptografados.'],
 ];
 const LP_SEGMENTS = ['Mercadinhos', 'Lojas de roupas', 'Farmácias', 'Padarias', 'Materiais de construção', 'Pet shops', 'Papelarias', 'Lojas de celular', 'Conveniências', 'Açougues'];
@@ -38,16 +38,17 @@ const LP_FAQ = [
   ['Posso testar antes de pagar?', 'Sim. Todos os planos têm período de teste grátis. Você cria a conta em poucos minutos e já começa a vender.'],
   ['Como faço o pagamento da assinatura?', 'Pelo Mercado Pago, com Pix, boleto ou cartão. A confirmação é automática e o acesso é liberado na hora.'],
   ['Meus dados ficam seguros?', 'Sim. Cada empresa tem seus dados isolados, as senhas são criptografadas, há autenticação em dois fatores e backups diários verificados. Mesmo que a assinatura vença, nada é apagado.'],
+  ['O sistema integra com outras plataformas?', 'Sim. No painel há uma loja de aplicativos com integrações para lojas virtuais e marketplaces (como Shopee, Mercado Livre, Nuvem Shop e WooCommerce), CRM, crédito, fidelidade e assinatura eletrônica. Você solicita pelo painel e nossa equipe acompanha a ativação.'],
   ['Tenho mais de uma loja. Funciona?', 'Sim. Os planos Profissional e Premium permitem várias lojas, com estoque por loja e transferência entre elas.'],
 ];
 const LP_DEMO = [['Café torrado 500g', 18.9], ['Arroz tipo 1 5kg', 27.5], ['Leite integral 1L', 5.29], ['Pão de forma', 8.49]];
 
 route('/', async () => {
-  const plans = await GET('/public/plans');
+  const [plans, apps] = await Promise.all([GET('/public/plans'), GET('/public/apps').catch(() => [])]);
   const minPrice = plans.length ? Math.min(...plans.map((p) => Number(p.price_monthly))) : 0;
   mount($('#app'), html`<div class="lp">
   <nav class="lp-nav" id="lpnav"><a class="lp-logo" href="#/"><img src="${logo()}" alt="">${brandName()}</a>
-    <div class="lp-links" id="lplinks"><a href="#" data-go="recursos">Recursos</a><a href="#" data-go="como">Como funciona</a><a href="#" data-go="planos">Planos</a><a href="#" data-go="faq">Dúvidas</a><a href="#/login" class="lp-login">Entrar</a><a href="#/cadastro" class="btn green">Testar grátis</a></div>
+    <div class="lp-links" id="lplinks"><a href="#" data-go="recursos">Recursos</a><a href="#" data-go="integracoes">Integrações</a><a href="#" data-go="como">Como funciona</a><a href="#" data-go="planos">Planos</a><a href="#" data-go="faq">Dúvidas</a><a href="#/login" class="lp-login">Entrar</a><a href="#/cadastro" class="btn green">Testar grátis</a></div>
     <button class="iconbtn lp-burger" id="lpburger" aria-label="Menu">${icon('menu')}</button></nav>
 
   <header class="lp-hero"><div class="lp-blob b1"></div><div class="lp-blob b2"></div><div class="lp-blob b3"></div><div class="lp-grid"></div>
@@ -75,6 +76,16 @@ route('/', async () => {
 
   <section class="lp-wrap lp-sec" id="recursos"><div class="lp-head reveal"><span class="lp-kicker">Recursos</span><h2>Tudo o que a sua loja precisa, sem planilha e sem caderno.</h2></div>
     <div class="lp-feats">${LP_FEATURES.map(([ic, t, d], i) => html`<div class="lp-feat reveal" style="transition-delay:${i * 70}ms"><div class="lp-ico">${icon(ic)}</div><h3>${t}</h3><p>${d}</p></div>`)}</div></section>
+
+  ${apps.length ? html`<section class="lp-wrap lp-sec" id="integracoes"><div class="lp-integ">
+    <div class="reveal"><span class="lp-kicker">Loja de aplicativos</span><h2 style="font-size:clamp(1.6rem,3vw,2.3rem)">Integre o ARCA com as ferramentas que você já usa.</h2>
+      <p class="muted" style="line-height:1.7">Venda também na internet e em marketplaces, ofereça crédito, fidelize clientes e assine contratos digitalmente, tudo conectado à sua loja física. São <b>${apps.length} aplicativos</b> parceiros na loja de aplicativos do painel.</p>
+      <ul><li>Lojas virtuais e marketplaces: ${apps.filter((a) => a.tags.some((t) => /loja virtual|ecommerce|marketplace/i.test(t))).slice(0, 5).map((a) => a.name).join(', ')} e outros</li>
+        <li>Financeiro: antecipação de recebíveis, crédito e soluções tributárias</li><li>Relacionamento: CRM, programas de fidelidade e assinatura eletrônica</li></ul>
+      <p class="small muted">Escolha o aplicativo no painel e solicite a integração: nossa equipe acompanha a ativação com você.</p>
+      <a class="btn green lg" href="#/cadastro">Quero integrar minha loja →</a></div>
+    <div class="lp-integ-cloud reveal">${apps.map((a, i) => html`<span style="animation-delay:${-(i % 7) * 0.7}s"><i style="background:${appColor(a.name)}">${appInitials(a.name)}</i>${a.name}</span>`)}</div>
+  </div></section>` : ''}
 
   <section class="lp-band" id="como"><div class="lp-wrap"><div class="lp-head reveal light"><span class="lp-kicker">Como funciona</span><h2>Do cadastro à primeira venda em minutos.</h2></div>
     <div class="lp-steps">${[['1', 'Crie sua conta', 'Escolha o plano e comece o teste grátis. Sem cartão, sem instalação.'], ['2', 'Cadastre seus produtos', 'Um a um ou importando sua planilha do Excel de uma vez.'], ['3', 'Abra o caixa e venda', 'Use o leitor de código de barras e acompanhe tudo no painel, em tempo real.']].map(([n, t, d], i) => html`<div class="lp-step reveal" style="transition-delay:${i * 120}ms"><span>${n}</span><h3>${t}</h3><p>${d}</p></div>`)}</div></div></section>

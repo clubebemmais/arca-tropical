@@ -445,3 +445,66 @@ route('/loja/assinatura', async () => {
   dataTable($('#p'), { rows: d.payments, search: false, columns: [{ key: 'due_date', label: 'Vencimento', fmt: fmt.date }, { key: 'amount', label: 'Valor', num: true, fmt: fmt.money }, { key: 'method', label: 'Forma' }, { key: 'status', label: 'Status', fmt: (v, r) => html`${badge(v)}${r.gateway_status === 'in_process' || r.gateway_status === 'pending' ? html` <span class="small muted">aguardando compensação</span>` : ''}` }, { key: 'paid_at', label: 'Pago em', fmt: fmt.dt }],
     actions: d.gateway_enabled ? (p) => [{ label: 'Pagar agora', cls: 'green', show: ['pending', 'failed'].includes(p.status), onClick: () => guard(async () => { toast('Abrindo o pagamento seguro do Mercado Pago…'); const r = await POST(`/store/subscription/payments/${p.id}/checkout`); window.location.href = r.url; }) }] : null });
 }, { ...S, roles: ['owner'] });
+
+// ---------------- LOJA DE APLICATIVOS ----------------
+const APP_CATS = [['todos', 'Todos os Aplicativos'], ['vendas', 'Vendas'], ['cadastro', 'Cadastro'], ['financeiro', 'Financeiro']];
+const appColor = (name) => { const pal = ['#13a36e', '#1d4373', '#5fb4e8', '#7a5af8', '#e8743b', '#c98a0b', '#0f7f9a', '#d64545', '#3a2f7a']; let h = 0; for (const ch of name) h = (h * 31 + ch.charCodeAt(0)) >>> 0; return pal[h % pal.length]; };
+const appInitials = (name) => name.replace(/integração/i, '').trim().split(/\s+/).slice(0, 2).map((w) => w[0]).join('').toUpperCase();
+const appAvatar = (name, big) => html`<span class="app-av ${big ? 'big' : ''}" style="background:${appColor(name)}">${appInitials(name)}</span>`;
+
+route('/loja/aplicativos', async (q) => {
+  const page = layout('Loja de aplicativos');
+  const apps = await GET('/store/apps');
+  let cat = q.c || 'todos', tag = q.t || '', term = '', onlyMine = false;
+  const tags = [...new Set(apps.flatMap((a) => a.tags))].sort((a, b) => a.localeCompare(b, 'pt-BR'));
+  const mine = apps.filter((a) => ['requested', 'in_progress', 'active'].includes(a.request_status));
+  const canRequest = App.state.me.user.role === 'owner' || can('staff.manage');
+  mount(page, html`<div class="apps">
+    <div class="apps-hero"><div><h1>Loja de aplicativos</h1><p>Conecte o ARCA às plataformas que você já usa: lojas virtuais, marketplaces, CRM, crédito, assinatura eletrônica e mais.
+      Escolha um aplicativo e solicite a integração: nossa equipe entra em contato para ativar.</p></div>
+      <div class="apps-stats"><div><b>${apps.length}</b><span>aplicativos</span></div><div><b>${mine.filter((a) => a.request_status === 'active').length}</b><span>ativos na sua loja</span></div><div><b>${mine.filter((a) => a.request_status !== 'active').length}</b><span>solicitações em aberto</span></div></div></div>
+    <div class="apps-bar"><div class="seg" id="cats">${APP_CATS.map(([k, l]) => html`<button data-c="${k}" class="${k === cat ? 'on' : ''}">${l} <span class="cnt">${k === 'todos' ? apps.length : apps.filter((a) => a.category === k).length}</span></button>`)}</div>
+      <input type="search" id="q" placeholder="Buscar aplicativo…"><label class="small mine"><input type="checkbox" id="mine"> Meus aplicativos</label></div>
+    <div class="apps-tags" id="tags"><button data-t="" class="${!tag ? 'on' : ''}">Todos os filtros</button>${tags.map((t) => html`<button data-t="${t}" class="${t === tag ? 'on' : ''}">${t}</button>`)}<button data-t="__third" class="${tag === '__third' ? 'on' : ''}">Suporte terceiro</button></div>
+    <div class="apps-grid" id="grid"></div></div>`);
+
+  const draw = () => {
+    const n = term.toLowerCase();
+    const list = apps.filter((a) => (cat === 'todos' || a.category === cat)
+      && (!tag || (tag === '__third' ? a.third_party_support : a.tags.includes(tag)))
+      && (!n || a.name.toLowerCase().includes(n) || a.tags.some((t) => t.toLowerCase().includes(n)))
+      && (!onlyMine || ['requested', 'in_progress', 'active'].includes(a.request_status)));
+    mount($('#grid'), list.length ? list.map((a) => html`<div class="app-card" data-id="${a.id}">
+      <div class="row" style="gap:12px;flex-wrap:nowrap">${appAvatar(a.name)}<div class="grow"><b>${a.name}</b><div class="small muted">${APP_CATS.find((c) => c[0] === a.category)[1]}</div></div>
+        ${a.request_status && a.request_status !== 'cancelled' ? badge(a.request_status) : ''}</div>
+      <p>${a.description || ''}</p>
+      <div class="app-tags">${a.tags.map((t) => html`<span>${t}</span>`)}${a.third_party_support ? html`<span class="third">Suporte terceiro</span>` : ''}</div>
+      <button class="btn ${a.request_status === 'active' ? 'ghost' : 'green'} sm">${a.request_status === 'active' ? 'Ver detalhes' : ['requested', 'in_progress'].includes(a.request_status) ? 'Acompanhar' : 'Solicitar integração'}</button></div>`)
+      : html`<div class="empty" style="grid-column:1/-1">Nenhum aplicativo encontrado com esses filtros.</div>`);
+    $$('.app-card').forEach((el) => el.onclick = () => openApp(apps.find((a) => String(a.id) === el.dataset.id)));
+  };
+  const openApp = (a) => {
+    const open = ['requested', 'in_progress', 'active'].includes(a.request_status);
+    const m = modal({ title: a.name, size: 'sm', body: html`<div class="row" style="gap:14px;margin-bottom:12px">${appAvatar(a.name, true)}<div><b style="font-size:1.1rem">${a.name}</b><div class="app-tags" style="margin-top:6px">${a.tags.map((t) => html`<span>${t}</span>`)}${a.third_party_support ? html`<span class="third">Suporte terceiro</span>` : ''}</div></div></div>
+      <p>${a.description || ''}</p>
+      ${a.third_party_support ? html`<p class="small muted">Suporte terceiro: o atendimento desta ferramenta é feito pela própria empresa parceira; nossa equipe ajuda na conexão com o ARCA.</p>` : ''}
+      ${a.website ? html`<p class="small"><a href="${a.website}" target="_blank" rel="noopener">Site do parceiro ↗</a></p>` : ''}
+      ${open ? html`<div class="banner ${a.request_status === 'active' ? 'ok' : 'warn'}">Situação: <b>${STATUS[a.request_status][0]}</b> desde ${fmt.date(a.requested_at)}${a.admin_notes ? html`<br>${a.admin_notes}` : ''}</div>`
+        : a.request_status === 'declined' ? html`<div class="banner err">A última solicitação não pôde ser atendida${a.admin_notes ? html`: ${a.admin_notes}` : ''}. Você pode solicitar novamente.</div>` : ''}
+      ${!open && canRequest && writable() ? html`<form class="form" id="rq"><div class="sec">Solicitar integração</div>
+        <label class="f c6">Seu nome *<input name="contact_name" required value="${App.state.me.user.name}"></label><label class="f c6">WhatsApp / telefone *<input name="contact_phone" required></label>
+        <label class="f">Observações<textarea name="notes" rows="2" placeholder="Ex.: já tenho conta na plataforma, quero sincronizar o estoque"></textarea></label>
+        <button class="btn green">Enviar solicitação</button></form>` : ''}
+      ${!open && !canRequest ? html`<p class="small muted">Peça ao proprietário da loja para solicitar esta integração.</p>` : ''}
+      ${['requested', 'in_progress'].includes(a.request_status) && canRequest ? html`<button class="btn danger sm" id="cx">Cancelar solicitação</button>` : ''}` });
+    const f = $('#rq', m.body);
+    if (f) f.onsubmit = (e) => guard(async () => { e.preventDefault(); await POST(`/store/apps/${a.id}/request`, { contact_name: f.contact_name.value, contact_phone: f.contact_phone.value, notes: f.notes.value || null }); m.close(); toast(`Solicitação de ${a.name} enviada! Entraremos em contato.`, 'ok'); renderRoute(); });
+    const cx = $('#cx', m.body);
+    if (cx) cx.onclick = () => guard(async () => { await POST(`/store/apps/requests/${a.request_id}/cancel`); m.close(); toast('Solicitação cancelada', 'ok'); renderRoute(); });
+  };
+  $$('#cats button').forEach((b) => b.onclick = () => { cat = b.dataset.c; $$('#cats button').forEach((x) => x.classList.toggle('on', x === b)); draw(); });
+  $$('#tags button').forEach((b) => b.onclick = () => { tag = b.dataset.t; $$('#tags button').forEach((x) => x.classList.toggle('on', x === b)); draw(); });
+  $('#q').oninput = (e) => { term = e.target.value; draw(); };
+  $('#mine').onchange = (e) => { onlyMine = e.target.checked; draw(); };
+  draw();
+}, S);

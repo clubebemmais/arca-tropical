@@ -466,3 +466,26 @@ test('integrações: chaves salvas criptografadas e nunca devolvidas', async () 
   await db.query("DELETE FROM system_settings WHERE key='integrations'");
   await require('../src/lib/integrations').load(true);
 });
+
+test('loja de aplicativos: catálogo, solicitação, isolamento e ativação pelo admin', async () => {
+  const s = await h.createStore(admin);
+  const apps = (await api(s.token, 'GET', '/api/store/apps')).data;
+  assert.equal(apps.length, 28);
+  assert.deepEqual([...new Set(apps.map((a) => a.category))].sort(), ['cadastro', 'financeiro', 'vendas']);
+  const shopee = apps.find((a) => a.name === 'Shopee');
+  assert.ok(shopee.third_party_support && shopee.tags.includes('Loja Virtual'));
+  const r = await api(s.token, 'POST', `/api/store/apps/${shopee.id}/request`, { contact_name: 'Dono', contact_phone: '11999990000', notes: 'sincronizar estoque' });
+  assert.equal(r.status, 201, JSON.stringify(r.data));
+  assert.equal((await api(s.token, 'POST', `/api/store/apps/${shopee.id}/request`, { contact_name: 'Dono', contact_phone: '11999990000' })).status, 409, 'sem duplicar');
+  const other = await h.createStore(admin);
+  assert.equal((await api(other.token, 'GET', '/api/store/apps')).data.find((a) => a.id === shopee.id).request_status, null, 'outra loja não vê o pedido');
+  assert.equal((await api(other.token, 'POST', `/api/store/apps/requests/${r.data.id}/cancel`)).status, 400);
+  const reqs = (await api(admin, 'GET', '/api/master/app-requests')).data;
+  const mine = reqs.find((x) => x.id === r.data.id);
+  assert.equal(mine.app, 'Shopee');
+  assert.equal((await api(admin, 'POST', `/api/master/app-requests/${mine.id}/status`, { status: 'active', admin_notes: 'Conectado' })).status, 200);
+  assert.equal((await api(s.token, 'GET', '/api/store/apps')).data.find((a) => a.id === shopee.id).request_status, 'active');
+  const notes = (await api(s.token, 'GET', '/api/store/notifications')).data;
+  assert.ok(notes.some((n) => n.title.includes('Shopee')));
+  assert.equal((await api(null, 'GET', '/api/public/apps')).data.length, 28);
+});

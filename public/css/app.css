@@ -333,3 +333,30 @@ code.secret { background: #eef3f9; padding: 6px 10px; border-radius: 6px; font-s
 .fill.low { background: linear-gradient(90deg, #d64545, #f2b134); }
 .dash-ok-in { background: var(--green-soft); color: #0b5a3d; padding: 14px; border-radius: 12px; font-weight: 600; }
 .dash-feed.one { grid-template-columns: 1fr; } .dash-feed .it.click { cursor: pointer; } .dash-feed .it.click:hover { background: #eef6f2; }
+
+/* ===================== LOJA DE APLICATIVOS ===================== */
+.apps { display: grid; gap: 16px; }
+.apps-hero { display: flex; justify-content: space-between; gap: 20px; flex-wrap: wrap; align-items: center; padding: 26px; border-radius: 20px; color: #fff; background: radial-gradient(600px 300px at 90% 0%, #13a36e55, transparent), linear-gradient(135deg, #0b2545, #12355f 60%, #0f4d57); box-shadow: 0 14px 34px rgba(11,37,69,.18); }
+.apps-hero h1 { margin: 0 0 6px; font-size: 1.7rem; } .apps-hero p { margin: 0; color: #c4d4e8; max-width: 640px; line-height: 1.6; }
+.apps-stats { display: flex; gap: 12px; } .apps-stats div { background: rgba(255,255,255,.1); border: 1px solid rgba(255,255,255,.16); border-radius: 14px; padding: 12px 16px; text-align: center; min-width: 100px; }
+.apps-stats b { display: block; font-size: 1.6rem; } .apps-stats span { font-size: .75rem; color: #c4d4e8; }
+.apps-bar { display: flex; gap: 12px; flex-wrap: wrap; align-items: center; } .apps-bar input[type=search] { max-width: 280px; } .apps-bar .mine { display: flex; gap: 6px; align-items: center; }
+.seg .cnt { display: inline-block; min-width: 20px; padding: 0 6px; border-radius: 99px; background: rgba(11,37,69,.08); font-size: .72rem; margin-left: 4px; }
+.apps-tags { display: flex; gap: 8px; flex-wrap: wrap; }
+.apps-tags button { border: 1px solid #d6e0ec; background: #fff; border-radius: 999px; padding: 6px 13px; font-size: .82rem; cursor: pointer; color: #3d4b61; transition: .15s; }
+.apps-tags button:hover { border-color: var(--green); color: var(--green-2); } .apps-tags button.on { background: var(--navy); border-color: var(--navy); color: #fff; }
+.apps-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 16px; }
+.app-card { background: #fff; border-radius: 16px; padding: 18px; box-shadow: var(--shadow); display: flex; flex-direction: column; gap: 10px; cursor: pointer; border: 1px solid transparent; transition: transform .2s, box-shadow .2s, border-color .2s; }
+.app-card:hover { transform: translateY(-4px); box-shadow: 0 16px 34px rgba(11,37,69,.12); border-color: rgba(19,163,110,.35); }
+.app-card p { margin: 0; color: var(--muted); font-size: .88rem; line-height: 1.5; flex: 1; } .app-card .btn { align-self: flex-start; }
+.app-av { width: 44px; height: 44px; border-radius: 12px; display: grid; place-items: center; color: #fff; font-weight: 800; letter-spacing: .02em; flex: none; box-shadow: 0 6px 14px rgba(0,0,0,.12); }
+.app-av.big { width: 58px; height: 58px; font-size: 1.2rem; border-radius: 15px; }
+.app-tags { display: flex; gap: 6px; flex-wrap: wrap; } .app-tags span { background: #eef3f9; color: #3d4b61; border-radius: 99px; padding: 3px 9px; font-size: .74rem; font-weight: 600; }
+.app-tags span.third { background: var(--amber-soft); color: var(--amber); }
+/* site: secao de integracoes */
+.lp-integ { display: grid; grid-template-columns: 1fr 1.2fr; gap: 40px; align-items: center; }
+.lp-integ-cloud { display: flex; flex-wrap: wrap; gap: 10px; justify-content: center; }
+.lp-integ-cloud span { display: inline-flex; align-items: center; gap: 8px; background: #fff; border-radius: 999px; padding: 8px 14px 8px 8px; box-shadow: var(--shadow); font-weight: 600; font-size: .9rem; animation: lpBob 5s ease-in-out infinite; }
+.lp-integ-cloud span i { width: 26px; height: 26px; border-radius: 50%; display: grid; place-items: center; color: #fff; font-style: normal; font-size: .7rem; font-weight: 800; }
+.lp-integ ul { padding-left: 0; list-style: none; line-height: 2; color: #3d4b61; } .lp-integ li::before { content: '✓'; color: var(--green); font-weight: 800; margin-right: 10px; }
+@media (max-width: 960px) { .lp-integ { grid-template-columns: 1fr; } .apps-stats { width: 100%; } .apps-stats div { flex: 1; min-width: 0; } }

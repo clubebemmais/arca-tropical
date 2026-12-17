@@ -53,6 +53,10 @@ router.post('/signup', signupLimiter, async (req, res) => {
   res.status(201).json({ company_id: out.company.id, subscription_status: out.subscription.status, trial_until: out.subscription.current_period_end });
 });
 
+router.get('/apps', async (_req, res) => {
+  res.json((await db.query("SELECT name, category, tags FROM integration_apps WHERE status <> 'hidden' ORDER BY sort, name")).rows);
+});
+
 router.post('/contact', signupLimiter, async (req, res) => {
   const d = parse(z.object({ name: z.string().min(2), email: z.string().email(), phone: z.string().optional(), message: z.string().min(5).max(2000) }), req.body);
   await db.query("INSERT INTO notifications (kind, title, body) VALUES ('contact', $1, $2)", [`Contato: ${d.name}`, `${d.email} ${d.phone || ''}\n\n${d.message}`]);

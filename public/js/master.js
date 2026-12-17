@@ -526,3 +526,42 @@ route('/master/suporte', async () => {
   dataTable(box, { rows, columns: [{ key: 'created_at', label: 'Data', fmt: fmt.dt }, { key: 'kind', label: 'Tipo', fmt: (v) => ({ contact: 'Contato', backup_failed: 'Falha de backup' }[v] || v) }, { key: 'title', label: 'Assunto' }, { key: 'body', label: 'Mensagem', fmt: (v) => html`<span class="small" style="white-space:pre-wrap">${v}</span>` }, { key: 'read_at', label: 'Lida', fmt: (v) => (v ? 'Sim' : html`<b>Não</b>`) }],
     actions: (n) => [{ label: 'Marcar lida', show: !n.read_at, onClick: () => guard(async () => { await POST(`/master/notifications/${n.id}/read`); renderRoute(); }) }] });
 }, M);
+
+// ---------------- LOJA DE APLICATIVOS (admin) ----------------
+const APP_CAT_NAMES = { vendas: 'Vendas', cadastro: 'Cadastro', financeiro: 'Financeiro' };
+const appFields = [
+  { name: 'name', label: 'Nome', required: true, col: 6 }, { name: 'category', label: 'Categoria', type: 'select', options: Object.entries(APP_CAT_NAMES), empty: false, col: 3 },
+  { name: 'status', label: 'Situação', type: 'select', options: [['request', 'Sob solicitação'], ['available', 'Disponível'], ['hidden', 'Oculto']], empty: false, col: 3 },
+  { name: 'tags', label: 'Filtros (separados por vírgula)', help: 'Ex.: Loja Virtual, Ecommerce', col: 8 }, { name: 'sort', label: 'Ordem', type: 'number', col: 4 },
+  { name: 'description', label: 'Descrição', type: 'textarea' }, { name: 'website', label: 'Site do parceiro', col: 8 }, { name: 'third_party_support', label: 'Suporte terceiro', type: 'checkbox', col: 4 },
+];
+route('/master/aplicativos', async (q) => {
+  const page = layout('Loja de aplicativos');
+  mount(page, html`<div class="card" id="t"></div>`);
+  tabs($('#t'), ['Solicitações das lojas', 'Catálogo de aplicativos'], async (i, body) => {
+    if (i === 0) {
+      const rows = await GET('/master/app-requests');
+      const setSt = (r, status, label) => openForm({ title: `${label}: ${r.app} – ${r.company}`, size: 'sm', fields: [{ name: 'admin_notes', label: 'Mensagem para a loja', type: 'textarea' }], values: { admin_notes: r.admin_notes }, submitLabel: label,
+        onSubmit: async (v) => { await POST(`/master/app-requests/${r.id}/status`, { status, admin_notes: v.admin_notes || null }); toast('Solicitação atualizada; a loja foi notificada', 'ok'); renderRoute(); } });
+      dataTable(body, { rows, empty: 'Nenhuma solicitação ainda.',
+        columns: [{ key: 'created_at', label: 'Data', fmt: fmt.dt }, { key: 'app', label: 'Aplicativo' }, { key: 'company', label: 'Loja' }, { key: 'contact_name', label: 'Contato', fmt: (v, r) => html`${v}<div class="small muted">${r.contact_phone || ''}</div>` },
+          { key: 'notes', label: 'Observações', fmt: (v) => html`<span class="small">${v || ''}</span>` }, { key: 'status', label: 'Situação', fmt: badge }],
+        actions: (r) => [
+          { label: 'Em andamento', show: r.status === 'requested', onClick: () => setSt(r, 'in_progress', 'Em andamento') },
+          { label: 'Ativar', cls: 'green', show: ['requested', 'in_progress'].includes(r.status), onClick: () => setSt(r, 'active', 'Ativar') },
+          { label: 'Recusar', cls: 'danger', show: ['requested', 'in_progress'].includes(r.status), onClick: () => setSt(r, 'declined', 'Recusar') },
+          { label: 'Desativar', cls: 'danger', show: r.status === 'active', onClick: () => setSt(r, 'declined', 'Desativar') },
+        ] });
+    } else {
+      const rows = await GET('/master/apps');
+      const save = (a) => openForm({ title: a ? `Editar ${a.name}` : 'Novo aplicativo', fields: appFields, values: a ? { ...a, tags: a.tags.join(', ') } : { category: 'vendas', status: 'request' },
+        onSubmit: async (v) => { const body2 = { ...v, tags: (v.tags || '').split(',').map((t) => t.trim()).filter(Boolean) }; if (a) await PUT('/master/apps/' + a.id, body2); else await POST('/master/apps', body2); toast('Catálogo atualizado', 'ok'); renderRoute(); } });
+      dataTable(body, { rows, toolbar: html`<button class="btn green" id="na">${icon('plus')} Novo aplicativo</button>`,
+        columns: [{ key: 'name', label: 'Aplicativo' }, { key: 'category', label: 'Categoria', fmt: (v) => APP_CAT_NAMES[v] }, { key: 'tags', label: 'Filtros', fmt: (v, r) => html`<span class="small">${v.join(', ')}${r.third_party_support ? ' · Suporte terceiro' : ''}</span>` },
+          { key: 'status', label: 'Situação', fmt: (v) => ({ request: html`<span class="badge amber">Sob solicitação</span>`, available: badge('active'), hidden: html`<span class="badge gray">Oculto</span>` }[v]) },
+          { key: 'open_requests', label: 'Pedidos abertos', num: true }, { key: 'active_companies', label: 'Lojas ativas', num: true }],
+        actions: (a) => [{ label: 'Editar', onClick: () => save(a) }] });
+      $('#na', body).onclick = () => save();
+    }
+  }, q.tab === 'catalogo' ? 1 : 0);
+}, M);

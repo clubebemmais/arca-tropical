@@ -562,6 +562,50 @@ router.post('/withdrawals/:id/decide', async (req, res) => {
   res.json({ ok: true });
 });
 
+// ================= LOJA DE APLICATIVOS =================
+const appSchema = z.object({
+  name: z.string().trim().min(2), slug: z.string().trim().regex(/^[a-z0-9-]+$/).optional(), category: z.enum(['vendas', 'cadastro', 'financeiro']),
+  tags: z.array(z.string().trim().min(1)).default([]), third_party_support: z.boolean().optional(), description: opt, website: opt,
+  status: z.enum(['request', 'available', 'hidden']).default('request'), sort: z.coerce.number().int().optional(),
+});
+router.get('/apps', async (_req, res) => {
+  res.json((await db.query(`SELECT a.*, (SELECT count(*) FROM integration_requests r WHERE r.app_id=a.id AND r.status IN ('requested','in_progress')) AS open_requests,
+    (SELECT count(*) FROM integration_requests r WHERE r.app_id=a.id AND r.status='active') AS active_companies FROM integration_apps a ORDER BY a.sort, a.name`)).rows);
+});
+router.post('/apps', async (req, res) => {
+  const d = parse(appSchema, req.body);
+  const slug = d.slug || d.name.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
+  const { rows } = await db.query(`INSERT INTO integration_apps (slug, name, category, tags, third_party_support, description, website, status, sort)
+    VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9) RETURNING *`, [slug, d.name, d.category, d.tags, !!d.third_party_support, d.description, d.website, d.status, d.sort ?? 500])
+    .catch((e) => { if (e.code === '23505') throw new HttpError(409, 'Já existe um aplicativo com esse nome'); throw e; });
+  await audit({ req, action: 'app.created', entity: 'integration_apps', entityId: rows[0].id });
+  res.status(201).json(rows[0]);
+});
+router.put('/apps/:id', async (req, res) => {
+  const d = parse(appSchema, req.body);
+  const { rows } = await db.query(`UPDATE integration_apps SET name=$2, category=$3, tags=$4, third_party_support=$5, description=$6, website=$7, status=$8, sort=COALESCE($9,sort), updated_at=now()
+    WHERE id=$1 RETURNING *`, [req.params.id, d.name, d.category, d.tags, !!d.third_party_support, d.description, d.website, d.status, d.sort ?? null]);
+  if (!rows[0]) throw new HttpError(404, 'Aplicativo não encontrado');
+  await audit({ req, action: 'app.updated', entity: 'integration_apps', entityId: rows[0].id });
+  res.json(rows[0]);
+});
+router.get('/app-requests', async (req, res) => {
+  res.json((await db.query(`SELECT r.*, a.name AS app, c.trade_name AS company, u.name AS requested_by_name FROM integration_requests r
+    JOIN integration_apps a ON a.id=r.app_id JOIN companies c ON c.id=r.company_id LEFT JOIN users u ON u.id=r.requested_by
+    WHERE ($1::text IS NULL OR r.status=$1) ORDER BY r.id DESC LIMIT 500`, [req.query.status || null])).rows);
+});
+router.post('/app-requests/:id/status', async (req, res) => {
+  const d = parse(z.object({ status: z.enum(['requested', 'in_progress', 'active', 'declined']), admin_notes: opt }), req.body);
+  const { rows } = await db.query(`UPDATE integration_requests SET status=$2, admin_notes=COALESCE($3, admin_notes), updated_at=now() WHERE id=$1 RETURNING *`, [req.params.id, d.status, d.admin_notes]);
+  if (!rows[0]) throw new HttpError(404, 'Solicitação não encontrada');
+  const app = (await db.query('SELECT name FROM integration_apps WHERE id=$1', [rows[0].app_id])).rows[0];
+  const msg = { in_progress: 'está em andamento', active: 'foi ativada', declined: 'não pôde ser atendida', requested: 'voltou para análise' }[d.status];
+  await db.query('INSERT INTO notifications (company_id, kind, title, body) VALUES ($1,$2,$3,$4)',
+    [rows[0].company_id, 'app_request', `Integração ${app.name} ${msg}`, d.admin_notes || null]);
+  await audit({ req, companyId: rows[0].company_id, action: 'app.request_' + d.status, entity: 'integration_requests', entityId: rows[0].id });
+  res.json(rows[0]);
+});
+
 // ================= AUDITORIA, CONFIGURACOES, ROTINAS =================
 router.get('/audit', async (req, res) => {
   const { rows } = await db.query(`SELECT a.*, u.name AS user_name, c.trade_name AS company FROM audit_logs a

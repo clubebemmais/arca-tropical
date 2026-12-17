@@ -866,6 +866,37 @@ router.post('/staff/:id/reset-password', requirePermission('staff.manage'), asyn
   res.json({ temporary_password: temp });
 });
 
+// ================= LOJA DE APLICATIVOS =================
+router.get('/apps', async (req, res) => {
+  const { rows } = await db.query(
+    `SELECT a.id, a.slug, a.name, a.category, a.tags, a.third_party_support, a.description, a.website, a.status,
+            r.id AS request_id, r.status AS request_status, r.admin_notes, r.created_at AS requested_at
+       FROM integration_apps a
+       LEFT JOIN LATERAL (SELECT * FROM integration_requests x WHERE x.app_id=a.id AND x.company_id=$1 ORDER BY x.id DESC LIMIT 1) r ON true
+      WHERE a.status <> 'hidden' ORDER BY a.sort, a.name`, [cid(req)]);
+  res.json(rows);
+});
+router.post('/apps/:id/request', async (req, res) => {
+  if (req.user.role !== 'owner' && !hasPermission(req.user, 'staff.manage')) throw new HttpError(403, 'Somente o proprietário ou gerente pode solicitar integrações');
+  const d = parse(z.object({ contact_name: z.string().trim().min(2).max(120), contact_phone: z.string().trim().min(8).max(40), notes: opt }), req.body);
+  const app = (await db.query("SELECT * FROM integration_apps WHERE id=$1 AND status <> 'hidden'", [req.params.id])).rows[0];
+  if (!app) throw new HttpError(404, 'Aplicativo não encontrado');
+  const r = (await db.query(`INSERT INTO integration_requests (company_id, app_id, requested_by, contact_name, contact_phone, notes)
+    VALUES ($1,$2,$3,$4,$5,$6) RETURNING *`, [cid(req), app.id, req.user.id, d.contact_name, d.contact_phone, d.notes || null])
+    .catch((e) => { if (e.code === '23505') throw new HttpError(409, 'Já existe uma solicitação em aberto para este aplicativo'); throw e; })).rows[0];
+  await db.query("INSERT INTO notifications (kind, title, body) VALUES ('app_request', $1, $2)",
+    [`Integração solicitada: ${app.name}`, `${req.company.trade_name} · ${d.contact_name} · ${d.contact_phone}${d.notes ? '\n' + d.notes : ''}`]);
+  await audit({ req, action: 'app.requested', entity: 'integration_requests', entityId: r.id, data: { app: app.name } });
+  res.status(201).json(r);
+});
+router.post('/apps/requests/:id/cancel', async (req, res) => {
+  const { rows } = await db.query(`UPDATE integration_requests SET status='cancelled', updated_at=now()
+    WHERE id=$1 AND company_id=$2 AND status IN ('requested','in_progress') RETURNING id`, [req.params.id, cid(req)]);
+  if (!rows[0]) throw new HttpError(400, 'Solicitação não pode ser cancelada');
+  await audit({ req, action: 'app.request_cancelled', entity: 'integration_requests', entityId: req.params.id });
+  res.json({ ok: true });
+});
+
 // ================= MINHA ASSINATURA / NOTIFICACOES / EXPORTACAO =================
 router.get('/subscription', async (req, res) => {
   const sub = (await db.query(`SELECT s.*, p.name AS plan, p.max_users, p.max_branches, p.modules FROM subscriptions s JOIN plans p ON p.id=s.plan_id WHERE s.company_id=$1 ORDER BY s.id DESC LIMIT 1`, [cid(req)])).rows[0];
