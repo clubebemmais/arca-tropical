@@ -22,24 +22,135 @@ function planCards(plans, ref) {
     <a class="btn ${i === 1 ? 'green' : ''}" href="#/cadastro?plan=${p.id}${ref ? '&ref=' + ref : ''}">Começar agora</a></div>`)}</div>`;
 }
 
+// ---------------- PAGINA INICIAL (landing) ----------------
+const LP_FEATURES = [
+  ['cart', 'PDV rápido', 'Leitor de código de barras, pagamento misto, troco automático e comprovante. Funciona mesmo quando a internet cai.'],
+  ['boxes', 'Estoque inteligente', 'Entradas, inventário, lotes, validade, transferência entre lojas e alerta de estoque mínimo.'],
+  ['money', 'Financeiro e DRE', 'Contas a pagar e receber, fluxo de caixa, credário com limite por cliente e DRE gerencial.'],
+  ['users', 'Equipe sob controle', 'Cada funcionário vê só o que você liberar. Desconto e cancelamento com senha do gerente.'],
+  ['chart', 'Relatórios em Excel', 'Vendas, lucratividade, estoque, caixa e vendedores em um clique, prontos para o contador.'],
+  ['shield', 'Seguro de verdade', 'Dados isolados por empresa, 2FA, auditoria de cada operação e backups criptografados.'],
+];
+const LP_SEGMENTS = ['Mercadinhos', 'Lojas de roupas', 'Farmácias', 'Padarias', 'Materiais de construção', 'Pet shops', 'Papelarias', 'Lojas de celular', 'Conveniências', 'Açougues'];
+const LP_FAQ = [
+  ['Preciso instalar alguma coisa?', 'Não. O sistema é 100% online: funciona no navegador do computador, tablet e celular. Se quiser, instale como aplicativo na tela inicial do celular, sem passar pela loja de apps.'],
+  ['E se a internet cair no meio da venda?', 'O PDV guarda as vendas no próprio aparelho e envia tudo sozinho quando a conexão volta, sem duplicar nenhuma venda.'],
+  ['Posso testar antes de pagar?', 'Sim. Todos os planos têm período de teste grátis. Você cria a conta em poucos minutos e já começa a vender.'],
+  ['Como faço o pagamento da assinatura?', 'Pelo Mercado Pago, com Pix, boleto ou cartão. A confirmação é automática e o acesso é liberado na hora.'],
+  ['Meus dados ficam seguros?', 'Sim. Cada empresa tem seus dados isolados, as senhas são criptografadas, há autenticação em dois fatores e backups diários verificados. Mesmo que a assinatura vença, nada é apagado.'],
+  ['Tenho mais de uma loja. Funciona?', 'Sim. Os planos Profissional e Premium permitem várias lojas, com estoque por loja e transferência entre elas.'],
+];
+const LP_DEMO = [['Café torrado 500g', 18.9], ['Arroz tipo 1 5kg', 27.5], ['Leite integral 1L', 5.29], ['Pão de forma', 8.49]];
+
 route('/', async () => {
   const plans = await GET('/public/plans');
-  mount($('#app'), html`${pubNav()}
-  <section class="hero"><div class="in"><span class="badge green">PDV · Estoque · Financeiro · Revenda</span>
-    <h1>Gestão completa para a sua loja física, de qualquer lugar.</h1>
-    <p>Frente de caixa rápida, controle de estoque, financeiro, relatórios e equipe com permissões. 100% online, instalável no celular e preparado para crescer com você.</p>
-    <div class="row" style="margin-top:20px"><a class="btn green lg" href="#/cadastro">Testar grátis</a><a class="btn ghost lg" href="#/planos">Ver planos</a></div></div></section>
-  <section class="section"><h2>Tudo o que a loja precisa</h2><div class="features">
-    ${[['PDV moderno', 'Leitor de código de barras, pagamento misto, troco, comprovante e funcionamento com internet instável.'],
-      ['Estoque sob controle', 'Entradas, saídas, inventário, transferência entre lojas, lotes, validade e alerta de estoque mínimo.'],
-      ['Financeiro e DRE', 'Contas a pagar e receber, fluxo de caixa, centro de custos, credário e DRE gerencial.'],
-      ['Equipe com permissões', 'Cada funcionário acessa somente o que você liberar. Descontos e cancelamentos com autorização.'],
-      ['Relatórios em Excel', 'Vendas, produtos, estoque, caixa, clientes e lucratividade, com exportação.'],
-      ['Seguro e com backup', 'Dados isolados por empresa, senhas protegidas, 2FA, auditoria e backups verificados.']].map(([t, d]) => html`<div class="feature"><b>${t}</b><span class="muted">${d}</span></div>`)}
-  </div></section>
-  <section class="section" id="planos"><h2>Planos e preços</h2>${planCards(plans)}</section>
-  <footer class="section muted small">© ${new Date().getFullYear()} ${brandName()} · <a href="#/privacidade">Política de privacidade</a> · <a href="#/contato">Contato e suporte</a></footer>`);
+  const minPrice = plans.length ? Math.min(...plans.map((p) => Number(p.price_monthly))) : 0;
+  mount($('#app'), html`<div class="lp">
+  <nav class="lp-nav" id="lpnav"><a class="lp-logo" href="#/"><img src="${logo()}" alt="">${brandName()}</a>
+    <div class="lp-links" id="lplinks"><a href="#" data-go="recursos">Recursos</a><a href="#" data-go="como">Como funciona</a><a href="#" data-go="planos">Planos</a><a href="#" data-go="faq">Dúvidas</a><a href="#/login" class="lp-login">Entrar</a><a href="#/cadastro" class="btn green">Testar grátis</a></div>
+    <button class="iconbtn lp-burger" id="lpburger" aria-label="Menu">${icon('menu')}</button></nav>
+
+  <header class="lp-hero"><div class="lp-blob b1"></div><div class="lp-blob b2"></div><div class="lp-blob b3"></div><div class="lp-grid"></div>
+    <div class="lp-wrap lp-hero-in">
+      <div class="lp-hero-text">
+        <span class="lp-pill"><span class="dot"></span> Sistema online para lojas físicas</span>
+        <h1>O sistema que faz <span class="lp-rot" id="rot">o seu mercadinho</span> vender mais.</h1>
+        <p>PDV, estoque, financeiro, relatórios e equipe em um só lugar. No computador, no tablet e no celular, a partir de <b>${fmt.money(minPrice)}/mês</b>.</p>
+        <div class="lp-cta"><a class="btn green lg lp-shine" href="#/cadastro">Começar teste grátis →</a><a class="btn lg lp-ghost" href="#" data-go="planos">Ver planos</a></div>
+        <div class="lp-checks"><span>✓ Sem instalação</span><span>✓ Funciona offline no caixa</span><span>✓ Pix, boleto e cartão</span></div>
+      </div>
+      <div class="lp-mock" id="mock"><div class="lp-mock-top"><i></i><i></i><i></i><span>PDV · Caixa aberto</span><b class="lp-live">● ao vivo</b></div>
+        <div class="lp-mock-body"><div class="lp-scan">▌ Leia o código de barras…</div><ul id="mockItems"></ul>
+          <div class="lp-mock-total"><span>Total</span><b id="mockTotal">R$ 0,00</b></div>
+          <div class="lp-mock-pay"><span class="pix">Pix</span><span>Dinheiro</span><span>Cartão</span></div>
+          <div class="lp-mock-ok" id="mockOk">✓ Venda concluída</div></div>
+        <div class="lp-float f1">📦 Estoque baixo: Óleo de soja</div><div class="lp-float f2">💰 Vendas hoje <b id="mockDay">R$ 0</b></div></div>
+    </div></header>
+
+  <section class="lp-marquee" aria-label="Segmentos atendidos"><div class="lp-track">${[...LP_SEGMENTS, ...LP_SEGMENTS].map((t) => html`<span>${t}</span>`)}</div></section>
+
+  <section class="lp-wrap lp-stats reveal">
+    ${[[3, '', 'painéis: dono, equipe e revendedor'], [8, '', 'formas de pagamento no PDV'], [9, '', 'permissões configuráveis por funcionário'], [100, '%', 'online, com backup diário']].map(([n, suf, t]) => html`<div><b class="lp-count" data-to="${n}" data-suf="${suf}">0</b><span>${t}</span></div>`)}
+  </section>
+
+  <section class="lp-wrap lp-sec" id="recursos"><div class="lp-head reveal"><span class="lp-kicker">Recursos</span><h2>Tudo o que a sua loja precisa, sem planilha e sem caderno.</h2></div>
+    <div class="lp-feats">${LP_FEATURES.map(([ic, t, d], i) => html`<div class="lp-feat reveal" style="transition-delay:${i * 70}ms"><div class="lp-ico">${icon(ic)}</div><h3>${t}</h3><p>${d}</p></div>`)}</div></section>
+
+  <section class="lp-band" id="como"><div class="lp-wrap"><div class="lp-head reveal light"><span class="lp-kicker">Como funciona</span><h2>Do cadastro à primeira venda em minutos.</h2></div>
+    <div class="lp-steps">${[['1', 'Crie sua conta', 'Escolha o plano e comece o teste grátis. Sem cartão, sem instalação.'], ['2', 'Cadastre seus produtos', 'Um a um ou importando sua planilha do Excel de uma vez.'], ['3', 'Abra o caixa e venda', 'Use o leitor de código de barras e acompanhe tudo no painel, em tempo real.']].map(([n, t, d], i) => html`<div class="lp-step reveal" style="transition-delay:${i * 120}ms"><span>${n}</span><h3>${t}</h3><p>${d}</p></div>`)}</div></div></section>
+
+  <section class="lp-wrap lp-sec" id="planos"><div class="lp-head reveal"><span class="lp-kicker">Planos</span><h2>Encontre o plano certo para a sua loja.</h2></div>
+    <div class="lp-calc reveal"><div><label>Quantas lojas? <b id="vLojas">1</b></label><input type="range" id="rLojas" min="1" max="10" value="1"></div>
+      <div><label>Quantos usuários? <b id="vUsers">2</b></label><input type="range" id="rUsers" min="1" max="15" value="2"></div>
+      <div class="lp-calc-res" id="calcRes"></div></div>
+    <div class="lp-plans">${plans.map((p, i) => html`<div class="lp-plan reveal ${i === 1 ? 'hl' : ''}" data-plan="${p.id}" style="transition-delay:${i * 90}ms">${i === 1 ? html`<span class="lp-tag">Mais escolhido</span>` : ''}
+      <h3>${p.name}</h3><p class="muted">${p.description || ''}</p><div class="lp-price"><small>R$</small>${Number(p.price_monthly).toFixed(2).replace('.', ',')}<small>/mês</small></div>
+      <ul><li>${p.max_branches === 1 ? '1 loja' : `Até ${p.max_branches} lojas`}</li><li>${p.max_users} usuários</li>${(p.modules || []).slice(0, 8).map((m) => html`<li>${MODULE_NAMES[m] || m}</li>`)}</ul>
+      ${p.trial_days ? html`<div class="small muted">${p.trial_days} dias grátis</div>` : ''}<a class="btn ${i === 1 ? 'green' : ''} lg" href="#/cadastro?plan=${p.id}">Começar agora</a></div>`)}</div></section>
+
+  <section class="lp-wrap lp-sec" id="faq"><div class="lp-head reveal"><span class="lp-kicker">Dúvidas</span><h2>Perguntas frequentes</h2></div>
+    <div class="lp-faq">${LP_FAQ.map(([q, a]) => html`<details class="reveal"><summary>${q}<span>+</span></summary><p>${a}</p></details>`)}</div></section>
+
+  <section class="lp-wrap"><div class="lp-final reveal"><div><h2>Pronto para organizar sua loja?</h2><p>Comece hoje o teste grátis. Se gostar, continua; se não, não paga nada.</p></div>
+    <a class="btn lg lp-white" href="#/cadastro">Criar minha conta grátis →</a></div></section>
+
+  <footer class="lp-foot lp-wrap"><div class="lp-logo"><img src="${logo()}" alt="">${brandName()}</div>
+    <div class="row"><a href="#/planos">Planos</a><a href="#/contato">Contato e suporte</a><a href="#/privacidade">Privacidade</a><a href="#/login">Entrar</a></div>
+    <span class="muted small">© ${new Date().getFullYear()} ${brandName()}</span></footer></div>`);
+  landingFx(plans);
 });
+
+function landingFx(plans) {
+  // Navegacao suave e menu do celular
+  $$('[data-go]').forEach((a) => a.onclick = (e) => { e.preventDefault(); $('#lplinks').classList.remove('open'); document.getElementById(a.dataset.go)?.scrollIntoView({ behavior: 'smooth' }); });
+  $('#lpburger').onclick = () => $('#lplinks').classList.toggle('open');
+  const nav = $('#lpnav');
+  const onScroll = () => nav && nav.classList.toggle('solid', window.scrollY > 30);
+  window.addEventListener('scroll', onScroll, { passive: true }); onScroll();
+
+  // Palavra que gira no titulo
+  const words = ['o seu mercadinho', 'a sua loja de roupas', 'a sua farmácia', 'a sua padaria', 'o seu pet shop', 'o seu negócio'];
+  let wi = 0; const rot = $('#rot');
+  const tRot = setInterval(() => { if (!document.body.contains(rot)) return clearInterval(tRot); rot.classList.add('out'); setTimeout(() => { wi = (wi + 1) % words.length; rot.textContent = words[wi]; rot.classList.remove('out'); }, 350); }, 2200);
+
+  // PDV de demonstracao animado
+  const ul = $('#mockItems'), tot = $('#mockTotal'), ok = $('#mockOk'), day = $('#mockDay');
+  let step = 0, sum = 0, dayTotal = 1847.3;
+  const tick = () => {
+    if (!document.body.contains(ul)) return clearInterval(tMock);
+    if (step < LP_DEMO.length) {
+      const [n, v] = LP_DEMO[step]; sum += v;
+      const li = document.createElement('li'); li.innerHTML = toHtml(html`<span>${n}</span><b>${fmt.money(v)}</b>`); ul.appendChild(li);
+      tot.textContent = fmt.money(sum); step++;
+    } else if (step === LP_DEMO.length) { ok.classList.add('show'); dayTotal += sum; day.textContent = fmt.money(dayTotal); step++; }
+    else { ul.innerHTML = ''; ok.classList.remove('show'); sum = 0; step = 0; tot.textContent = fmt.money(0); }
+  };
+  day.textContent = fmt.money(dayTotal);
+  const tMock = setInterval(tick, 1100);
+
+  // Revelar ao rolar + contadores
+  const count = (el) => { const to = Number(el.dataset.to), suf = el.dataset.suf || ''; const t0 = performance.now(); const run = (t) => { const k = Math.min(1, (t - t0) / 1200); el.textContent = Math.round(to * (1 - Math.pow(1 - k, 3))) + suf; if (k < 1) requestAnimationFrame(run); }; requestAnimationFrame(run); };
+  const io = new IntersectionObserver((ents) => ents.forEach((en) => { if (en.isIntersecting) { en.target.classList.add('in'); $$('.lp-count', en.target).forEach(count); io.unobserve(en.target); } }), { threshold: 0.15 });
+  $$('.reveal').forEach((el) => io.observe(el));
+
+  // Efeito 3D no PDV ao mover o mouse
+  const mock = $('#mock');
+  if (mock && window.matchMedia('(pointer:fine)').matches) {
+    $('.lp-hero').addEventListener('mousemove', (e) => { const r = mock.getBoundingClientRect(); const x = (e.clientX - r.left) / r.width - 0.5, y = (e.clientY - r.top) / r.height - 0.5; mock.style.transform = `perspective(900px) rotateY(${x * 8}deg) rotateX(${-y * 8}deg)`; });
+    $('.lp-hero').addEventListener('mouseleave', () => { mock.style.transform = ''; });
+  }
+
+  // Simulador de plano
+  const rL = $('#rLojas'), rU = $('#rUsers');
+  const calc = () => {
+    const l = Number(rL.value), u = Number(rU.value);
+    $('#vLojas').textContent = l; $('#vUsers').textContent = u;
+    const fit = [...plans].sort((a, b) => a.price_monthly - b.price_monthly).find((p) => p.max_branches >= l && p.max_users >= u);
+    $$('.lp-plan').forEach((c) => c.classList.toggle('pick', fit && c.dataset.plan === String(fit.id)));
+    mount($('#calcRes'), fit ? html`Recomendado: <b>${fit.name}</b> por <b>${fmt.money(fit.price_monthly)}</b>/mês <a class="btn green sm" href="#/cadastro?plan=${fit.id}">Escolher</a>` : html`Para essa estrutura, <a href="#/contato">fale com a gente</a> sobre um plano personalizado.`);
+  };
+  rL.oninput = calc; rU.oninput = calc; calc();
+}
 
 route('/planos', async (q) => {
   const plans = await GET('/public/plans');
