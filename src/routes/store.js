@@ -392,7 +392,11 @@ const saleSchema = z.object({
   branch_id: z.coerce.number().int().optional(),
   customer_id: z.coerce.number().int().optional().nullable(),
   seller_id: z.coerce.number().int().optional().nullable(),
-  items: z.array(z.object({ product_id: z.coerce.number().int(), quantity: qty, discount: money.optional() })).min(1).max(500),
+  items: z.array(z.union([
+    z.object({ product_id: z.coerce.number().int(), quantity: qty, discount: money.optional() }),
+    // Item avulso: produto nao cadastrado, descricao e valor livres (exige permissao de desconto ou autorizacao)
+    z.object({ description: z.string().trim().min(1).max(120), unit_price: z.coerce.number().positive().max(1000000), quantity: qty, discount: money.optional() }),
+  ])).min(1).max(500),
   discount: money.optional(),
   payments: z.array(z.object({
     method: z.enum(['cash', 'pix', 'debit', 'credit', 'transfer', 'store_credit']), amount: qty,
@@ -408,7 +412,8 @@ router.post('/sales', requirePermission('sales.create'), async (req, res) => {
   if (dup) return res.status(200).json({ ...(await loadSale(req, dup.id)), duplicate: true });
 
   const hasDiscount = (d.discount || 0) > 0 || d.items.some((i) => (i.discount || 0) > 0);
-  if (hasDiscount) await authorize(req, 'sales.discount', d.authorization);
+  const hasFree = d.items.some((i) => i.description != null);
+  if (hasDiscount || hasFree) await authorize(req, 'sales.discount', d.authorization);
 
   const id = await db.tx(async (c) => {
     const branch = await defaultBranch(c, cid(req), d.branch_id);
@@ -426,11 +431,18 @@ router.post('/sales', requirePermission('sales.create'), async (req, res) => {
       sellerId = s.id;
     }
     // Precos sempre do banco
-    const ids = [...new Set(d.items.map((i) => i.product_id))];
-    const prods = (await c.query('SELECT * FROM products WHERE company_id=$1 AND id = ANY($2) AND active', [cid(req), ids])).rows;
+    const ids = [...new Set(d.items.filter((i) => i.product_id != null).map((i) => i.product_id))];
+    const prods = ids.length ? (await c.query('SELECT * FROM products WHERE company_id=$1 AND id = ANY($2) AND active', [cid(req), ids])).rows : [];
     const pmap = new Map(prods.map((p) => [Number(p.id), p]));
     let subtotal = 0, itemDiscount = 0, costTotal = 0;
     const lines = d.items.map((i) => {
+      if (i.description != null) {
+        const gross = round2(i.unit_price * i.quantity);
+        const disc = round2(i.discount || 0);
+        if (disc > gross) throw new HttpError(400, `Desconto maior que o valor do item ${i.description}`);
+        subtotal += gross; itemDiscount += disc;
+        return { p: { id: null, name: i.description, price: round2(i.unit_price), cost: 0 }, free: true, quantity: i.quantity, disc, total: round2(gross - disc) };
+      }
       const p = pmap.get(i.product_id);
       if (!p) throw new HttpError(400, `Produto ${i.product_id} inválido ou inativo`);
       const gross = round2(p.price * i.quantity);
@@ -460,9 +472,9 @@ router.post('/sales', requirePermission('sales.create'), async (req, res) => {
     [cid(req), branch, cr.id, customer?.id || null, sellerId, d.client_uuid, subtotal, discount, total, round2(costTotal), paid, change])).rows[0];
 
     for (const l of lines) {
-      await c.query(`INSERT INTO sale_items (company_id, sale_id, product_id, quantity, unit_price, unit_cost, discount, total) VALUES ($1,$2,$3,$4,$5,$6,$7,$8)`,
-        [cid(req), sale.id, l.p.id, l.quantity, l.p.price, l.p.cost, l.disc, l.total]);
-      await stockMove(c, { companyId: cid(req), branchId: branch, productId: l.p.id, kind: 'sale', delta: -l.quantity, userId: req.user.id, reference: `Venda #${sale.id}` });
+      await c.query(`INSERT INTO sale_items (company_id, sale_id, product_id, description, quantity, unit_price, unit_cost, discount, total) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)`,
+        [cid(req), sale.id, l.p.id, l.free ? l.p.name : null, l.quantity, l.p.price, l.p.cost, l.disc, l.total]);
+      if (!l.free) await stockMove(c, { companyId: cid(req), branchId: branch, productId: l.p.id, kind: 'sale', delta: -l.quantity, userId: req.user.id, reference: `Venda #${sale.id}` });
     }
     for (const p of d.payments) {
       const amount = p.method === 'cash' ? round2(p.amount - change) : p.amount;
@@ -483,7 +495,7 @@ router.post('/sales', requirePermission('sales.create'), async (req, res) => {
     if (received > 0) await c.query(`INSERT INTO financial_transactions (company_id, kind, category, description, amount, source, source_id) VALUES ($1,'income','Vendas',$2,$3,'sale',$4)`,
       [cid(req), `Venda #${sale.id}`, received, sale.id]);
     if (customer) await c.query('UPDATE customers SET loyalty_points = loyalty_points + $2 WHERE id=$1', [customer.id, Math.floor(total)]);
-    await audit({ client: c, req, action: 'sale.created', entity: 'sales', entityId: sale.id, data: { total, discount } });
+    await audit({ client: c, req, action: 'sale.created', entity: 'sales', entityId: sale.id, data: { total, discount, free_items: lines.filter((l) => l.free).map((l) => ({ description: l.p.name, price: l.p.price, quantity: l.quantity })) } });
     return sale.id;
   }).catch(async (e) => {
     // Corrida entre duas sincronizacoes simultaneas da mesma venda
@@ -501,7 +513,7 @@ async function loadSale(req, id) {
   const s = (await db.query(`SELECT s.*, c.name AS customer, u.name AS seller, b.name AS branch FROM sales s LEFT JOIN customers c ON c.id=s.customer_id
     LEFT JOIN users u ON u.id=s.seller_id JOIN branches b ON b.id=s.branch_id WHERE s.id=$1 AND s.company_id=$2`, [id, cid(req)])).rows[0];
   if (!s) throw new HttpError(404, 'Venda não encontrada');
-  s.items = (await db.query('SELECT si.*, p.name FROM sale_items si JOIN products p ON p.id=si.product_id WHERE si.sale_id=$1 AND si.company_id=$2', [id, cid(req)])).rows;
+  s.items = (await db.query("SELECT si.*, COALESCE(p.name, si.description || ' (avulso)') AS name FROM sale_items si LEFT JOIN products p ON p.id=si.product_id WHERE si.sale_id=$1 AND si.company_id=$2 ORDER BY si.id", [id, cid(req)])).rows;
   s.payments = (await db.query('SELECT method, amount, installments FROM payments WHERE sale_id=$1 AND company_id=$2', [id, cid(req)])).rows;
   s.company = req.company.trade_name;
   return s;
@@ -533,7 +545,7 @@ async function reverseSale(req, id, mode, reason) {
     const cr = (await c.query("SELECT id FROM cash_registers WHERE company_id=$1 AND branch_id=$2 AND status='open'", [cid(req), s.branch_id])).rows[0];
     if (!cr) throw new HttpError(409, 'Abra o caixa para registrar o estorno');
     const items = (await c.query('SELECT * FROM sale_items WHERE sale_id=$1', [s.id])).rows;
-    for (const i of items) {
+    for (const i of items.filter((x) => x.product_id != null)) {
       await stockMove(c, { companyId: cid(req), branchId: s.branch_id, productId: i.product_id, kind: mode === 'cancel' ? 'sale_cancel' : 'return', delta: i.quantity, userId: req.user.id, reference: `${mode === 'cancel' ? 'Cancelamento' : 'Devolução'} venda #${s.id}` });
     }
     const pays = (await c.query("SELECT * FROM payments WHERE sale_id=$1 AND method <> 'store_credit'", [s.id])).rows;
@@ -781,10 +793,10 @@ const REPORTS = {
     sql: `SELECT to_char(created_at::date,'YYYY-MM-DD') AS day, count(*) AS count, sum(subtotal) AS gross, sum(discount) AS discount, sum(total) AS total, sum(total-cost_total) AS profit
       FROM sales WHERE company_id=$1 AND status='completed' AND created_at::date BETWEEN $2 AND $3 GROUP BY 1 ORDER BY 1` },
   products: { perm: 'reports.view', cols: [['name', 'Produto'], ['qty', 'Quantidade'], ['total', 'Faturamento'], ['profit', 'Lucro bruto'], ['margin', 'Margem %']],
-    sql: `SELECT p.name, sum(si.quantity) AS qty, sum(si.total) AS total, sum(si.total - si.unit_cost*si.quantity) AS profit,
+    sql: `SELECT COALESCE(p.name, 'Avulso: ' || si.description) AS name, sum(si.quantity) AS qty, sum(si.total) AS total, sum(si.total - si.unit_cost*si.quantity) AS profit,
       round(CASE WHEN sum(si.total)>0 THEN sum(si.total - si.unit_cost*si.quantity)/sum(si.total)*100 ELSE 0 END,2) AS margin
-      FROM sale_items si JOIN sales s ON s.id=si.sale_id JOIN products p ON p.id=si.product_id
-      WHERE s.company_id=$1 AND s.status='completed' AND s.created_at::date BETWEEN $2 AND $3 GROUP BY p.name ORDER BY total DESC` },
+      FROM sale_items si JOIN sales s ON s.id=si.sale_id LEFT JOIN products p ON p.id=si.product_id
+      WHERE s.company_id=$1 AND s.status='completed' AND s.created_at::date BETWEEN $2 AND $3 GROUP BY 1 ORDER BY total DESC` },
   stock: { perm: 'stock.view', cols: [['name', 'Produto'], ['quantity', 'Estoque'], ['min_stock', 'Mínimo'], ['cost_value', 'Valor (custo)'], ['price_value', 'Valor (venda)']],
     sql: `SELECT p.name, COALESCE(sum(s.quantity),0) AS quantity, p.min_stock, round(COALESCE(sum(s.quantity),0)*p.cost,2) AS cost_value, round(COALESCE(sum(s.quantity),0)*p.price,2) AS price_value
       FROM products p LEFT JOIN stock s ON s.product_id=p.id WHERE p.company_id=$1 AND p.active AND $2::text IS NOT NULL AND $3::text IS NOT NULL GROUP BY p.id ORDER BY p.name` },

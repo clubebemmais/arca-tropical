@@ -489,3 +489,35 @@ test('loja de aplicativos: catálogo, solicitação, isolamento e ativação pel
   assert.ok(notes.some((n) => n.title.includes('Shopee')));
   assert.equal((await api(null, 'GET', '/api/public/apps')).data.length, 28);
 });
+
+test('PDV: item avulso com descrição e valor livre (autorização, estoque, comprovante, cancelamento)', async () => {
+  const s = await h.createStore(admin, { plan: 'PROFISSIONAL' });
+  const p = (await api(s.token, 'POST', '/api/store/products', { name: 'Refri', price: 8, initial_stock: 10 })).data;
+  await api(s.token, 'POST', '/api/store/cash/open', {});
+  // dono pode lancar direto
+  const sale = await api(s.token, 'POST', '/api/store/sales', { client_uuid: h.uuid(), items: [{ product_id: p.id, quantity: 1 }, { description: 'Serviço de embalagem', unit_price: 3.5, quantity: 2 }], payments: [{ method: 'cash', amount: 20 }] });
+  assert.equal(sale.status, 201, JSON.stringify(sale.data));
+  assert.equal(sale.data.total, 15);
+  assert.equal(sale.data.change, 5);
+  assert.ok(sale.data.items.some((i) => i.name === 'Serviço de embalagem (avulso)' && i.product_id === null));
+  assert.equal((await api(s.token, 'GET', `/api/store/products/${p.id}`)).data.stock[0].quantity, 9, 'avulso não mexe no estoque');
+  // operador de caixa precisa de autorizacao
+  const em = `cx${Date.now()}@l.com`;
+  const op = (await api(s.token, 'POST', '/api/store/staff', { name: 'Caixa', email: em, role: 'cashier' })).data;
+  let t = await h.login(em, op.temporary_password);
+  await api(t, 'POST', '/api/auth/change-password', { current_password: op.temporary_password, new_password: 'CaixaSenha2026' });
+  t = await h.login(em, 'CaixaSenha2026');
+  const body = { client_uuid: h.uuid(), items: [{ description: 'Peça sem código', unit_price: 12, quantity: 1 }], payments: [{ method: 'pix', amount: 12 }] };
+  const no = await api(t, 'POST', '/api/store/sales', body);
+  assert.equal(no.status, 403); assert.equal(no.data.details.code, 'AUTH_REQUIRED');
+  const yes = await api(t, 'POST', '/api/store/sales', { ...body, authorization: { email: s.email, password: 'SenhaLoja2026x' } });
+  assert.equal(yes.status, 201);
+  // validacoes
+  assert.equal((await api(s.token, 'POST', '/api/store/sales', { client_uuid: h.uuid(), items: [{ description: '', unit_price: 5, quantity: 1 }], payments: [{ method: 'pix', amount: 5 }] })).status, 400);
+  assert.equal((await api(s.token, 'POST', '/api/store/sales', { client_uuid: h.uuid(), items: [{ description: 'X', unit_price: 0, quantity: 1 }], payments: [{ method: 'pix', amount: 1 }] })).status, 400);
+  // cancelamento com item avulso devolve so o estoque cadastrado
+  assert.equal((await api(s.token, 'POST', `/api/store/sales/${sale.data.id}/cancel`, { reason: 'teste' })).status, 200);
+  assert.equal((await api(s.token, 'GET', `/api/store/products/${p.id}`)).data.stock[0].quantity, 10);
+  const rep = (await api(s.token, 'GET', '/api/store/reports/products')).data;
+  assert.ok(rep.rows.some((r) => r.name === 'Avulso: Peça sem código'));
+});

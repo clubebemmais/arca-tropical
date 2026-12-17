@@ -431,3 +431,6 @@ kbd { display: inline-block; font: 600 .68rem ui-monospace, monospace; padding: 
   .pos-item .av { grid-area: av; } .pos-item .grow { grid-area: nm; } .pos-item .rm { grid-area: rm; } .pos-item .qty { grid-area: qt; justify-self: start; } .pos-item .lt { grid-area: lt; min-width: 0; align-self: center; }
   .pos-total .val { font-size: 2.1rem; } .pos-bar { padding: 10px; }
 }
+.pos-free { white-space: nowrap; border-color: #f2d48b; color: #8a5d00; background: #fff8e6; } .pos-free:hover { background: #ffefc2; }
+.pos-item.free { background: #fffbf0; } .pos-price { width: 90px; padding: 3px 6px; font-weight: 700; display: inline-block; }
+@media (max-width: 560px) { .pos-scan { flex-wrap: wrap; } .pos-free { width: 100%; justify-content: center; margin-bottom: 6px; } }

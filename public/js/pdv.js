@@ -84,7 +84,8 @@ route('/loja/pdv', async () => {
     </div>
     <div class="pos">
       <section class="pos-left">
-        <div class="pos-scan"><span class="ic">${icon('cart')}</span><input id="scan" placeholder="Leia o código de barras ou digite o nome / SKU" autocomplete="off" ${!writable() ? raw('disabled') : ''}><kbd>Enter</kbd></div>
+        <div class="pos-scan"><span class="ic">${icon('cart')}</span><input id="scan" placeholder="Leia o código de barras ou digite o nome / SKU" autocomplete="off" ${!writable() ? raw('disabled') : ''}><kbd>Enter</kbd>
+          <button class="btn ghost pos-free" id="free" title="Vender produto não cadastrado com valor livre" ${!writable() ? raw('disabled') : ''}>✍️ Item avulso <kbd>F6</kbd></button></div>
         <div class="pos-cats" id="cats"><button data-c="" class="on">Todos</button>${cats.map((c) => html`<button data-c="${c}">${c}</button>`)}</div>
         <div class="pos-tiles" id="tiles"></div>
         <div class="pos-cart-h"><h3>Carrinho <span class="badge" id="cnt">0</span></h3><div class="row"><button class="btn ghost sm" id="disc">% Desconto <kbd>F4</kbd></button><button class="btn ghost sm" id="clear">Limpar <kbd>F8</kbd></button></div></div>
@@ -114,9 +115,10 @@ route('/loja/pdv', async () => {
   };
   const drawCart = () => {
     $('#cnt').textContent = cart.reduce((t, i) => t + i.quantity, 0).toLocaleString('pt-BR');
-    mount($('#cart'), cart.length ? cart.map((i, k) => html`<div class="pos-item ${lastAdded === i.product_id ? 'flash' : ''}">
-        <span class="av" style="background:${appColor(i.name)}">${i.name[0]}</span>
-        <div class="grow"><b>${i.name}</b><div class="small muted">${fmt.money(i.price)} / ${i.unit}</div></div>
+    mount($('#cart'), cart.length ? cart.map((i, k) => html`<div class="pos-item ${lastAdded === (i.free ? i.key : i.product_id) ? 'flash' : ''} ${i.free ? 'free' : ''}">
+        <span class="av" style="background:${i.free ? '#c98a0b' : appColor(i.name)}">${i.free ? '✍' : i.name[0]}</span>
+        <div class="grow"><b>${i.name}</b> ${i.free ? html`<span class="badge amber">avulso</span>` : ''}
+          ${i.free ? html`<div class="small muted">R$ <input class="pos-price" type="number" step="0.01" min="0.01" value="${i.price.toFixed(2)}" data-pp="${k}" title="Valor livre"> / un</div>` : html`<div class="small muted">${fmt.money(i.price)} / ${i.unit}</div>`}</div>
         <div class="qty"><button data-dec="${k}">−</button><input type="number" step="any" min="0" value="${i.quantity}" data-q="${k}"><button data-inc="${k}">+</button></div>
         <b class="lt">${fmt.money(i.price * i.quantity)}</b><button class="iconbtn rm" data-rm="${k}" title="Remover">${icon('x')}</button></div>`)
       : html`<div class="pos-empty"><div class="big">🛒</div>Carrinho vazio<div class="small muted">Leia um código de barras ou toque num produto acima.</div></div>`);
@@ -124,6 +126,7 @@ route('/loja/pdv', async () => {
     $$('[data-dec]').forEach((b) => b.onclick = () => { const it = cart[b.dataset.dec]; it.quantity -= 1; if (it.quantity <= 0) cart.splice(b.dataset.dec, 1); lastAdded = null; refresh(); });
     $$('[data-q]').forEach((inp) => inp.onchange = () => { const v = Number(inp.value); if (v > 0) cart[inp.dataset.q].quantity = v; else cart.splice(inp.dataset.q, 1); refresh(); });
     $$('[data-rm]').forEach((b) => b.onclick = () => { cart.splice(b.dataset.rm, 1); refresh(); });
+    $$('[data-pp]').forEach((inp) => inp.onchange = () => { const v = money2(Number(inp.value)); if (v > 0) cart[inp.dataset.pp].price = v; else inp.value = cart[inp.dataset.pp].price.toFixed(2); if (pays.length === 1) pays[0].amount = ''; refresh(); });
   };
   const drawPay = () => {
     const t = totals();
@@ -159,7 +162,7 @@ route('/loja/pdv', async () => {
   const add = (p) => {
     if (!p || !writable()) return;
     if (cash && !cash.open) { beep(false); return toast('Abra o caixa antes de vender', 'err'); }
-    const it = cart.find((x) => x.product_id === p.id);
+    const it = cart.find((x) => !x.free && x.product_id === p.id);
     const qtyAfter = (it ? it.quantity : 0) + 1;
     if (Number(p.stock) < qtyAfter) { beep(false); toast(`Estoque insuficiente: ${p.name} (${fmt.num(p.stock)} disponível)`, 'err'); return; }
     if (it) it.quantity += 1; else cart.unshift({ product_id: p.id, name: p.name, price: Number(p.price), unit: p.unit, quantity: 1 });
@@ -167,6 +170,25 @@ route('/loja/pdv', async () => {
     if (pays.length === 1) pays[0].amount = '';
     refresh();
     const sc = $('#scan'); if (sc) { sc.value = ''; term = ''; drawTiles(); sc.focus(); }
+  };
+
+  const addFree = (desc = '') => {
+    if (!writable()) return;
+    if (cash && !cash.open) { beep(false); return toast('Abra o caixa antes de vender', 'err'); }
+    openForm({ title: '✍️ Item avulso (não cadastrado)', size: 'sm',
+      intro: html`<p class="small muted">Use para vender algo que não está no cadastro, com descrição e valor livres. Não movimenta o estoque.${can('sales.discount') ? '' : html` <b>Será pedida a senha do supervisor ao finalizar.</b>`}</p>`,
+      fields: [{ name: 'description', label: 'Descrição do item', required: true, placeholder: 'Ex.: Serviço de embalagem, produto sem código…' },
+        { name: 'price', label: 'Valor unitário (R$)', type: 'money', required: true, col: 6 }, { name: 'quantity', label: 'Quantidade', type: 'number', col: 6, step: 'any' }],
+      values: { description: desc, quantity: 1 }, submitLabel: 'Adicionar ao carrinho',
+      onSubmit: async (v) => {
+        const price = money2(Number(v.price)), qtd = Number(v.quantity || 1);
+        if (!(price > 0)) throw new Error('Informe um valor maior que zero');
+        if (!(qtd > 0)) throw new Error('Quantidade inválida');
+        const key = 'a' + Date.now();
+        cart.unshift({ key, product_id: null, free: true, name: v.description.trim().slice(0, 120), price, unit: 'UN', quantity: qtd });
+        lastAdded = key; beep(true); if (pays.length === 1) pays[0].amount = '';
+        refresh(); setTimeout(() => $('#scan')?.focus(), 50);
+      } });
   };
 
   // ---------- eventos ----------
@@ -177,7 +199,8 @@ route('/loja/pdv', async () => {
     e.preventDefault(); const t = scan.value.trim(); if (!t) return;
     const exact = products.find((p) => p.barcode === t || p.sku === t || p.internal_code === t);
     const first = exact || products.find((p) => (!cat || p.category === cat) && p.name.toLowerCase().includes(t.toLowerCase()));
-    if (first) add(first); else { beep(false); toast('Produto não encontrado', 'err'); }
+    if (first) add(first);
+    else { beep(false); confirmBox(`"${t}" não foi encontrado no cadastro. Deseja vender como item avulso, com valor livre?`, { okLabel: 'Vender como avulso', danger: false }).then((ok) => { if (ok) addFree(/^\d{6,}$/.test(t) ? '' : t); scan.value = ''; term = ''; drawTiles(); }); }
   };
   $$('#cats button').forEach((b) => b.onclick = () => { cat = b.dataset.c; $$('#cats button').forEach((x) => x.classList.toggle('on', x === b)); drawTiles(); });
   $$('#methods button').forEach((b) => b.onclick = () => {
@@ -201,6 +224,7 @@ route('/loja/pdv', async () => {
       } });
   };
   $('#disc').onclick = askDiscount;
+  $('#free').onclick = () => addFree();
   $('#clear').onclick = () => { cart.length = 0; pays = []; discount = 0; refresh(); };
   $('#fin').onclick = () => finish();
   $('#mpay').onclick = () => $('.pos-right').scrollIntoView({ behavior: 'smooth' });
@@ -211,6 +235,7 @@ route('/loja/pdv', async () => {
     if (e.key === 'F2') { e.preventDefault(); finish(); }
     if (e.key === 'F4') { e.preventDefault(); askDiscount(); }
     if (e.key === 'F8') { e.preventDefault(); $('#clear').click(); }
+    if (e.key === 'F6') { e.preventDefault(); addFree(); }
   };
   const clock = () => { const el = $('#clock'); if (!el) return clearInterval(tClock); el.textContent = new Date().toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit', second: '2-digit' }); };
   const tClock = setInterval(clock, 1000); clock();
@@ -236,12 +261,12 @@ route('/loja/pdv', async () => {
     const payments = pays.filter((p) => Number(p.amount) > 0).map((p) => ({ method: p.method, amount: money2(Number(p.amount)), installments: p.installments || 1 }));
     if (t.missing > 0) return toast(`Falta receber ${fmt.money(t.missing)}`, 'err');
     if (t.change > t.cashPaid + 0.001) return toast('Troco só é possível sobre pagamento em dinheiro', 'err');
-    const payload = { client_uuid: crypto.randomUUID(), items: cart.map((i) => ({ product_id: i.product_id, quantity: i.quantity })), payments, discount: discount || undefined,
+    const payload = { client_uuid: crypto.randomUUID(), items: cart.map((i) => (i.free ? { description: i.name, unit_price: i.price, quantity: i.quantity } : { product_id: i.product_id, quantity: i.quantity })), payments, discount: discount || undefined,
       customer_id: customerId ? Number(customerId) : null, seller_id: sellerId ? Number(sellerId) : null };
     if (payments.some((p) => p.method === 'store_credit') && !payload.customer_id) return toast('Credário exige selecionar o cliente', 'err');
-    if (discount > 0 && !can('sales.discount')) {
+    if ((discount > 0 || cart.some((i) => i.free)) && !can('sales.discount')) {
       if (!navigator.onLine) return toast('Desconto com autorização exige conexão', 'err');
-      return openForm({ title: 'Autorizar desconto', size: 'sm', fields: [{ name: 'email', label: 'E-mail do supervisor', type: 'email', required: true }, { name: 'password', label: 'Senha', type: 'password', required: true }], submitLabel: 'Autorizar e finalizar',
+      return openForm({ title: cart.some((i) => i.free) ? 'Autorizar item avulso / desconto' : 'Autorizar desconto', size: 'sm', fields: [{ name: 'email', label: 'E-mail do supervisor', type: 'email', required: true }, { name: 'password', label: 'Senha', type: 'password', required: true }], submitLabel: 'Autorizar e finalizar',
         onSubmit: async (v) => { payload.authorization = v; await send(payload, t); } });
     }
     $('#fin').disabled = true;
