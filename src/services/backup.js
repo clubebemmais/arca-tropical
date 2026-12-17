@@ -48,9 +48,23 @@ function decryptBuf(buf) {
 }
 const sha = (buf) => crypto.createHash('sha256').update(buf).digest('hex');
 
+async function r2Upload(file) {
+  const integ = require('../lib/integrations');
+  await integ.load();
+  const acc = integ.get('r2_account_id'), key = integ.get('r2_access_key_id'), secret = integ.get('r2_secret_access_key'), bucket = integ.get('r2_bucket');
+  if (!(acc && key && secret && bucket)) return null;
+  const { S3Client, PutObjectCommand } = require('@aws-sdk/client-s3');
+  const s3 = new S3Client({ region: 'auto', endpoint: `https://${acc}.r2.cloudflarestorage.com`, credentials: { accessKeyId: key, secretAccessKey: secret } });
+  const body = fs.readFileSync(file);
+  await s3.send(new PutObjectCommand({ Bucket: bucket, Key: `servidor/${path.basename(file)}`, Body: body, ContentType: 'application/octet-stream' }));
+  return { sent: true, to: `r2://${bucket}/servidor/${path.basename(file)}` };
+}
+
 async function offsite(file) {
+  const r2 = await r2Upload(file);
+  if (r2) return r2;
   const cmd = process.env.BACKUP_OFFSITE_COMMAND; // ex.: rclone copy {file} remoto:arca-backups
-  if (!cmd) return { sent: false, reason: 'BACKUP_OFFSITE_COMMAND não configurado' };
+  if (!cmd) return { sent: false, reason: 'armazenamento externo não configurado' };
   const parts = cmd.split(' ').map((p) => p.replace('{file}', file));
   await run(parts[0], parts.slice(1), { timeout: 30 * 60 * 1000 });
   return { sent: true };
@@ -61,7 +75,8 @@ async function finish(id, file, buf) {
   const v = await verify(id);
   if (!v.ok) return v;
   let off = { sent: false };
-  try { off = await offsite(file); } catch (e) { off = { sent: false, reason: e.message }; }
+  try { off = await offsite(file); } catch (e) { off = { sent: false, reason: 'falha no envio externo: ' + e.message }; }
+  if (off.sent) await db.query("UPDATE backups SET error=$2 WHERE id=$1", [id, 'cópia externa: ' + off.to]);
   if (!off.sent && off.reason && !off.reason.includes('não configurado')) {
     await db.query("INSERT INTO notifications (kind, title, body) VALUES ('backup_failed','Falha no envio externo do backup',$1)", [off.reason]);
   }
@@ -202,9 +217,9 @@ async function dashboard() {
     used_bytes: stored.reduce((s, x) => s + Number(x.size_bytes || 0), 0),
     next_run: next.toISOString(),
     encrypted: Boolean(key()),
-    offsite_configured: Boolean(process.env.BACKUP_OFFSITE_COMMAND),
+    offsite_configured: require('../lib/integrations').status().offsite_backup,
     history: list,
   };
 }
 
-module.exports = { fullBackup, companyBackup, exportCompany, verify, restoreCompany, prune, dashboard, decryptBuf, COMPANY_TABLES };
+module.exports = { offsite, fullBackup, companyBackup, exportCompany, verify, restoreCompany, prune, dashboard, decryptBuf, COMPANY_TABLES };

@@ -35,6 +35,9 @@ function createApp() {
     res.json({ ok: true });
   });
 
+  // Mercado Pago: valida assinatura HMAC, responde 200 e processa (fonte da verdade: consulta à API do MP)
+  app.post('/api/webhooks/mercadopago', express.json({ limit: '1mb' }), require('./services/mercadopago').webhookHandler);
+
   app.use(express.json({ limit: '2mb' }));
   app.use('/api', rateLimit({ windowMs: 60 * 1000, limit: Number(process.env.API_RATE_LIMIT || 600), standardHeaders: true, legacyHeaders: false }));
   app.use('/api', loadSession);

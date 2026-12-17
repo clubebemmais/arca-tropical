@@ -253,18 +253,27 @@ route('/master/pagamentos', async (q) => {
   const rows = await GET('/master/payments' + qs({ status: q.status }));
   const box = document.createElement('div'); box.className = 'card'; page.appendChild(box);
   mount(box, '');
-  const info = document.createElement('div'); info.className = 'banner warn'; info.textContent = 'Gateway de pagamento ainda não integrado: confirme os pagamentos manualmente após conferir o recebimento (Pix/boleto/cartão). O endpoint de webhook já está pronto para a integração.';
+  const gw = await GET('/master/gateway');
+  const info = document.createElement('div'); info.className = 'banner ' + (gw.mercadopago ? 'ok' : 'warn');
+  info.textContent = gw.mercadopago ? 'Mercado Pago ativo: pagamentos aprovados são confirmados automaticamente. Use "Link de pagamento" para enviar a cobrança ao cliente.' : 'Mercado Pago não configurado: confirme os pagamentos manualmente após conferir o recebimento.';
   box.before(info);
   dataTable(box, {
-    rows, toolbar: html`<select id="st"><option value="">Todos</option>${['pending', 'confirmed', 'refunded', 'failed', 'fraud'].map((s) => html`<option value="${s}" ${q.status === s ? raw('selected') : ''}>${STATUS[s][0]}</option>`)}</select>`,
+    rows, toolbar: html`<select id="st"><option value="">Todos</option>${['pending', 'confirmed', 'refunded', 'failed', 'fraud'].map((s) => html`<option value="${s}" ${q.status === s ? raw('selected') : ''}>${STATUS[s][0]}</option>`)}</select>${gw.mercadopago ? html`<button class="btn ghost" id="rec">Verificar pagamentos no Mercado Pago</button>` : ''}`,
     columns: [{ key: 'id', label: '#' }, { key: 'company', label: 'Empresa' }, { key: 'due_date', label: 'Vencimento', fmt: fmt.date }, { key: 'amount', label: 'Valor', num: true, fmt: fmt.money }, { key: 'method', label: 'Forma' }, { key: 'is_first', label: '1ª cobrança', fmt: (v) => (v ? 'Sim' : '') }, { key: 'status', label: 'Status', fmt: badge }, { key: 'paid_at', label: 'Pago em', fmt: fmt.dt }],
     actions: (p) => [
+      { label: 'Link de pagamento', show: gw.mercadopago && ['pending', 'failed'].includes(p.status), onClick: () => guard(async () => {
+        const r = await POST(`/master/payments/${p.id}/checkout`);
+        const msg = `Olá! Segue o link para pagamento da sua assinatura ARCA TROPICAL (${fmt.money(p.amount)}): ${r.url}`;
+        const m = modal({ title: `Link de pagamento – ${p.company}`, size: 'sm', body: html`<p class="small">Pix, boleto ou cartão. A confirmação é automática.</p><p><code class="secret">${r.url}</code></p><div class="row"><button class="btn ghost" id="cpl">Copiar</button><a class="btn green" target="_blank" rel="noopener" href="https://wa.me/?text=${encodeURIComponent(msg)}">Enviar por WhatsApp</a></div>` });
+        $('#cpl', m.body).onclick = () => navigator.clipboard.writeText(r.url).then(() => toast('Link copiado', 'ok'));
+      }) },
       { label: 'Confirmar', cls: 'green', show: ['pending', 'failed'].includes(p.status), onClick: () => openForm({ title: `Confirmar pagamento #${p.id} – ${fmt.money(p.amount)}`, size: 'sm', fields: [{ name: 'method', label: 'Forma', type: 'select', options: [['pix', 'Pix'], ['boleto', 'Boleto'], ['credit', 'Cartão'], ['transfer', 'Transferência']] }, { name: 'gateway_ref', label: 'Identificador / comprovante' }], submitLabel: 'Confirmar recebimento', onSubmit: async (v) => { await POST(`/master/payments/${p.id}/confirm`, v); toast('Pagamento confirmado; assinatura ativada', 'ok'); renderRoute(); } }) },
       { label: 'Estornar', cls: 'danger', show: p.status === 'confirmed', onClick: () => guard(async () => { if (await confirmBox('Estornar este pagamento? As comissões vinculadas serão revertidas.')) { await POST(`/master/payments/${p.id}/reverse`, { reason: 'refund' }); renderRoute(); } }) },
       { label: 'Fraude', cls: 'danger', show: p.status === 'confirmed', onClick: () => guard(async () => { if (await confirmBox('Marcar como fraude?')) { await POST(`/master/payments/${p.id}/reverse`, { reason: 'fraud' }); renderRoute(); } }) },
     ],
   });
   $('#st').onchange = (e) => go('/master/pagamentos' + qs({ status: e.target.value }));
+  const rec = $('#rec'); if (rec) rec.onclick = () => guard(async () => { const r = await POST('/master/payments/reconcile'); toast(`${r.checked} cobrança(s) verificada(s), ${r.confirmed} confirmada(s)`, 'ok'); renderRoute(); });
 }, M);
 
 // ---------------- COMISSOES / SAQUES ----------------
@@ -353,7 +362,43 @@ route('/master/configuracoes', async () => {
     <label class="f c4">Diários<input name="daily" type="number" value="${ret.daily ?? 30}"></label><label class="f c4">Semanais<input name="weekly" type="number" value="${ret.weekly ?? 12}"></label>
     <label class="f c4">Mensais<input name="monthly" type="number" value="${ret.monthly ?? 12}"></label><label class="f c4">Manuais<input name="manual" type="number" value="${ret.manual ?? 30}"></label>
     <div><button class="btn green">Salvar</button></div></form></div>
-    <div class="card"><h2>Minha conta</h2><button class="btn ghost" id="sess">Minhas sessões ativas</button></div></div>`);
+    <div class="card"><h2>Minha conta</h2><button class="btn ghost" id="sess">Minhas sessões ativas</button></div>
+    <div class="card" id="integ" style="grid-column:1/-1"><h2>Integrações</h2></div></div>`);
+  const [gw, cfg] = await Promise.all([GET('/master/gateway'), GET('/master/integrations')]);
+  const st = (ok) => (ok ? badge('active') : html`<span class="badge amber">Não configurado</span>`);
+  const sec = (k) => (cfg[k] ? 'configurado – deixe vazio para manter' : '');
+  mount($('#integ'), html`<h2>Integrações</h2>
+    <p class="small muted">As chaves ficam criptografadas no banco e nunca são mostradas de volta. Campos de senha vazios mantêm o valor atual.</p>
+    <form class="form" id="fi">
+      <div class="sec">Mercado Pago ${st(gw.mercadopago)}</div>
+      <label class="f c6">Access Token de produção<input name="mp_access_token" type="password" autocomplete="off" placeholder="${sec('mp_access_token') || 'APP_USR-...'}"></label>
+      <label class="f c6">Assinatura secreta do webhook<input name="mp_webhook_secret" type="password" autocomplete="off" placeholder="${sec('mp_webhook_secret')}"></label>
+      <div class="small muted c12">No painel do Mercado Pago → Suas integrações → Webhooks, cadastre a URL <code>${gw.webhook_url}</code> com o evento <b>Pagamentos</b> e copie a assinatura secreta.</div>
+      <div class="sec">E-mail de envio (SMTP) ${st(gw.smtp)}</div>
+      <label class="f c4">Servidor<input name="smtp_host" value="${cfg.smtp_host || 'smtp.hostinger.com'}"></label>
+      <label class="f c2" style="grid-column:span 2">Porta<input name="smtp_port" value="${cfg.smtp_port || '465'}"></label>
+      <label class="f c6">Usuário (e-mail)<input name="smtp_user" value="${cfg.smtp_user || ''}" placeholder="nao-responda@arcasistemas.online"></label>
+      <label class="f c6">Senha<input name="smtp_pass" type="password" autocomplete="new-password" placeholder="${sec('smtp_pass')}"></label>
+      <label class="f c6">Remetente<input name="smtp_from" value="${cfg.smtp_from || ''}" placeholder="ARCA TROPICAL &lt;nao-responda@arcasistemas.online&gt;"></label>
+      <div class="sec">Cloudflare R2 – cópia externa dos backups ${st(gw.offsite_backup)}</div>
+      <label class="f c6">Account ID<input name="r2_account_id" value="${cfg.r2_account_id || ''}"></label>
+      <label class="f c6">Bucket<input name="r2_bucket" value="${cfg.r2_bucket || 'arca-backups'}"></label>
+      <label class="f c6">Access Key ID<input name="r2_access_key_id" value="${cfg.r2_access_key_id || ''}"></label>
+      <label class="f c6">Secret Access Key<input name="r2_secret_access_key" type="password" autocomplete="off" placeholder="${sec('r2_secret_access_key')}"></label>
+      <div class="row c12"><button class="btn green">Salvar integrações</button><button type="button" class="btn ghost" data-test="mercadopago">Testar Mercado Pago</button><button type="button" class="btn ghost" data-test="smtp">Enviar e-mail de teste</button><button type="button" class="btn ghost" data-test="r2">Testar envio ao R2</button></div>
+    </form>
+    ${gw.events.length ? html`<h3 style="margin-top:18px">Últimos avisos do Mercado Pago</h3><div id="ev"></div>` : ''}`);
+  if (gw.events.length) dataTable($('#ev'), { rows: gw.events, search: false, columns: [{ key: 'created_at', label: 'Data', fmt: fmt.dt }, { key: 'resource_id', label: 'Pagamento MP' }, { key: 'status', label: 'Resultado' }, { key: 'error', label: 'Erro' }] });
+  $('#fi').onsubmit = (e) => guard(async () => {
+    e.preventDefault();
+    const body = Object.fromEntries([...new FormData(e.target).entries()].map(([k, v]) => [k, String(v).trim()]));
+    await PUT('/master/integrations', body); toast('Integrações salvas', 'ok'); renderRoute();
+  });
+  $$('[data-test]').forEach((b) => b.onclick = () => guard(async () => {
+    b.disabled = true;
+    try { const r = await POST('/master/integrations/test', { kind: b.dataset.test }); toast(b.dataset.test === 'mercadopago' ? `Mercado Pago OK – conta ${r.account}` : b.dataset.test === 'smtp' ? `E-mail de teste enviado para ${r.sent_to}` : `Arquivo de teste enviado para ${r.to}`, 'ok'); }
+    finally { b.disabled = false; }
+  }));
   $('#fs').onsubmit = (e) => guard(async () => { e.preventDefault(); const f = e.target.elements; await PUT('/master/settings/subscription', { grace_days: Number(f.grace_days.value), warn_days_before: f.warn.value.split(',').map(Number).filter(Boolean), retention_days: Number(f.retention_days.value) }); toast('Salvo', 'ok'); });
   $('#fb').onsubmit = (e) => guard(async () => { e.preventDefault(); const f = e.target.elements; await PUT('/master/settings/backup_retention', Object.fromEntries(['daily', 'weekly', 'monthly', 'manual'].map((k) => [k, Number(f[k].value)]))); toast('Salvo', 'ok'); });
   $('#sess').onclick = () => guard(mySessions);

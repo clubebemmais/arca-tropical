@@ -13,7 +13,7 @@ const {
 const router = express.Router();
 router.use(requireAuth(), companyContext);
 // Toda escrita exige assinatura apta (leitura e exportacao sempre liberadas)
-router.use((req, res, next) => (req.method === 'GET' ? next() : requireWritable(req, res, next)));
+router.use((req, res, next) => (req.method === 'GET' || req.path.startsWith('/subscription/') ? next() : requireWritable(req, res, next)));
 
 const cid = (req) => req.company.id;
 const opt = z.string().trim().max(1000).optional().nullable();
@@ -852,10 +852,17 @@ router.post('/staff/:id/reset-password', requirePermission('staff.manage'), asyn
 // ================= MINHA ASSINATURA / NOTIFICACOES / EXPORTACAO =================
 router.get('/subscription', async (req, res) => {
   const sub = (await db.query(`SELECT s.*, p.name AS plan, p.max_users, p.max_branches, p.modules FROM subscriptions s JOIN plans p ON p.id=s.plan_id WHERE s.company_id=$1 ORDER BY s.id DESC LIMIT 1`, [cid(req)])).rows[0];
-  const payments = (await db.query('SELECT id, amount, due_date, paid_at, method, status FROM subscription_payments WHERE company_id=$1 ORDER BY id DESC', [cid(req)])).rows;
+  const payments = (await db.query('SELECT id, amount, due_date, paid_at, method, status, gateway_status FROM subscription_payments WHERE company_id=$1 ORDER BY id DESC', [cid(req)])).rows;
   const usage = (await db.query(`SELECT (SELECT count(*) FROM users WHERE company_id=$1 AND status IN ('active','suspended','blocked')) AS users,
     (SELECT count(*) FROM branches WHERE company_id=$1 AND active) AS branches`, [cid(req)])).rows[0];
-  res.json({ subscription: sub, payments, usage, writable: req.company.writable });
+  res.json({ subscription: sub, payments, usage, writable: req.company.writable, gateway_enabled: require('../services/mercadopago').enabled() });
+});
+// Pagar cobranca da assinatura (Pix, boleto ou cartao) - disponivel inclusive com acesso suspenso
+router.post('/subscription/payments/:id/checkout', async (req, res) => {
+  if (req.user.role !== 'owner') throw new HttpError(403, 'Somente o proprietário pode pagar a assinatura');
+  const r = await require('../services/mercadopago').checkoutFor(Number(req.params.id), { companyId: cid(req) });
+  await audit({ req, action: 'subscription.checkout_link', entity: 'subscription_payments', entityId: req.params.id });
+  res.json(r);
 });
 router.get('/notifications', async (req, res) => {
   res.json((await db.query('SELECT * FROM notifications WHERE company_id=$1 ORDER BY id DESC LIMIT 50', [cid(req)])).rows);

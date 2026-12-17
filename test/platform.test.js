@@ -387,3 +387,82 @@ test('webhook de pagamento exige assinatura HMAC', async () => {
   assert.equal(ok.status, 200);
   assert.equal((await db.query('SELECT status FROM subscription_payments WHERE id=$1', [pend.id])).rows[0].status, 'confirmed');
 });
+
+// ---------------- MERCADO PAGO ----------------
+test('Mercado Pago: link de pagamento, webhook assinado, confirmação automática e idempotência', async () => {
+  process.env.MP_ACCESS_TOKEN = 'APP_USR-teste';
+  process.env.MP_WEBHOOK_SECRET = 'mp-segredo';
+  process.env.MP_API_URL = 'https://mp.simulado';
+  const realFetch = global.fetch;
+  const mpPayments = {};
+  const calls = [];
+  global.fetch = async (url, opts = {}) => {
+    if (!String(url).startsWith('https://mp.simulado')) return realFetch(url, opts);
+    calls.push({ url: String(url), method: opts.method, body: opts.body && JSON.parse(opts.body), idem: opts.headers?.['X-Idempotency-Key'] });
+    const json = (o) => new Response(JSON.stringify(o), { status: 200, headers: { 'content-type': 'application/json' } });
+    if (String(url).endsWith('/checkout/preferences')) return json({ id: 'pref-1', init_point: 'https://www.mercadopago.com.br/checkout/v1/redirect?pref_id=pref-1' });
+    const m = String(url).match(/\/v1\/payments\/(\w+)$/);
+    if (m) return json(mpPayments[m[1]]);
+    return new Response('{}', { status: 404 });
+  };
+  try {
+    const s = await h.createStore(admin);
+    await api(admin, 'POST', `/api/master/companies/${s.companyId}/renew`, {});
+    const pend = (await db.query("SELECT id, amount FROM subscription_payments WHERE company_id=$1 AND status='pending'", [s.companyId])).rows[0];
+
+    const ck = await api(s.token, 'POST', `/api/store/subscription/payments/${pend.id}/checkout`);
+    assert.equal(ck.status, 200, JSON.stringify(ck.data));
+    assert.match(ck.data.url, /mercadopago/);
+    const prefCall = calls.find((c) => c.url.endsWith('/checkout/preferences'));
+    assert.equal(prefCall.body.external_reference, `sp:${pend.id}`);
+    assert.equal(prefCall.body.items[0].unit_price, pend.amount);
+    assert.ok(prefCall.idem, 'chave de idempotência enviada');
+    // outra empresa não gera link da cobrança alheia
+    const other = await h.createStore(admin);
+    assert.equal((await api(other.token, 'POST', `/api/store/subscription/payments/${pend.id}/checkout`)).status, 404);
+
+    mpPayments['9001'] = { id: 9001, status: 'approved', external_reference: `sp:${pend.id}`, transaction_amount: pend.amount, currency_id: 'BRL', payment_type_id: 'bank_transfer' };
+    const body = JSON.stringify({ type: 'payment', data: { id: '9001' } });
+    const send = (sig) => fetch(`${h.base()}/api/webhooks/mercadopago?data.id=9001&type=payment`, { method: 'POST', headers: { 'Content-Type': 'application/json', 'x-request-id': 'req-1', 'x-signature': sig }, body });
+    const ts = String(Date.now());
+    const v1 = crypto.createHmac('sha256', 'mp-segredo').update(`id:9001;request-id:req-1;ts:${ts};`).digest('hex');
+    assert.equal((await send(`ts=${ts},v1=${'0'.repeat(64)}`)).status, 401, 'assinatura inválida recusada');
+    assert.equal((await send(`ts=${ts},v1=${v1}`)).status, 200);
+    assert.equal((await send(`ts=${ts},v1=${v1}`)).status, 200, 'aviso repetido');
+    let st;
+    for (let i = 0; i < 40; i++) { st = (await db.query('SELECT status, gateway_ref FROM subscription_payments WHERE id=$1', [pend.id])).rows[0]; if (st.status === 'confirmed') break; await new Promise((r) => setTimeout(r, 50)); }
+    await new Promise((r) => setTimeout(r, 200));
+    assert.equal(st.status, 'confirmed');
+    assert.equal(st.gateway_ref, 'mp:9001');
+    const n = (await db.query("SELECT count(*) AS n FROM audit_logs WHERE action='subscription.payment_confirmed' AND entity_id=$1", [String(pend.id)])).rows[0].n;
+    assert.equal(n, 1, 'confirmado uma única vez');
+
+    // valor menor que a cobrança é ignorado
+    await api(admin, 'POST', `/api/master/companies/${s.companyId}/renew`, {});
+    const p2 = (await db.query("SELECT id, amount FROM subscription_payments WHERE company_id=$1 AND status='pending'", [s.companyId])).rows[0];
+    const mp = require('../src/services/mercadopago');
+    const r = await mp.applyMpPayment({ id: 9002, status: 'approved', external_reference: `sp:${p2.id}`, transaction_amount: 1, currency_id: 'BRL' });
+    assert.ok(r.ignored);
+  } finally {
+    global.fetch = realFetch;
+    delete process.env.MP_ACCESS_TOKEN; delete process.env.MP_WEBHOOK_SECRET;
+  }
+});
+
+test('integrações: chaves salvas criptografadas e nunca devolvidas', async () => {
+  const r = await api(admin, 'PUT', '/api/master/integrations', { mp_access_token: 'APP_USR-123-abc', smtp_host: 'smtp.hostinger.com', smtp_pass: 'SenhaSmtp#1', r2_bucket: 'arca-backups' });
+  assert.equal(r.status, 200, JSON.stringify(r.data));
+  assert.equal(r.data.mp_access_token, true);
+  assert.equal(r.data.smtp_pass, true);
+  assert.equal(r.data.smtp_host, 'smtp.hostinger.com');
+  const raw = (await db.query("SELECT value::text AS v FROM system_settings WHERE key='integrations'")).rows[0].v;
+  assert.ok(!raw.includes('APP_USR-123') && !raw.includes('SenhaSmtp'), 'segredos não ficam em texto puro');
+  // salvar de novo com campo secreto vazio mantém o valor
+  await api(admin, 'PUT', '/api/master/integrations', { mp_access_token: '', smtp_port: '465' });
+  assert.equal((await api(admin, 'GET', '/api/master/integrations')).data.mp_access_token, true);
+  assert.equal((await api(admin, 'PUT', '/api/master/integrations', { mp_access_token: 'token-errado' })).status, 400);
+  const lojista = await h.createStore(admin);
+  assert.equal((await api(lojista.token, 'GET', '/api/master/integrations')).status, 403);
+  await db.query("DELETE FROM system_settings WHERE key='integrations'");
+  await require('../src/lib/integrations').load(true);
+});

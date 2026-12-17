@@ -92,4 +92,4 @@ async function signedPost(path, body, signature) {
   return { status: res.status, data: await res.json() };
 }
 
-module.exports = { signedPost, setup, teardown, api, login, adminToken, createStore, uuid, db, ADMIN_EMAIL, ADMIN_PASSWORD };
+module.exports = { base: () => base, signedPost, setup, teardown, api, login, adminToken, createStore, uuid, db, ADMIN_EMAIL, ADMIN_PASSWORD };

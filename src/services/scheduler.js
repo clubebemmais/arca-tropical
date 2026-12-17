@@ -15,6 +15,7 @@ async function tick(now = new Date()) {
   const day = now.toISOString().slice(0, 10);
   const hour = Number(process.env.BACKUP_HOUR || 3);
   try {
+    await require('./mercadopago').reconcilePending().catch(() => {});
     if (!(await alreadyRan('sched_daily_job', day))) {
       const s = await billing.runDailyJob(day);
       console.log('[agendador] rotina diária', s);

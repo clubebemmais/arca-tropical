@@ -390,6 +390,59 @@ router.post('/payments/:id/confirm', async (req, res) => {
   const d = parse(z.object({ method: opt, gateway_ref: opt }), req.body);
   res.json(await billing.confirmPayment({ req, paymentId: req.params.id, method: d.method, gatewayRef: d.gateway_ref }));
 });
+router.post('/payments/:id/checkout', async (req, res) => {
+  const r = await require('../services/mercadopago').checkoutFor(Number(req.params.id));
+  await audit({ req, action: 'subscription.checkout_link', entity: 'subscription_payments', entityId: req.params.id });
+  res.json(r);
+});
+router.post('/payments/reconcile', async (req, res) => {
+  const r = await require('../services/mercadopago').reconcilePending();
+  await audit({ req, action: 'gateway.reconcile', data: r });
+  res.json(r);
+});
+router.get('/gateway', async (_req, res) => {
+  const mp = require('../services/mercadopago');
+  const events = (await db.query("SELECT id, topic, resource_id, status, error, created_at FROM gateway_events ORDER BY id DESC LIMIT 50")).rows;
+  const integ = require('../lib/integrations');
+  await integ.load();
+  res.json({ ...integ.status(), mercadopago: mp.enabled(), webhook_url: (process.env.APP_URL || '') + '/api/webhooks/mercadopago', events });
+});
+
+// Integracoes: o administrador cadastra as chaves pelo painel (criptografadas no banco)
+router.get('/integrations', async (_req, res) => res.json(await require('../lib/integrations').publicView()));
+router.put('/integrations', async (req, res) => {
+  const integ = require('../lib/integrations');
+  const s = z.string().trim().max(500).optional().nullable();
+  const d = parse(z.object(Object.fromEntries(integ.FIELDS.map((k) => [k, s]))), req.body);
+  if (d.mp_access_token && !/^(APP_USR|TEST)-/.test(d.mp_access_token)) throw new HttpError(400, 'Access Token do Mercado Pago deve começar com APP_USR-');
+  await integ.save(d);
+  await audit({ req, action: 'integrations.updated', data: { fields: Object.keys(d).filter((k) => d[k]) } });
+  res.json(await integ.publicView());
+});
+router.post('/integrations/test', async (req, res) => {
+  const { kind } = parse(z.object({ kind: z.enum(['mercadopago', 'smtp', 'r2']) }), req.body);
+  try {
+    if (kind === 'mercadopago') return res.json(await require('../services/mercadopago').testToken());
+    if (kind === 'smtp') {
+      const mailer = require('../lib/mailer');
+      const t = await mailer.getTransport();
+      if (!t) throw new Error('SMTP não configurado');
+      await t.verify();
+      const r = await mailer.sendMail({ to: req.user.email, subject: 'Teste de e-mail – ARCA TROPICAL', text: 'O envio de e-mails do sistema está funcionando.' });
+      if (!r.delivered) throw new Error(r.error || 'não enviado');
+      return res.json({ ok: true, sent_to: req.user.email });
+    }
+    const fs = require('fs'); const os = require('os'); const path = require('path');
+    const f = path.join(os.tmpdir(), `arca-teste-${Date.now()}.txt`);
+    fs.writeFileSync(f, 'teste de envio externo ARCA TROPICAL ' + new Date().toISOString());
+    const r = await require('../services/backup').offsite(f);
+    fs.unlinkSync(f);
+    if (!r.sent) throw new Error(r.reason);
+    return res.json({ ok: true, to: r.to });
+  } catch (e) {
+    return res.status(400).json({ error: 'Falha no teste: ' + e.message });
+  }
+});
 router.post('/payments/:id/reverse', async (req, res) => {
   const d = parse(z.object({ reason: z.enum(['refund', 'fraud']) }), req.body);
   res.json(await billing.reversePayment({ req, paymentId: req.params.id, reason: d.reason }));
