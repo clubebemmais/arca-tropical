@@ -1,7 +1,7 @@
 /* Painel do Cliente (loja) */
 'use strict';
 const S = { roles: ['owner', 'manager', 'cashier', 'stockist', 'finance', 'seller'], auth: true };
-const writable = () => !['suspended', 'pending', 'cancelled', 'ended'].includes(App.state.me?.company?.subscription_status) && App.state.me?.company?.status !== 'suspended';
+const writable = () => !['suspended', 'pending', 'cancelled', 'ended'].includes(App.state.me?.company?.subscription_status) && App.state.me?.company?.status !== 'suspended' && !App.state.me?.impersonation;
 const card = (page) => { const b = document.createElement('div'); b.className = 'card'; page.appendChild(b); return b; };
 
 const PAY_COLORS = { cash: '#13a36e', pix: '#5fb4e8', debit: '#1d4373', credit: '#7a5af8', transfer: '#c98a0b', store_credit: '#e8743b' };
@@ -79,7 +79,7 @@ route('/loja', async () => {
   // grafico principal
   let main;
   const draw = (k) => {
-    if (!window.Chart) return; if (main) main.destroy();
+    if (!window.Chart || !$('#main')) return; if (main) main.destroy();
     let labels, data;
     if (k === 'h') { labels = d.hourly.map((x) => `${x.hour}h`); data = d.hourly.map((x) => Number(x.total)); }
     else { const arr = d.daily.slice(-Number(k)); labels = arr.map((x) => fmt.date(x.day).slice(0, 5)); data = arr.map((x) => Number(x.total)); }

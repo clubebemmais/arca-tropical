@@ -209,7 +209,7 @@ route('/master/empresa', async (q) => {
     await guard(async () => { await POST(`/master/companies/${c.id}/status`, { action }); toast('Status atualizado', 'ok'); renderRoute(); });
   };
   mount(page, html`<div class="card"><div class="row space"><div><h1 style="margin:0">${c.trade_name} ${badge(c.status)}</h1><div class="muted">${c.legal_name} · CNPJ ${c.cnpj || '—'} · cadastrado em ${fmt.date(c.created_at)}</div></div>
-    <div class="row"><button class="btn ghost" id="edit">Editar cadastro</button><button class="btn green" id="activate">Ativar</button><button class="btn ghost" id="suspend">Suspender</button>
+    <div class="row"><button class="btn green" id="imp">👁️ Ver como cliente</button><button class="btn ghost" id="edit">Editar cadastro</button><button class="btn green" id="activate">Ativar</button><button class="btn ghost" id="suspend">Suspender</button>
     <button class="btn danger" id="block">Bloquear acesso</button><button class="btn ghost" id="renew">Renovar assinatura</button><button class="btn danger" id="cancel">Cancelar assinatura</button>
     <button class="btn ghost" id="export">${icon('download')} Exportar dados</button><button class="btn ghost" id="bkp">Backup da empresa</button><button class="btn danger" id="anon">Excluir (retenção)</button></div></div></div>
     <div class="grid2"><div class="card"><h3>Assinatura</h3>${sub ? html`<p>Plano <b>${sub.plan}</b> · ${CYCLES[sub.billing_cycle]} · ${fmt.money(sub.price - sub.discount)} ${badge(sub.status)}</p>
@@ -242,6 +242,9 @@ route('/master/empresa', async (q) => {
       actions: (u) => [{ label: 'Redefinir senha', onClick: () => guard(async () => { const r = await POST(`/master/users/${u.id}/reset-password`); showSecret('Nova senha temporária', r.temporary_password); }) }] });
     if (i === 2) dataTable(body, { rows: d.history, columns: [{ key: 'created_at', label: 'Data', fmt: fmt.dt }, { key: 'action', label: 'Operação' }, { key: 'user_name', label: 'Usuário' }, { key: 'data', label: 'Detalhes', fmt: (v) => html`<span class="small muted">${v ? JSON.stringify(v).slice(0, 120) : ''}</span>` }] });
   });
+  $('#imp').onclick = () => openForm({ title: 'Ver como cliente (modo suporte)', size: 'sm', intro: html`<p class="small muted">Você verá o painel de <b>${c.trade_name}</b> exatamente como o proprietário vê, <b>somente para leitura</b>, por até 30 minutos. O acesso e o motivo ficam registrados na auditoria e aparecem nas sessões do cliente.</p>`,
+    fields: [{ name: 'reason', label: 'Motivo do acesso', required: true, placeholder: 'Ex.: chamado #12 – conferir fechamento de caixa' }], submitLabel: 'Entrar no modo suporte',
+    onSubmit: async (v) => { await POST(`/master/companies/${c.id}/impersonate`, v); App.state.me = null; sessionStorage.setItem('arca_imp_back', '/master/empresa?id=' + c.id); go('/loja'); } });
 }, M);
 
 // ---------------- USUARIOS ----------------
@@ -287,13 +290,19 @@ const resellerFields = (all, isNew) => [
 ];
 route('/master/revendedores', async () => {
   const page = layout('Revendedores');
-  const rows = await GET('/master/resellers');
+  const rows = (await GET('/master/resellers')).sort((a, b) => (a.status === 'pending' ? -1 : 0) - (b.status === 'pending' ? -1 : 0));
+  const pend = rows.filter((r) => r.status === 'pending').length;
+  if (pend) { const bn = document.createElement('div'); bn.className = 'banner warn'; mount(bn, html`<b>${pend} candidatura(s)</b> de revendedor recebida(s) pelo site aguardando análise.`); page.appendChild(bn); }
   const box = document.createElement('div'); box.className = 'card'; page.appendChild(box);
   dataTable(box, {
-    rows, toolbar: html`<button class="btn green" id="new">${icon('plus')} Novo revendedor</button>`,
+    rows, toolbar: html`<a class="btn ghost" href="/seja-revendedor" target="_blank">Ver página de candidatura</a><button class="btn green" id="new">${icon('plus')} Novo revendedor</button>`,
     columns: [{ key: 'full_name', label: 'Nome' }, { key: 'code', label: 'Código' }, { key: 'email', label: 'E-mail' }, { key: 'clients', label: 'Clientes', num: true },
       { key: 'commission_open', label: 'Comissão em aberto', num: true, fmt: fmt.money }, { key: 'white_label', label: 'White Label', fmt: (v) => (v ? badge('active') : '—') }, { key: 'status', label: 'Status', fmt: badge }, { key: 'created_at', label: 'Cadastro', fmt: fmt.date }],
-    actions: (r) => [
+    actions: (r) => r.status === 'pending' ? [
+      { label: 'Ver', onClick: () => modal({ title: 'Candidatura de revendedor', size: 'sm', body: html`<p><b>${r.full_name}</b><br>${r.email} · ${r.whatsapp || ''}<br>CPF/CNPJ ${r.document} · ${r.city || ''}</p><p class="small" style="white-space:pre-wrap">${r.application_notes || 'Sem observações.'}</p>` }) },
+      { label: 'Aprovar', cls: 'green', onClick: () => guard(async () => { if (!(await confirmBox(`Aprovar ${r.full_name} como revendedor? O acesso será criado e enviado por e-mail.`, { danger: false, okLabel: 'Aprovar' }))) return; const x = await POST(`/master/resellers/${r.id}/approve`); toast(`Aprovado – código ${x.code}`, 'ok'); showSecret('Senha temporária do revendedor', x.temporary_password); renderRoute(); }) },
+      { label: 'Recusar', cls: 'danger', onClick: () => guard(async () => { if (await confirmBox(`Recusar a candidatura de ${r.full_name}?`)) { await POST(`/master/resellers/${r.id}/reject`); renderRoute(); } }) },
+    ] : [
       { label: 'Editar', onClick: () => openForm({ title: 'Editar revendedor', fields: resellerFields(rows.filter((x) => x.id !== r.id), false), values: r, onSubmit: async (v) => { v.parent_reseller_id = v.parent_reseller_id ? Number(v.parent_reseller_id) : null; await PUT('/master/resellers/' + r.id, v); toast('Salvo', 'ok'); renderRoute(); } }) },
       { label: 'Marca', show: r.white_label, onClick: () => openForm({ title: 'White Label', size: 'sm', fields: [{ name: 'brand_name', label: 'Nome comercial', required: true }, { name: 'logo_url', label: 'URL do logotipo' }, { name: 'primary_color', label: 'Cor principal', type: 'color' }, { name: 'accent_color', label: 'Cor de destaque', type: 'color' }, { name: 'custom_domain', label: 'Domínio personalizado', help: 'Aponte o DNS (CNAME) do domínio para este servidor.' }], values: { brand_name: r.full_name, primary_color: '#0b2545', accent_color: '#13a36e' }, onSubmit: async (v) => { await PUT(`/master/resellers/${r.id}/brand`, v); toast('Marca salva', 'ok'); } }) },
       { label: r.status === 'active' ? 'Suspender' : 'Reativar', cls: r.status === 'active' ? 'danger' : 'green', onClick: () => guard(async () => { await POST(`/master/resellers/${r.id}/status`, { status: r.status === 'active' ? 'suspended' : 'active' }); renderRoute(); }) },
@@ -464,6 +473,12 @@ route('/master/configuracoes', async () => {
     <label class="f c4">Diários<input name="daily" type="number" value="${ret.daily ?? 30}"></label><label class="f c4">Semanais<input name="weekly" type="number" value="${ret.weekly ?? 12}"></label>
     <label class="f c4">Mensais<input name="monthly" type="number" value="${ret.monthly ?? 12}"></label><label class="f c4">Manuais<input name="manual" type="number" value="${ret.manual ?? 30}"></label>
     <div><button class="btn green">Salvar</button></div></form></div>
+    <div class="card"><h2>Site e vendas</h2><form class="form" id="fsite">
+    <label class="f c6">WhatsApp de vendas (com DDD)<input name="sales_whatsapp" value="${(s.site || {}).sales_whatsapp || ''}" placeholder="(19) 99999-0000"></label>
+    <label class="f c6">E-mail de vendas<input name="sales_email" type="email" value="${(s.site || {}).sales_email || ''}"></label>
+    <label class="f c6">Duração da loja de demonstração (horas)<input name="demo_hours" type="number" min="1" max="168" value="${(s.site || {}).demo_hours ?? 24}"></label>
+    <p class="small muted c12">O WhatsApp aparece no botão flutuante do site. Sem número, o botão vira um formulário "quero que me chamem" e os contatos caem em Leads e funil.</p>
+    <div><button class="btn green">Salvar</button></div></form></div>
     <div class="card"><h2>Minha conta</h2><button class="btn ghost" id="sess">Minhas sessões ativas</button></div>
     <div class="card" id="integ" style="grid-column:1/-1"><h2>Integrações</h2></div></div>`);
   const [gw, cfg] = await Promise.all([GET('/master/gateway'), GET('/master/integrations')]);
@@ -504,6 +519,7 @@ route('/master/configuracoes', async () => {
   $('#fs').onsubmit = (e) => guard(async () => { e.preventDefault(); const f = e.target.elements; await PUT('/master/settings/subscription', { grace_days: Number(f.grace_days.value), warn_days_before: f.warn.value.split(',').map(Number).filter(Boolean), retention_days: Number(f.retention_days.value) }); toast('Salvo', 'ok'); });
   $('#fb').onsubmit = (e) => guard(async () => { e.preventDefault(); const f = e.target.elements; await PUT('/master/settings/backup_retention', Object.fromEntries(['daily', 'weekly', 'monthly', 'manual'].map((k) => [k, Number(f[k].value)]))); toast('Salvo', 'ok'); });
   $('#sess').onclick = () => guard(mySessions);
+  $('#fsite').onsubmit = (e) => guard(async () => { e.preventDefault(); const f = e.target.elements; await PUT('/master/settings/site', { sales_whatsapp: f.sales_whatsapp.value.trim(), sales_email: f.sales_email.value.trim(), demo_hours: Number(f.demo_hours.value) || 24 }); toast('Salvo', 'ok'); });
 }, M);
 async function mySessions() {
   const rows = await GET('/auth/sessions'); const m = modal({ title: 'Sessões ativas' });
@@ -519,13 +535,7 @@ route('/master/auditoria', async (q) => {
     columns: [{ key: 'created_at', label: 'Data', fmt: fmt.dt }, { key: 'action', label: 'Operação' }, { key: 'user_name', label: 'Usuário' }, { key: 'company', label: 'Empresa' }, { key: 'entity', label: 'Entidade', fmt: (v, r) => (v ? `${v} #${r.entity_id || ''}` : '—') }, { key: 'ip', label: 'IP' }, { key: 'data', label: 'Detalhes', fmt: (v) => html`<span class="small muted">${v ? JSON.stringify(v).slice(0, 100) : ''}</span>` }] });
   $('#go').onclick = () => go('/master/auditoria' + qs({ action: $('#act').value }));
 }, M);
-route('/master/suporte', async () => {
-  const page = layout('Suporte');
-  const rows = await GET('/master/notifications');
-  const box = document.createElement('div'); box.className = 'card'; page.appendChild(box);
-  dataTable(box, { rows, columns: [{ key: 'created_at', label: 'Data', fmt: fmt.dt }, { key: 'kind', label: 'Tipo', fmt: (v) => ({ contact: 'Contato', backup_failed: 'Falha de backup' }[v] || v) }, { key: 'title', label: 'Assunto' }, { key: 'body', label: 'Mensagem', fmt: (v) => html`<span class="small" style="white-space:pre-wrap">${v}</span>` }, { key: 'read_at', label: 'Lida', fmt: (v) => (v ? 'Sim' : html`<b>Não</b>`) }],
-    actions: (n) => [{ label: 'Marcar lida', show: !n.read_at, onClick: () => guard(async () => { await POST(`/master/notifications/${n.id}/read`); renderRoute(); }) }] });
-}, M);
+// (Suporte: ver admin2.js)
 
 // ---------------- LOJA DE APLICATIVOS (admin) ----------------
 const APP_CAT_NAMES = { vendas: 'Vendas', cadastro: 'Cadastro', financeiro: 'Financeiro' };

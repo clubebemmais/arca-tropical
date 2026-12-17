@@ -15,11 +15,15 @@ async function tick(now = new Date()) {
   const day = now.toISOString().slice(0, 10);
   const hour = Number(process.env.BACKUP_HOUR || 3);
   try {
+    require('./health').markTick();
     await require('./mercadopago').reconcilePending().catch(() => {});
+    await require('./demo').purgeExpired().catch((e) => console.error('[demo]', e.message));
+    await require('./health').alert(day).catch((e) => console.error('[saude]', e.message));
     if (!(await alreadyRan('sched_daily_job', day))) {
       const s = await billing.runDailyJob(day);
       console.log('[agendador] rotina diária', s);
     }
+    if (!(await alreadyRan('sched_dunning', day))) console.log('[agendador] cobrança automática', await require('./dunning').run(day));
     const localHour = Number(new Intl.DateTimeFormat('en-US', { hour: 'numeric', hourCycle: 'h23', timeZone: process.env.APP_TIMEZONE || 'America/Sao_Paulo' }).format(now));
     if (localHour >= Number(process.env.STORE_ALERTS_HOUR || 7) && !(await alreadyRan('sched_store_alerts', day))) {
       const a = await require('./storeAlerts').runAll(day);

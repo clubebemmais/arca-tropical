@@ -53,8 +53,10 @@ function createApp() {
   app.use('/api/reseller', require('./routes/reseller'));
   app.use('/api', (_req, _res, next) => next(new HttpError(404, 'Rota não encontrada')));
 
-  app.use(express.static(path.join(__dirname, '..', 'public'), { maxAge: process.env.NODE_ENV === 'production' ? '1h' : 0 }));
-  app.get(/^\/(?!api).*/, (_req, res) => res.sendFile(path.join(__dirname, '..', 'public', 'index.html')));
+  require('./routes/site')(app); // paginas indexaveis, sitemap, robots e metatags da pagina inicial
+  app.use(express.static(path.join(__dirname, '..', 'public'), { maxAge: process.env.NODE_ENV === 'production' ? '1h' : 0, index: false }));
+  const site = require('./routes/site');
+  app.get(/^\/(?!api).*/, async (_req, res) => res.type('html').set('Cache-Control', 'no-cache').send(await site.renderIndex()));
 
   // eslint-disable-next-line no-unused-vars
   app.use((err, req, res, _next) => {

@@ -1,0 +1,86 @@
+/* Site publico: botao "Testar agora", captacao de contatos, candidatura de revendedor e WhatsApp flutuante.
+   Funciona nas paginas do site (/para/..., /seja-revendedor) e na pagina inicial do aplicativo. */
+'use strict';
+(function () {
+  const PUBLIC_HASHES = ['', '#', '#/', '#/planos', '#/contato'];
+  const inApp = () => Boolean(document.getElementById('app'));
+  const isPublicView = () => !inApp() || PUBLIC_HASHES.includes(location.hash.split('?')[0]);
+  const say = (msg, type) => {
+    if (window.toast) return window.toast(msg, type);
+    let box = document.getElementById('toasts'); if (!box) { box = document.createElement('div'); box.id = 'toasts'; document.body.appendChild(box); }
+    const t = document.createElement('div'); t.className = 'toast ' + (type || ''); t.textContent = msg; box.appendChild(t); setTimeout(() => t.remove(), 5000);
+  };
+  async function post(path, body) {
+    const r = await fetch('/api' + path, { method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+    const d = await r.json().catch(() => ({}));
+    if (!r.ok) { const det = Array.isArray(d.details) ? ': ' + d.details.map((x) => x.message).join('; ') : ''; throw new Error((d.error || 'Não foi possível enviar') + det); }
+    return d;
+  }
+  const waUrl = (num, text) => { let d = String(num || '').replace(/\D/g, ''); if (d.length === 10 || d.length === 11) d = '55' + d; return `https://wa.me/${d}?text=${encodeURIComponent(text)}`; };
+
+  // ---------- Testar agora (loja de demonstracao) ----------
+  document.addEventListener('click', async (e) => {
+    const b = e.target.closest('[data-demo]');
+    if (!b) return;
+    e.preventDefault();
+    if (b.disabled) return;
+    const label = b.innerHTML; b.disabled = true; b.textContent = 'Preparando sua loja de demonstração…';
+    try {
+      await post('/public/demo', {});
+      try { App.state.me = null; } catch { /* fora do aplicativo */ }
+      location.href = '/#/loja';
+      if (inApp() && window.renderRoute) window.renderRoute();
+    } catch (err) { say(err.message, 'err'); b.disabled = false; b.innerHTML = label; }
+  });
+
+  // ---------- Formularios de contato e revendedor ----------
+  document.addEventListener('submit', async (e) => {
+    const f = e.target;
+    if (!f.matches('[data-lead], [data-reseller]')) return;
+    e.preventDefault();
+    const v = Object.fromEntries(new FormData(f).entries());
+    const btn = f.querySelector('button'); if (btn) btn.disabled = true;
+    try {
+      if (f.matches('[data-reseller]')) {
+        await post('/public/reseller-apply', { full_name: v.full_name, document: v.document, email: v.email, whatsapp: v.whatsapp, city: v.city, notes: v.notes || undefined, accept_terms: Boolean(v.accept), page: location.pathname });
+        f.innerHTML = '<h3>Candidatura enviada! ✅</h3><p>Vamos analisar seu cadastro e responder no e-mail informado. Obrigado pelo interesse em ser revendedor.</p>';
+      } else {
+        await post('/public/leads', { name: v.name, phone: v.phone, company: v.company || undefined, segment: f.dataset.segment || undefined, source: f.dataset.source || 'segment', accept: Boolean(v.accept), page: location.pathname + location.hash });
+        f.innerHTML = '<h3>Recebemos seu contato! ✅</h3><p>Um especialista vai falar com você pelo WhatsApp. Enquanto isso, que tal ver o sistema funcionando?</p><button type="button" class="btn green" data-demo>Testar agora</button>';
+      }
+    } catch (err) { say(err.message, 'err'); if (btn) btn.disabled = false; }
+  });
+
+  // ---------- WhatsApp flutuante ----------
+  let cfg = null;
+  async function widget() {
+    try { cfg = await (await fetch('/api/public/site')).json(); } catch { cfg = {}; }
+    const w = document.createElement('div'); w.className = 'wa-widget'; w.id = 'wawidget';
+    w.innerHTML = `<div class="wa-panel" hidden><div class="wa-head"><b>Fale com a gente</b><button type="button" class="wa-x" aria-label="Fechar">×</button></div>
+      <p class="small">Tire suas dúvidas sobre o sistema${cfg.sales_whatsapp ? ' pelo WhatsApp' : '. Um especialista retorna pelo WhatsApp'}.</p>
+      <form class="wa-form"><input name="name" placeholder="Seu nome" required maxlength="120"><input name="phone" placeholder="Seu WhatsApp com DDD" required maxlength="40" inputmode="tel">
+      <label class="small"><input type="checkbox" name="accept" required> Autorizo o contato e li a <a href="/#/privacidade">política de privacidade</a>.</label>
+      <button class="btn wa">${cfg.sales_whatsapp ? 'Iniciar conversa no WhatsApp' : 'Quero que me chamem'}</button></form>
+      ${cfg.sales_whatsapp ? '<a class="small wa-skip" target="_blank" rel="noopener">Prefiro abrir o WhatsApp sem preencher</a>' : ''}</div>
+      <button type="button" class="wa-fab" aria-label="Falar no WhatsApp"><svg viewBox="0 0 32 32" width="30" height="30" fill="#fff"><path d="M16 3C9 3 3.3 8.6 3.3 15.6c0 2.5.7 4.8 1.9 6.8L3 29l6.8-2.1a12.7 12.7 0 0 0 6.2 1.6c7 0 12.7-5.6 12.7-12.6S23 3 16 3zm0 23.2c-2 0-3.9-.6-5.5-1.6l-.4-.2-4 1.2 1.3-3.9-.3-.4a10.3 10.3 0 0 1-1.6-5.6C5.5 9.9 10.2 5.3 16 5.3s10.5 4.6 10.5 10.3S21.8 26.2 16 26.2zm5.8-7.7c-.3-.2-1.9-.9-2.2-1-.3-.1-.5-.2-.7.2l-1 1.2c-.2.2-.4.2-.7.1-.3-.2-1.3-.5-2.5-1.5-.9-.8-1.5-1.8-1.7-2.1-.2-.3 0-.5.1-.6l.5-.6.3-.5c.1-.2 0-.4 0-.6l-1-2.4c-.3-.6-.5-.5-.7-.5h-.6c-.2 0-.6.1-.9.4-.3.3-1.2 1.1-1.2 2.8s1.2 3.2 1.4 3.5c.2.2 2.4 3.6 5.8 5 .8.3 1.4.5 1.9.7.8.2 1.5.2 2.1.1.6-.1 1.9-.8 2.2-1.5.3-.7.3-1.3.2-1.5-.1-.1-.3-.2-.6-.3z"/></svg></button>`;
+    document.body.appendChild(w);
+    const panel = w.querySelector('.wa-panel');
+    const msg = () => `Olá! Vim pelo site e quero saber mais sobre o ${'ARCA TROPICAL SISTEMAS PRO'}.`;
+    w.querySelector('.wa-fab').onclick = () => { panel.hidden = !panel.hidden; if (!panel.hidden) panel.querySelector('input').focus(); };
+    w.querySelector('.wa-x').onclick = () => { panel.hidden = true; };
+    const skip = w.querySelector('.wa-skip'); if (skip) skip.href = waUrl(cfg.sales_whatsapp, msg());
+    w.querySelector('.wa-form').onsubmit = async (e) => {
+      e.preventDefault();
+      const v = Object.fromEntries(new FormData(e.target).entries());
+      const tab = cfg.sales_whatsapp ? window.open('about:blank', '_blank') : null;
+      try {
+        await post('/public/leads', { name: v.name, phone: v.phone, source: 'whatsapp', accept: Boolean(v.accept), page: location.pathname + location.hash });
+        if (tab) { tab.location.href = waUrl(cfg.sales_whatsapp, `Olá! Sou ${v.name}. ${msg()}`); }
+        e.target.innerHTML = cfg.sales_whatsapp ? '<p><b>Pronto!</b> Continue a conversa no WhatsApp que abrimos para você.</p>' : '<p><b>Recebemos!</b> Um especialista vai chamar você no WhatsApp em breve.</p>';
+      } catch (err) { if (tab) tab.close(); say(err.message, 'err'); }
+    };
+    const sync = () => { w.style.display = isPublicView() ? '' : 'none'; if (!isPublicView()) panel.hidden = true; };
+    window.addEventListener('hashchange', sync); sync();
+  }
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', widget); else widget();
+})();

@@ -1,0 +1,261 @@
+// Paginas do site geradas no servidor (indexaveis pelo Google): segmentos, revendedor, sitemap, robots
+// e as metatags da pagina inicial (titulo, descricao, Open Graph e dados estruturados).
+const fs = require('fs');
+const path = require('path');
+const db = require('../db');
+
+const appUrl = () => (process.env.APP_URL || 'https://arcasistemas.online').replace(/\/$/, '');
+const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const brl = (v) => Number(v).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
+const BRAND = 'ARCA TROPICAL SISTEMAS PRO';
+
+const SEGMENTS = {
+  mercadinho: {
+    name: 'Mercadinhos e mercearias', short: 'mercadinho', icon: '🛒',
+    title: 'Sistema para mercadinho com PDV, estoque e fiado',
+    desc: 'Sistema online para mercadinho e mercearia: PDV com leitor de código de barras, controle de estoque e validade, fiado no credário, Pix e relatórios. Teste grátis.',
+    h1: 'O sistema para mercadinho que agiliza o caixa e controla o fiado.',
+    intro: 'Fila no caixa, produto vencendo na prateleira e caderno de fiado são os maiores ladrões de lucro de um mercadinho. O ARCA resolve os três em um só lugar, no computador ou no celular.',
+    pains: [['Caixa lento', 'Leitor de código de barras, busca por nome, pagamento misto e troco automático. Funciona mesmo quando a internet cai.'],
+      ['Fiado sem controle', 'Credário com limite por cliente, parcelas e cobrança pelo WhatsApp com a mensagem pronta.'],
+      ['Produto vencendo', 'Lotes com validade, alerta dos próximos 30 dias e lista de produtos parados.']],
+    features: ['PDV com atalhos de teclado e venda de item avulso', 'Estoque mínimo com alerta e inventário', 'Etiquetas de gôndola com código de barras', 'Cashback para o cliente voltar', 'Pix com QR Code que confirma a venda sozinho', 'Contas a pagar e DRE simples'],
+    faq: [['Funciona com leitor de código de barras?', 'Sim. Qualquer leitor USB que funcione como teclado já serve; basta ler o código no campo de busca do PDV.'],
+      ['Consigo vender a granel?', 'Sim. O produto pode ser vendido em KG, G, L ou UN, com quantidade fracionada.'],
+      ['Emite nota fiscal?', 'A emissão de NFC-e depende de um emissor homologado e do certificado digital da loja. O cadastro fiscal já está no sistema e a ativação é feita sob solicitação; até lá, o cupom sai como comprovante sem valor fiscal.']],
+  },
+  'loja-de-roupas': {
+    name: 'Lojas de roupas e calçados', short: 'loja de roupas', icon: '👗',
+    title: 'Sistema para loja de roupas com crediário e trocas',
+    desc: 'Sistema online para loja de roupas e calçados: crediário, vale-troca, cashback, metas e comissão de vendedoras, etiquetas e WhatsApp. Teste grátis.',
+    h1: 'O sistema para loja de roupas que fideliza clientes e motiva a equipe.',
+    intro: 'Em moda, a venda acontece no relacionamento: lembrar do aniversário, chamar quem sumiu, facilitar a troca. O ARCA cuida disso enquanto você cuida da loja.',
+    pains: [['Trocas que viram prejuízo', 'Devolução com vale-troca: o valor vira saldo do cliente em vez de sair do caixa.'],
+      ['Cliente que não volta', 'Cashback automático, aniversariantes do mês e lista de clientes sumidos com mensagem pronta no WhatsApp.'],
+      ['Equipe sem meta', 'Meta da loja e por vendedora, ranking e comissão calculada sozinha.']],
+    features: ['Crediário com parcelas e limite por cliente', 'Orçamento e pré-venda enviados pelo WhatsApp', 'Etiquetas com código de barras', 'Ficha do cliente com histórico e ticket médio', 'Taxas das maquininhas no cálculo do lucro', 'Vendas em várias lojas com estoque separado'],
+    faq: [['Dá para controlar tamanho e cor?', 'Cada variação pode ser cadastrada como um produto próprio, com código de barras e estoque separados.'],
+      ['Como funciona o vale-troca?', 'Na devolução, você escolhe estornar o dinheiro ou gerar crédito no saldo do cliente, que ele usa na próxima compra.'],
+      ['As vendedoras veem o faturamento da loja?', 'Não, a menos que você libere. Cada funcionário tem permissões próprias.']],
+  },
+  farmacia: {
+    name: 'Farmácias e drogarias', short: 'farmácia', icon: '💊',
+    title: 'Sistema para farmácia com controle de lote e validade',
+    desc: 'Sistema online para farmácia e drogaria: PDV rápido, controle de lotes e validade, estoque mínimo, crediário de convênio e relatórios. Teste grátis.',
+    h1: 'O sistema para farmácia que controla lote, validade e caixa.',
+    intro: 'Na farmácia, perder um produto por validade ou deixar faltar um item de giro custa caro. O ARCA mostra o que vence, o que está acabando e quanto cada venda realmente deixou de lucro.',
+    pains: [['Validade vencendo', 'Entrada de mercadorias com lote e validade e lista do que vence nos próximos 30 dias.'],
+      ['Ruptura de estoque', 'Estoque mínimo por produto, alerta diário e relatório de produtos parados.'],
+      ['Margem apertada', 'Custo, margem por produto e taxas de cartão descontadas no lucro.']],
+    features: ['PDV com leitor de código de barras e pagamento misto', 'Crediário para clientes de convênio', 'Avisos diários por e-mail do que vence e do que acabou', 'Relatórios em Excel para o contador', 'Permissões por funcionário e senha do gerente para desconto', 'Backups diários criptografados'],
+    faq: [['Atende a escrituração de controlados (SNGPC)?', 'Não. A escrituração de medicamentos controlados no SNGPC da Anvisa continua sendo feita no sistema próprio para isso. O ARCA cuida da gestão comercial da farmácia.'],
+      ['Consigo ver o que vence este mês?', 'Sim. No Estoque há a aba Validade com os lotes dos próximos 30 dias, e você pode receber esse resumo por e-mail.'],
+      ['Funciona em mais de um caixa?', 'Sim. Vários usuários podem vender ao mesmo tempo, cada um com o seu acesso.']],
+  },
+  'material-de-construcao': {
+    name: 'Materiais de construção', short: 'loja de material de construção', icon: '🧱',
+    title: 'Sistema para material de construção com orçamento',
+    desc: 'Sistema online para loja de material de construção: orçamentos pelo WhatsApp, crediário, estoque por unidade, metro e quilo, compras e contas a pagar. Teste grátis.',
+    h1: 'O sistema para material de construção que transforma orçamento em venda.',
+    intro: 'Quem compra para obra pede orçamento, compara e volta dias depois. Com o ARCA, o orçamento sai em segundos, vai pelo WhatsApp e vira venda com um clique quando o cliente confirma.',
+    pains: [['Orçamento que se perde', 'Orçamentos numerados, com validade, enviados pelo WhatsApp e convertidos em venda com os preços atualizados.'],
+      ['Venda fracionada', 'Produtos em UN, M, KG, CX e L, com quantidade decimal.'],
+      ['Contas da obra a prazo', 'Crediário com parcelas, limite por cliente e cobrança pronta no WhatsApp.']],
+    features: ['Orçamento / pré-venda com taxa de conversão', 'Compras de fornecedores com entrada no estoque', 'Contas a pagar e a receber, fluxo de caixa e DRE', 'Item avulso para frete e serviços', 'Metas e comissão dos vendedores', 'Várias lojas e transferência de estoque'],
+    faq: [['O orçamento baixa o estoque?', 'Não. O estoque só é baixado quando o orçamento vira venda.'],
+      ['Posso cobrar frete?', 'Sim. Use o item avulso para lançar frete, corte ou serviço com valor livre.'],
+      ['Tem controle de compras?', 'Sim, no plano Profissional ou superior: pedido ao fornecedor, recebimento e atualização do custo.']],
+  },
+  padaria: {
+    name: 'Padarias e confeitarias', short: 'padaria', icon: '🥖',
+    title: 'Sistema para padaria com PDV rápido e venda por peso',
+    desc: 'Sistema online para padaria e confeitaria: PDV rápido com venda por quilo, encomendas por orçamento, controle de caixa, fiado e relatórios. Teste grátis.',
+    h1: 'O sistema para padaria que acompanha o ritmo do balcão.',
+    intro: 'Pão quente às 7h, fila no caixa e encomenda de bolo para sábado. O ARCA foi feito para vender rápido e não perder nenhum pedido.',
+    pains: [['Pico de movimento', 'PDV com atalhos, botões por categoria e venda por peso em KG.'],
+      ['Encomendas no caderno', 'Orçamento com observações (sabor, data, retirada) enviado pelo WhatsApp e convertido em venda.'],
+      ['Caixa que não fecha', 'Abertura, sangria, suprimento e fechamento com diferença calculada.']],
+    features: ['Venda por quilo e unidade', 'Item avulso para produtos do dia', 'Fiado com limite por cliente', 'Relatório de produtos mais vendidos por período', 'Cashback para clientes frequentes', 'Funciona no tablet do balcão'],
+    faq: [['Integra com balança?', 'A quantidade em quilos é digitada no PDV. Integração direta com balança não está disponível no momento.'],
+      ['Dá para registrar encomenda?', 'Sim, como orçamento com observações e validade; no dia, ele é convertido em venda.'],
+      ['E se a internet cair às 7h da manhã?', 'O PDV continua vendendo e envia as vendas quando a conexão volta, sem duplicar nada.']],
+  },
+  'pet-shop': {
+    name: 'Pet shops', short: 'pet shop', icon: '🐾',
+    title: 'Sistema para pet shop com cashback e clientes',
+    desc: 'Sistema online para pet shop: PDV, estoque de rações e acessórios, serviços como item avulso, cashback, aniversário e lembretes no WhatsApp. Teste grátis.',
+    h1: 'O sistema para pet shop que faz o cliente voltar.',
+    intro: 'O tutor compra ração todo mês. Com cashback, mensagem de "sentimos sua falta" e histórico de compras, o ARCA ajuda a garantir que ele volte para a sua loja.',
+    pains: [['Cliente comprando no concorrente', 'Cashback automático e lista de clientes sumidos com mensagem pronta no WhatsApp.'],
+      ['Ração vencendo', 'Lote e validade na entrada e avisos do que vence.'],
+      ['Serviços misturados com produtos', 'Banho, tosa e consultas como item avulso, sem mexer no estoque.']],
+    features: ['Ficha do cliente com total gasto e última compra', 'Venda em KG para ração a granel', 'Etiquetas com código de barras', 'Metas e comissão da equipe', 'Pix com QR Code no caixa', 'Relatórios de vendas e lucro'],
+    faq: [['Tem agenda de banho e tosa?', 'Agenda de serviços não faz parte do sistema hoje. Os serviços são vendidos no PDV como item avulso.'],
+      ['Posso vender ração a granel?', 'Sim, cadastrando o produto em KG e informando o peso na venda.'],
+      ['Como funciona o cashback?', 'Você define a porcentagem; o cliente acumula saldo a cada compra e usa como pagamento no PDV.']],
+  },
+  'loja-de-celulares': {
+    name: 'Lojas de celulares e acessórios', short: 'loja de celulares', icon: '📱',
+    title: 'Sistema para loja de celular e assistência',
+    desc: 'Sistema online para loja de celulares e acessórios: PDV, estoque, orçamento de serviços pelo WhatsApp, crediário, taxas de cartão e relatórios. Teste grátis.',
+    h1: 'O sistema para loja de celular que separa produto, serviço e lucro.',
+    intro: 'Capinha, película, carregador e conserto na mesma loja. O ARCA organiza tudo e mostra o lucro real depois das taxas da maquininha.',
+    pains: [['Parcelamento que corrói a margem', 'Taxas de débito, crédito e parcelado cadastradas e descontadas do lucro.'],
+      ['Orçamento de conserto', 'Orçamento enviado pelo WhatsApp e convertido em venda quando o cliente aprova.'],
+      ['Acessórios sem controle', 'Estoque com código de barras, etiquetas e estoque mínimo.']],
+    features: ['Crédito parcelado até 12x no PDV', 'Item avulso para serviços e peças', 'Comprovante pelo WhatsApp', 'Metas e comissão dos vendedores', 'Relatórios em Excel', 'Várias lojas com transferência de estoque'],
+    faq: [['Controla número de série / IMEI?', 'Não há campo específico de IMEI. Você pode registrar o número na descrição do item avulso ou nas observações do orçamento.'],
+      ['O lucro considera a taxa do cartão?', 'Sim. As taxas cadastradas são descontadas no dashboard, no relatório de vendas e na DRE.'],
+      ['Tem ordem de serviço?', 'O fluxo de serviço é feito por orçamento e venda. Uma ordem de serviço dedicada não faz parte do sistema hoje.']],
+  },
+  conveniencia: {
+    name: 'Conveniências e adegas', short: 'conveniência', icon: '🥤',
+    title: 'Sistema para conveniência e adega com caixa rápido',
+    desc: 'Sistema online para loja de conveniência e adega: caixa rápido, Pix com QR Code, controle de estoque, sangria, fechamento de caixa e relatórios. Teste grátis.',
+    h1: 'O sistema para conveniência que fecha o caixa sem diferença.',
+    intro: 'Muito movimento, ticket baixo e vários turnos. O ARCA deixa o caixa rápido e mostra exatamente quanto dinheiro deveria estar na gaveta em cada fechamento.',
+    pains: [['Diferença no caixa', 'Abertura, sangria, suprimento e fechamento com valor esperado e diferença por operador.'],
+      ['Fila no horário de pico', 'Leitor de código de barras, Pix com QR Code e atalhos de teclado.'],
+      ['Estoque de bebidas', 'Estoque mínimo, inventário e alerta diário do que está acabando.']],
+    features: ['Pix com QR Code que confirma a venda sozinho', 'Operadores com permissões e senha do gerente para desconto', 'Histórico de caixas por turno', 'Produtos mais vendidos por período', 'Funciona offline', 'Etiquetas de preço'],
+    faq: [['Cada operador tem seu login?', 'Sim. Cada funcionário entra com o próprio acesso e as vendas ficam registradas no nome dele.'],
+      ['Posso ver as vendas de casa?', 'Sim. O painel é online: acompanhe vendas e caixa pelo celular.'],
+      ['O Pix cai na minha conta?', 'Sim. O Pix com QR Code usa a conta Mercado Pago da sua própria loja.']],
+  },
+};
+
+let indexTpl = null;
+const readIndex = () => { if (!indexTpl || process.env.NODE_ENV !== 'production') indexTpl = fs.readFileSync(path.join(__dirname, '..', '..', 'public', 'index.html'), 'utf8'); return indexTpl; };
+let plansCache = { at: 0, rows: [] };
+async function plans() {
+  if (Date.now() - plansCache.at > 300000) plansCache = { at: Date.now(), rows: (await db.query('SELECT name, price_monthly, trial_days FROM plans WHERE active AND NOT is_custom ORDER BY price_monthly')).rows };
+  return plansCache.rows;
+}
+function softwareLd(ps) {
+  return {
+    '@context': 'https://schema.org', '@type': 'SoftwareApplication', name: BRAND, applicationCategory: 'BusinessApplication', operatingSystem: 'Web, Android, iOS, Windows',
+    url: appUrl() + '/', description: 'Sistema online de gestão para lojas físicas: PDV, estoque, financeiro, clientes e relatórios.',
+    offers: ps.length ? { '@type': 'AggregateOffer', priceCurrency: 'BRL', lowPrice: Math.min(...ps.map((p) => Number(p.price_monthly))).toFixed(2), highPrice: Math.max(...ps.map((p) => Number(p.price_monthly))).toFixed(2), offerCount: ps.length } : undefined,
+  };
+}
+function headTags({ title, desc, url, ld = [] }) {
+  return [
+    `<title>${esc(title)}</title>`, `<meta name="description" content="${esc(desc)}">`, `<link rel="canonical" href="${esc(url)}">`,
+    '<meta property="og:type" content="website">', `<meta property="og:site_name" content="${BRAND}">`, `<meta property="og:title" content="${esc(title)}">`,
+    `<meta property="og:description" content="${esc(desc)}">`, `<meta property="og:url" content="${esc(url)}">`, `<meta property="og:image" content="${appUrl()}/img/og.png">`,
+    '<meta property="og:image:width" content="1200"><meta property="og:image:height" content="630"><meta property="og:locale" content="pt_BR">',
+    '<meta name="twitter:card" content="summary_large_image">', `<meta name="twitter:title" content="${esc(title)}">`, `<meta name="twitter:description" content="${esc(desc)}">`, `<meta name="twitter:image" content="${appUrl()}/img/og.png">`,
+    ...ld.map((o) => `<script type="application/ld+json">${JSON.stringify(o).replace(/</g, '\\u003c')}</script>`),
+  ].join('\n  ');
+}
+async function renderIndex() {
+  const ps = await plans().catch(() => []);
+  const min = ps.length ? brl(Math.min(...ps.map((p) => Number(p.price_monthly)))) : '';
+  const title = `${BRAND} – Sistema online para lojas: PDV, estoque e financeiro`;
+  const desc = `Sistema de gestão para lojas físicas: PDV que funciona offline, estoque, financeiro, clientes, orçamentos e Pix com QR Code. Teste grátis${min ? `, planos a partir de ${min}/mês` : ''}.`;
+  const tags = headTags({ title, desc, url: appUrl() + '/', ld: [softwareLd(ps), { '@context': 'https://schema.org', '@type': 'Organization', name: BRAND, url: appUrl() + '/', logo: appUrl() + '/img/icon-512.png' }] });
+  return readIndex().replace(/<title>[^<]*<\/title>\s*<meta name="description"[^>]*>/, tags);
+}
+
+function page({ title, desc, url, ld, body }) {
+  return `<!doctype html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  ${headTags({ title, desc, url, ld })}
+  <meta name="theme-color" content="#0b2545">
+  <link rel="icon" href="/img/logo.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="/css/app.css">
+</head>
+<body class="site">
+  <nav class="lp-nav site-nav"><a class="lp-logo" href="/"><img src="/img/logo.svg" alt="">${BRAND}</a>
+    <div class="lp-links"><a href="/#/">Início</a><a href="/#/planos">Planos</a><a href="/seja-revendedor">Seja revendedor</a><a class="btn ghost sm" href="/#/login">Entrar</a><button class="btn green sm" data-demo>Testar agora</button></div></nav>
+  ${body}
+  <footer class="lp-foot lp-wrap"><div class="lp-logo"><img src="/img/logo.svg" alt="">${BRAND}</div>
+    <div class="row">${Object.entries(SEGMENTS).map(([k, s]) => `<a href="/para/${k}">${esc(s.short[0].toUpperCase() + s.short.slice(1))}</a>`).join('')}</div>
+    <div class="row"><a href="/#/planos">Planos</a><a href="/seja-revendedor">Seja revendedor</a><a href="/#/contato">Contato</a><a href="/#/privacidade">Privacidade</a></div>
+    <span class="muted small">© ${new Date().getFullYear()} ${BRAND}</span></footer>
+  <div id="toasts"></div>
+  <script src="/js/site.js" defer></script>
+</body>
+</html>`;
+}
+
+const leadForm = (segment, source = 'segment') => `<form class="site-form" data-lead data-source="${source}" data-segment="${esc(segment)}">
+  <h3>Quer ajuda para começar?</h3><p class="muted small">Deixe seu WhatsApp e um especialista fala com você.</p>
+  <input name="name" placeholder="Seu nome" required maxlength="120"><input name="company" placeholder="Nome da loja" maxlength="120"><input name="phone" placeholder="WhatsApp com DDD" required maxlength="40" inputmode="tel">
+  <label class="small"><input type="checkbox" name="accept" required> Autorizo o contato e li a <a href="/#/privacidade">política de privacidade</a>.</label>
+  <button class="btn green">Quero falar com um especialista</button></form>`;
+
+async function segmentPage(slug) {
+  const s = SEGMENTS[slug];
+  const ps = await plans().catch(() => []);
+  const url = `${appUrl()}/para/${slug}`;
+  const min = ps.length ? brl(Math.min(...ps.map((p) => Number(p.price_monthly)))) : null;
+  const body = `<header class="site-hero"><div class="lp-wrap site-hero-in"><div>
+      <span class="lp-pill"><span class="dot"></span> ${s.icon} Para ${esc(s.name.toLowerCase())}</span><h1>${esc(s.h1)}</h1><p>${esc(s.intro)}</p>
+      <div class="lp-cta"><button class="btn green lg lp-shine" data-demo>Testar agora, sem cadastro →</button><a class="btn lg lp-ghost" href="/#/cadastro">Criar conta grátis</a></div>
+      <div class="lp-checks"><span>✓ Sem instalação</span><span>✓ Funciona no celular</span>${min ? `<span>✓ A partir de ${min}/mês</span>` : ''}</div></div>
+      ${leadForm(s.name)}</div></header>
+    <section class="lp-wrap lp-sec"><div class="lp-head"><span class="lp-kicker">Os problemas que o ARCA resolve</span><h2>Feito para a rotina de ${esc(s.short === 'conveniência' ? 'uma conveniência' : 'quem tem ' + s.short)}</h2></div>
+      <div class="lp-feats">${s.pains.map(([t, d]) => `<div class="lp-feat"><h3>${esc(t)}</h3><p>${esc(d)}</p></div>`).join('')}</div></section>
+    <section class="lp-band"><div class="lp-wrap"><div class="lp-head light"><span class="lp-kicker">Recursos mais usados</span><h2>O que ${esc(s.name.toLowerCase())} mais usam no ARCA</h2></div>
+      <ul class="site-list">${s.features.map((f) => `<li>✓ ${esc(f)}</li>`).join('')}</ul></div></section>
+    <section class="lp-wrap lp-sec"><div class="lp-head"><span class="lp-kicker">Dúvidas</span><h2>Perguntas frequentes</h2></div>
+      <div class="lp-faq">${s.faq.map(([q, a]) => `<details><summary>${esc(q)}<span>+</span></summary><p>${esc(a)}</p></details>`).join('')}</div></section>
+    <section class="lp-wrap"><div class="lp-final"><div><h2>Veja funcionando agora</h2><p>Abra uma loja de demonstração com produtos e vendas de exemplo. Sem cadastro e sem cartão.</p></div>
+      <button class="btn lg lp-white" data-demo>Testar agora →</button></div></section>
+    <section class="lp-wrap lp-sec"><div class="lp-head"><span class="lp-kicker">Outros segmentos</span></div><div class="site-segs">${Object.entries(SEGMENTS).filter(([k]) => k !== slug).map(([k, o]) => `<a href="/para/${k}">${o.icon} ${esc(o.name)}</a>`).join('')}</div></section>`;
+  return page({ title: `${s.title} | ${BRAND}`, desc: s.desc, url, body, ld: [softwareLd(ps),
+    { '@context': 'https://schema.org', '@type': 'FAQPage', mainEntity: s.faq.map(([q, a]) => ({ '@type': 'Question', name: q, acceptedAnswer: { '@type': 'Answer', text: a } })) },
+    { '@context': 'https://schema.org', '@type': 'BreadcrumbList', itemListElement: [{ '@type': 'ListItem', position: 1, name: 'Início', item: appUrl() + '/' }, { '@type': 'ListItem', position: 2, name: s.name, item: url }] }] });
+}
+
+async function resellerPage() {
+  const rules = (await db.query('SELECT * FROM commission_rules WHERE active ORDER BY id DESC LIMIT 1').catch(() => ({ rows: [] }))).rows[0] || {};
+  const pct = (v) => (v != null && Number(v) > 0 ? `${Number(v).toLocaleString('pt-BR')}%` : null);
+  const items = [
+    pct(rules.first_sale_pct) && ['Primeira venda', `${pct(rules.first_sale_pct)} da primeira mensalidade de cada cliente que você trouxer.`],
+    pct(rules.recurring_pct) && ['Comissão recorrente', `${pct(rules.recurring_pct)} de cada mensalidade paga, enquanto o cliente continuar ativo.`],
+    pct(rules.referral_pct) && ['Indicação de revendedores', `${pct(rules.referral_pct)} sobre as vendas dos revendedores que você indicar.`],
+    rules.min_withdrawal != null && ['Saque', `Saque a partir de ${brl(rules.min_withdrawal)}, por Pix, direto pelo seu painel.`],
+  ].filter(Boolean);
+  const url = `${appUrl()}/seja-revendedor`;
+  const body = `<header class="site-hero"><div class="lp-wrap site-hero-in"><div>
+      <span class="lp-pill"><span class="dot"></span> Programa de revendedores</span><h1>Ganhe uma renda recorrente indicando o ARCA para lojistas.</h1>
+      <p>Você apresenta o sistema para as lojas da sua região, acompanha seus clientes pelo seu painel e recebe comissão todo mês enquanto eles continuarem usando.</p>
+      <div class="lp-checks"><span>✓ Sem custo para participar</span><span>✓ Painel com clientes e comissões</span><span>✓ Material de apresentação pronto</span></div></div>
+      <form class="site-form" data-reseller><h3>Quero ser revendedor</h3>
+        <input name="full_name" placeholder="Nome completo" required maxlength="120"><input name="document" placeholder="CPF ou CNPJ" required maxlength="20">
+        <input name="email" type="email" placeholder="E-mail" required><input name="whatsapp" placeholder="WhatsApp com DDD" required maxlength="30" inputmode="tel">
+        <input name="city" placeholder="Cidade / UF" required maxlength="80"><textarea name="notes" placeholder="Conte um pouco sobre você e os lojistas que você conhece (opcional)" rows="3" maxlength="1000"></textarea>
+        <label class="small"><input type="checkbox" name="accept" required> Li e aceito a <a href="/#/privacidade">política de privacidade</a>.</label>
+        <button class="btn green">Enviar candidatura</button><p class="small muted">Analisamos cada candidatura e respondemos por e-mail. Após a aprovação você recebe o acesso ao painel e o seu código de indicação.</p></form></div></header>
+    <section class="lp-wrap lp-sec"><div class="lp-head"><span class="lp-kicker">Como funciona</span><h2>Simples para você, bom para o lojista</h2></div>
+      <div class="lp-feats">${[['1. Candidate-se', 'Preencha o formulário. Nossa equipe analisa e aprova o seu cadastro.'], ['2. Receba seu código', 'Seu link e seu código de indicação ligam cada cliente a você automaticamente.'],
+        ['3. Apresente o sistema', 'Use a demonstração e o material pronto para mostrar o ARCA aos lojistas.'], ['4. Acompanhe e receba', 'Veja clientes, mensalidades e comissões no painel e solicite o saque.']].map(([t, d]) => `<div class="lp-feat"><h3>${esc(t)}</h3><p>${esc(d)}</p></div>`).join('')}</div></section>
+    ${items.length ? `<section class="lp-band"><div class="lp-wrap"><div class="lp-head light"><span class="lp-kicker">Comissões</span><h2>Regras atuais do programa</h2></div>
+      <div class="lp-feats">${items.map(([t, d]) => `<div class="lp-feat"><h3>${esc(t)}</h3><p>${esc(d)}</p></div>`).join('')}</div>
+      <p class="small" style="color:#cfd9e8;margin-top:16px">As regras podem ser atualizadas; os valores vigentes ficam sempre visíveis no seu painel de revendedor.</p></div></section>` : ''}`;
+  return page({ title: `Seja revendedor | ${BRAND}`, desc: 'Programa de revendedores do ARCA TROPICAL SISTEMAS PRO: indique o sistema para lojistas e receba comissão recorrente. Candidate-se gratuitamente.', url, body,
+    ld: [{ '@context': 'https://schema.org', '@type': 'WebPage', name: 'Seja revendedor', url }] });
+}
+
+module.exports = function register(app) {
+  app.get('/para/:slug', async (req, res, next) => {
+    if (!SEGMENTS[req.params.slug]) return next();
+    res.type('html').set('Cache-Control', 'public, max-age=600').send(await segmentPage(req.params.slug));
+  });
+  app.get('/para', (_req, res) => res.redirect(301, '/para/mercadinho'));
+  app.get('/seja-revendedor', async (_req, res) => res.type('html').set('Cache-Control', 'public, max-age=600').send(await resellerPage()));
+  app.get('/robots.txt', (_req, res) => res.type('text/plain').send(`User-agent: *\nAllow: /\nDisallow: /api/\n\nSitemap: ${appUrl()}/sitemap.xml\n`));
+  app.get('/sitemap.xml', (_req, res) => {
+    const urls = ['/', '/seja-revendedor', ...Object.keys(SEGMENTS).map((k) => `/para/${k}`)];
+    const today = new Date().toISOString().slice(0, 10);
+    res.type('application/xml').send(`<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n${urls.map((u) => `  <url><loc>${appUrl()}${u}</loc><lastmod>${today}</lastmod><changefreq>weekly</changefreq><priority>${u === '/' ? '1.0' : '0.8'}</priority></url>`).join('\n')}\n</urlset>\n`);
+  });
+  app.get(['/', '/index.html'], async (_req, res) => res.type('html').set('Cache-Control', 'no-cache').send(await renderIndex()));
+};
+module.exports.SEGMENTS = SEGMENTS;
+module.exports.renderIndex = renderIndex;

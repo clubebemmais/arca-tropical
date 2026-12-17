@@ -13,6 +13,14 @@ const {
 
 const router = express.Router();
 router.use(requireAuth(), companyContext);
+// Loja de demonstracao: bloqueia o que envia mensagens ou conecta servicos externos
+const DEMO_BLOCKED = [/^\/staff/, /^\/settings\/mercadopago/, /^\/settings\/alerts/, /^\/apps\//, /^\/support\//, /^\/subscription\//, /^\/fiscal/, /^\/pix\//];
+router.use((req, res, next) => {
+  if (req.company.is_demo && req.method !== 'GET' && DEMO_BLOCKED.some((r) => r.test(req.path)))
+    throw new HttpError(403, 'Indisponível na demonstração. Crie sua conta grátis para usar este recurso.', { code: 'DEMO_LIMIT' });
+  if (req.company.is_demo && req.method === 'PUT' && req.path === '/settings' && req.body?.alerts) throw new HttpError(403, 'Avisos por e-mail ficam indisponíveis na demonstração.', { code: 'DEMO_LIMIT' });
+  next();
+});
 // Toda escrita exige assinatura apta (leitura e exportacao sempre liberadas)
 router.use((req, res, next) => (req.method === 'GET' || req.path.startsWith('/subscription/') ? next() : requireWritable(req, res, next)));
 
@@ -1013,5 +1021,6 @@ router.get('/export', async (req, res) => {
 });
 
 require('./store-growth')(router, { cid, authorize, authzSchema, balanceMove, defaultBranch });
+require('./store-support')(router, { cid });
 
 module.exports = router;

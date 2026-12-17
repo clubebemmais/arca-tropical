@@ -3,6 +3,7 @@ const { sha256 } = require('../lib/security');
 const { HttpError } = require('../lib/http');
 
 const COOKIE = 'arca_session';
+const IMP_COOKIE = 'arca_suporte'; // modo suporte (somente leitura) aberto pelo administrador
 const COMPANY_ROLES = ['owner', 'manager', 'cashier', 'stockist', 'finance', 'seller'];
 const ALL_PERMISSIONS = [
   'sales.view', 'sales.create', 'sales.discount', 'sales.cancel', 'finance.view',
@@ -11,28 +12,36 @@ const ALL_PERMISSIONS = [
 // Assinaturas com acesso de escrita. Demais estados: somente leitura (dados preservados e exportaveis).
 const WRITABLE_SUB = ['trial', 'active', 'expiring', 'overdue'];
 
+function readCookie(req, name) {
+  const cookie = req.headers.cookie || '';
+  const m = cookie.split(';').map((s) => s.trim()).find((s) => s.startsWith(name + '='));
+  return m ? decodeURIComponent(m.slice(name.length + 1)) : null;
+}
 function readToken(req) {
   const h = req.headers.authorization;
   if (h && h.startsWith('Bearer ')) return h.slice(7);
-  const cookie = req.headers.cookie || '';
-  const m = cookie.split(';').map((s) => s.trim()).find((s) => s.startsWith(COOKIE + '='));
-  return m ? decodeURIComponent(m.slice(COOKIE.length + 1)) : null;
+  return readCookie(req, COOKIE);
 }
+// Rotas de escrita liberadas no modo suporte (apenas para sair dele)
+const READ_ONLY_ALLOWED = ['/api/auth/impersonation/end', '/api/auth/logout'];
 
 // Carrega a sessao (se houver). Nao bloqueia.
-async function loadSession(req, _res, next) {
-  const token = readToken(req);
-  if (!token) return next();
-  const { rows } = await db.query(
-    `SELECT s.id AS session_id, s.mfa_passed, u.*
+const SESSION_SQL = `SELECT s.id AS session_id, s.mfa_passed, s.read_only, s.impersonator_id, u.*
        FROM user_sessions s JOIN users u ON u.id = s.user_id
-      WHERE s.token_hash = $1 AND s.revoked_at IS NULL AND s.expires_at > now()`,
-    [sha256(token)]
-  );
+      WHERE s.token_hash = $1 AND s.revoked_at IS NULL AND s.expires_at > now()`;
+async function loadSession(req, _res, next) {
+  const imp = !req.headers.authorization && readCookie(req, IMP_COOKIE);
+  let token = imp || readToken(req);
+  if (!token) return next();
+  let { rows } = await db.query(SESSION_SQL, [sha256(token)]);
+  // modo suporte encerrado ou expirado: volta para a sessao normal do navegador
+  if (imp && !rows[0]) { token = readToken(req); if (!token) return next(); ({ rows } = await db.query(SESSION_SQL, [sha256(token)])); }
   if (rows[0]) {
     const u = rows[0];
     if (u.status !== 'active') return next();
-    req.session = { id: u.session_id, mfaPassed: u.mfa_passed };
+    req.session = { id: u.session_id, mfaPassed: u.mfa_passed, readOnly: u.read_only, impersonatorId: u.impersonator_id };
+    if (u.read_only && req.method !== 'GET' && !READ_ONLY_ALLOWED.includes(req.originalUrl.split('?')[0]))
+      throw new HttpError(403, 'Modo suporte: acesso somente leitura', { code: 'SUPPORT_READ_ONLY' });
     delete u.password_hash; delete u.totp_secret;
     req.user = u;
     db.query('UPDATE user_sessions SET last_seen_at = now() WHERE id = $1', [u.session_id]).catch(() => {});
@@ -59,10 +68,20 @@ const requireRole = (...roles) => (req, _res, next) => {
 };
 
 // Contexto da empresa: carrega empresa + assinatura + plano e aplica regras de acesso.
+// Loja de demonstracao usa os recursos do plano mais completo, sem assinatura nem cobranca.
+let demoPlanCache = null;
+async function demoPlan() {
+  if (!demoPlanCache || demoPlanCache.at < Date.now() - 600000) {
+    const p = (await db.query('SELECT name, modules, max_users, max_branches FROM plans WHERE active AND NOT is_custom ORDER BY price_monthly DESC LIMIT 1')).rows[0] || {};
+    demoPlanCache = { at: Date.now(), v: { plan_name: p.name, modules: p.modules || [], max_users: p.max_users || 5, max_branches: p.max_branches || 1 } };
+  }
+  return demoPlanCache.v;
+}
+
 async function companyContext(req, _res, next) {
   if (!COMPANY_ROLES.includes(req.user.role) || !req.user.company_id) throw new HttpError(403, 'Acesso negado');
   const { rows } = await db.query(
-    `SELECT c.id, c.trade_name, c.status AS company_status, c.tenant_id,
+    `SELECT c.id, c.trade_name, c.status AS company_status, c.tenant_id, c.is_demo, c.demo_expires_at,
             s.id AS subscription_id, s.status AS sub_status, s.current_period_end,
             p.name AS plan_name, p.max_users, p.max_branches, p.modules
        FROM companies c
@@ -74,6 +93,7 @@ async function companyContext(req, _res, next) {
   const ctx = rows[0];
   if (!ctx) throw new HttpError(403, 'Empresa não encontrada');
   if (ctx.company_status === 'blocked') throw new HttpError(403, 'Acesso bloqueado pelo administrador', { code: 'COMPANY_BLOCKED' });
+  if (ctx.is_demo) Object.assign(ctx, await demoPlan(), { sub_status: 'trial', current_period_end: ctx.demo_expires_at });
   ctx.writable = ctx.company_status !== 'suspended' && WRITABLE_SUB.includes(ctx.sub_status);
   ctx.modules = ctx.modules || [];
   req.company = ctx;
@@ -101,6 +121,6 @@ const requireModule = (mod) => (req, _res, next) => {
 };
 
 module.exports = {
-  COOKIE, COMPANY_ROLES, ALL_PERMISSIONS, loadSession, requireAuth, requireRole,
+  COOKIE, IMP_COOKIE, COMPANY_ROLES, ALL_PERMISSIONS, loadSession, demoPlan, readCookie, requireAuth, requireRole,
   companyContext, requireWritable, requirePermission, requireModule, hasPermission, readToken,
 };

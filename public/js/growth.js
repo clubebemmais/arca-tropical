@@ -159,7 +159,7 @@ async function labelsDialog(preselect) {
 // ---------------- PRIMEIROS PASSOS (dashboard) ----------------
 async function onboardingCard(container) {
   let d; try { d = await GET('/store/onboarding'); } catch { return; }
-  if (d.dismissed || d.done >= d.total) return;
+  if (d.dismissed || d.done >= d.total || App.state.me.impersonation) return;
   const pct = Math.round(d.done / d.total * 100);
   const el = document.createElement('div'); el.className = 'dash-card onb';
   mount(el, html`<div class="dash-h"><h3>🚀 Primeiros passos</h3><div class="row" style="gap:10px"><span class="small muted">${d.done} de ${d.total} concluídos</span><button class="btn ghost sm" id="onbx">Ocultar</button></div></div>
@@ -444,3 +444,31 @@ async function storeSettingsPanel(container) {
     if (i === 5) sectionForm(body, [{ name: 'valid_days', label: 'Validade padrão dos orçamentos (dias)', type: 'number', step: '1', col: 6 }], s.quotes, (v) => ({ quotes: { valid_days: v.valid_days || 7 } }));
   });
 }
+
+// ---------------- SUPORTE (chamados da loja) ----------------
+const TKS = { open: ['Aguardando suporte', 'amber'], answered: ['Respondido', 'green'], waiting: ['Aguardando você', 'red'], closed: ['Fechado', 'gray'] };
+async function storeTicket(id) {
+  const t = await GET('/store/support/tickets/' + id);
+  const m = modal({ title: `Chamado #${t.id} · ${t.subject}`, size: 'lg', footer: true, body: html`<div class="row space small" style="margin-bottom:10px"><span class="muted">Aberto em ${fmt.dt(t.created_at)}</span><span class="badge ${TKS[t.status][1]}">${TKS[t.status][0]}</span></div>
+    <div class="tk-thread">${t.messages.map((x) => html`<div class="tk-msg ${x.from_admin ? 'adm' : 'cli'}"><div class="tk-meta"><b>${x.author || ''}</b> · ${fmt.dt(x.created_at)}</div><div class="tk-body">${x.body}</div></div>`)}</div>
+    <form class="form" id="rp"><label class="f c12">${t.status === 'closed' ? 'Reabrir com uma nova mensagem' : 'Sua mensagem'}<textarea name="body" rows="3"></textarea></label></form>` });
+  mount(m.footer, html`${t.status !== 'closed' ? html`<button class="btn ghost" id="cl">Marcar como resolvido</button>` : ''}<div class="grow"></div><button class="btn green" id="sd">Enviar</button>`);
+  $('#sd', m.footer).onclick = () => guard(async () => { const b = $('#rp textarea', m.body).value.trim(); if (!b) return toast('Escreva a mensagem', 'err'); await POST(`/store/support/tickets/${t.id}/messages`, { body: b }); m.close(); toast('Mensagem enviada ao suporte', 'ok'); renderRoute(); });
+  const cl = $('#cl', m.footer); if (cl) cl.onclick = () => guard(async () => { await POST(`/store/support/tickets/${t.id}/close`); m.close(); toast('Chamado encerrado. Obrigado!', 'ok'); renderRoute(); });
+}
+route('/loja/suporte', async (q) => {
+  const page = layout('Suporte');
+  const rows = await GET('/store/support/tickets');
+  const demo = App.state.me.company?.is_demo;
+  mount(page, html`<div class="card sup-hero"><div><h2 style="margin:0">Como podemos ajudar?</h2><p class="muted">Abra um chamado e acompanhe a resposta por aqui. Você também recebe um aviso por e-mail quando respondermos.</p></div>
+    ${demo ? html`<span class="small muted">O suporte fica disponível depois de criar sua conta.</span>` : html`<button class="btn green lg" id="nt">${icon('plus')} Abrir chamado</button>`}</div><div class="card" id="t"></div>`);
+  dataTable($('#t'), { rows, onRow: (r) => guard(() => storeTicket(r.id)), empty: 'Nenhum chamado aberto até agora.',
+    columns: [{ key: 'id', label: '#' }, { key: 'subject', label: 'Assunto', fmt: (v) => html`<b>${v}</b>` }, { key: 'status', label: 'Situação', fmt: (v) => html`<span class="badge ${TKS[v][1]}">${TKS[v][0]}</span>` },
+      { key: 'opened_by_name', label: 'Aberto por' }, { key: 'messages', label: 'Mensagens', num: true }, { key: 'updated_at', label: 'Atualizado', fmt: fmt.dt }] });
+  const nt = $('#nt'); if (nt) nt.onclick = () => openForm({ title: 'Abrir chamado', fields: [{ name: 'subject', label: 'Assunto', required: true, col: 12, placeholder: 'Ex.: Não consigo fechar o caixa' },
+    { name: 'category', label: 'Tipo', type: 'select', empty: false, col: 6, options: [['duvida', 'Dúvida'], ['problema', 'Problema / erro'], ['financeiro', 'Financeiro / assinatura'], ['sugestao', 'Sugestão'], ['outro', 'Outro']] },
+    { name: 'priority', label: 'Urgência', type: 'select', empty: false, col: 6, options: [['normal', 'Normal'], ['baixa', 'Baixa'], ['alta', 'Alta'], ['urgente', 'Urgente – loja parada']] },
+    { name: 'body', label: 'Descreva o que aconteceu', type: 'textarea', required: true }], values: { category: 'duvida', priority: 'normal' }, submitLabel: 'Enviar chamado',
+    onSubmit: async (v) => { const t = await POST('/store/support/tickets', v); toast(`Chamado #${t.id} aberto. Responderemos em breve.`, 'ok'); renderRoute(); } });
+  if (q.id) storeTicket(q.id).catch(fail);
+}, S);

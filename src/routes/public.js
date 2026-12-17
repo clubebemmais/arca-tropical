@@ -5,6 +5,18 @@ const { rateLimit } = require('express-rate-limit');
 const db = require('../db');
 const { HttpError, parse } = require('../lib/http');
 const billing = require('../services/billing');
+const sec = require('../lib/security');
+const { COOKIE } = require('../middleware/auth');
+
+const demoLimiter = rateLimit({ windowMs: 60 * 60 * 1000, limit: Number(process.env.DEMO_RATE_LIMIT || 5), standardHeaders: true, legacyHeaders: false, message: { error: 'Muitas demonstrações criadas a partir desta conexão. Tente novamente mais tarde.' } });
+const leadLimiter = rateLimit({ windowMs: 60 * 60 * 1000, limit: Number(process.env.LEAD_RATE_LIMIT || 20), standardHeaders: true, legacyHeaders: false });
+const siteCfg = async () => ({ sales_whatsapp: '', sales_email: '', demo_hours: 24, ...((await db.query("SELECT value FROM system_settings WHERE key='site'")).rows[0]?.value || {}) });
+async function saveLead(d, source) {
+  const l = (await db.query(`INSERT INTO leads (name, email, phone, company, segment, source, message, page) VALUES ($1,$2,$3,$4,$5,$6,$7,$8) RETURNING id`,
+    [d.name, d.email || null, d.phone || null, d.company || null, d.segment || null, source, d.message || null, d.page || null])).rows[0];
+  await db.query("INSERT INTO notifications (kind, title, body) VALUES ('lead', $1, $2)", [`Novo contato (${source}): ${d.name}`, [d.phone, d.email, d.company, d.segment, d.message].filter(Boolean).join(' · ')]);
+  return l.id;
+}
 
 const router = express.Router();
 const signupLimiter = rateLimit({ windowMs: 60 * 60 * 1000, limit: Number(process.env.SIGNUP_RATE_LIMIT || 10), standardHeaders: true, legacyHeaders: false });
@@ -58,9 +70,49 @@ router.get('/apps', async (_req, res) => {
 });
 
 router.post('/contact', signupLimiter, async (req, res) => {
-  const d = parse(z.object({ name: z.string().min(2), email: z.string().email(), phone: z.string().optional(), message: z.string().min(5).max(2000) }), req.body);
-  await db.query("INSERT INTO notifications (kind, title, body) VALUES ('contact', $1, $2)", [`Contato: ${d.name}`, `${d.email} ${d.phone || ''}\n\n${d.message}`]);
+  const d = parse(z.object({ name: z.string().min(2).max(120), email: z.string().email(), phone: z.string().max(40).optional(), company: z.string().max(120).optional(), segment: z.string().max(60).optional(), message: z.string().min(5).max(2000), page: z.string().max(200).optional() }), req.body);
+  await saveLead(d, 'contact');
   res.json({ ok: true });
+});
+
+// Canal de vendas exibido no site (WhatsApp e e-mail)
+router.get('/site', async (_req, res) => { const s = await siteCfg(); res.json({ sales_whatsapp: s.sales_whatsapp || '', sales_email: s.sales_email || '', demo_hours: s.demo_hours }); });
+
+// Captacao rapida (widget do WhatsApp e paginas por segmento)
+router.post('/leads', leadLimiter, async (req, res) => {
+  const d = parse(z.object({ name: z.string().trim().min(2).max(120), phone: z.string().trim().min(8).max(40), email: z.string().email().optional().or(z.literal('')),
+    company: z.string().max(120).optional(), segment: z.string().max(60).optional(), message: z.string().max(1000).optional(), page: z.string().max(200).optional(),
+    source: z.enum(['whatsapp', 'segment']).optional(), accept: z.literal(true, { message: 'Autorize o contato para continuar' }) }), req.body);
+  if (String(d.phone).replace(/\D/g, '').length < 10) throw new HttpError(400, 'Informe o WhatsApp com DDD');
+  await saveLead(d, d.source || 'whatsapp');
+  res.status(201).json({ ok: true });
+});
+
+// "Testar agora": loja de demonstracao pronta, sem cadastro, apagada automaticamente
+router.post('/demo', demoLimiter, async (req, res) => {
+  const cfg = await siteCfg();
+  const out = await require('../services/demo').createDemo({ ip: req.ip, hours: Number(cfg.demo_hours) || 24 });
+  const secure = process.env.NODE_ENV === 'production' ? '; Secure' : '';
+  res.setHeader('Set-Cookie', `${COOKIE}=${out.token}; HttpOnly; SameSite=Strict; Path=/; Max-Age=${out.hours * 3600}${secure}`);
+  res.status(201).json({ ok: true, expires_at: out.expires_at });
+});
+
+// Candidatura de revendedor pelo site (aguarda aprovacao do administrador)
+router.post('/reseller-apply', signupLimiter, async (req, res) => {
+  const d = parse(z.object({
+    full_name: z.string().trim().min(3).max(120), document: z.string().trim().min(11).max(20), email: z.string().email(), whatsapp: z.string().trim().min(10).max(30),
+    city: z.string().trim().min(2).max(80), notes: z.string().max(1000).optional(), page: z.string().max(200).optional(),
+    accept_terms: z.literal(true, { message: 'É necessário aceitar os termos e a política de privacidade' }),
+  }), req.body);
+  const doc = d.document.replace(/\D/g, '');
+  if (![11, 14].includes(doc.length)) throw new HttpError(400, 'Informe um CPF (11 dígitos) ou CNPJ (14 dígitos)');
+  const code = 'R' + sec.randomToken(6).replace(/[^A-Za-z0-9]/g, '').toUpperCase().slice(0, 6);
+  await db.query(`INSERT INTO resellers (full_name, document, whatsapp, email, code, status, city, application_notes) VALUES ($1,$2,$3,$4,$5,'pending',$6,$7)`,
+    [d.full_name, doc, d.whatsapp, d.email.toLowerCase(), code, d.city, d.notes || null])
+    .catch((e) => { if (e.code === '23505') throw new HttpError(409, 'Já existe um cadastro com este CPF/CNPJ ou e-mail. Fale com a gente pelo contato.'); throw e; });
+  await saveLead({ name: d.full_name, email: d.email, phone: d.whatsapp, message: `Candidatura de revendedor (${d.city}). ${d.notes || ''}`.trim(), page: d.page }, 'reseller');
+  await db.query("INSERT INTO audit_logs (action, entity, data, ip) VALUES ('consent.terms_accepted','resellers',$1,$2)", [JSON.stringify({ email: d.email, at: new Date().toISOString() }), req.ip]);
+  res.status(201).json({ ok: true });
 });
 
 module.exports = router;

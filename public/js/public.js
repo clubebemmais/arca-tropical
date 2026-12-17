@@ -41,6 +41,12 @@ const LP_FAQ = [
   ['O sistema integra com outras plataformas?', 'Sim. No painel há uma loja de aplicativos com integrações para lojas virtuais e marketplaces (como Shopee, Mercado Livre, Nuvem Shop e WooCommerce), CRM, crédito, fidelidade e assinatura eletrônica. Você solicita pelo painel e nossa equipe acompanha a ativação.'],
   ['Tenho mais de uma loja. Funciona?', 'Sim. Os planos Profissional e Premium permitem várias lojas, com estoque por loja e transferência entre elas.'],
 ];
+const LP_SEG_PAGES = [
+  ['mercadinho', '🛒', 'Mercadinhos', 'Caixa rápido, fiado e validade'], ['loja-de-roupas', '👗', 'Lojas de roupas', 'Crediário, trocas e comissão'],
+  ['farmacia', '💊', 'Farmácias', 'Lotes, validade e margem'], ['material-de-construcao', '🧱', 'Material de construção', 'Orçamentos que viram venda'],
+  ['padaria', '🥖', 'Padarias', 'Venda por quilo e encomendas'], ['pet-shop', '🐾', 'Pet shops', 'Cashback e clientes fiéis'],
+  ['loja-de-celulares', '📱', 'Lojas de celular', 'Serviços, peças e taxas'], ['conveniencia', '🥤', 'Conveniências', 'Caixa por turno sem diferença'],
+];
 const LP_DEMO = [['Café torrado 500g', 18.9], ['Arroz tipo 1 5kg', 27.5], ['Leite integral 1L', 5.29], ['Pão de forma', 8.49]];
 
 route('/', async () => {
@@ -48,7 +54,7 @@ route('/', async () => {
   const minPrice = plans.length ? Math.min(...plans.map((p) => Number(p.price_monthly))) : 0;
   mount($('#app'), html`<div class="lp">
   <nav class="lp-nav" id="lpnav"><a class="lp-logo" href="#/"><img src="${logo()}" alt="">${brandName()}</a>
-    <div class="lp-links" id="lplinks"><a href="#" data-go="recursos">Recursos</a><a href="#" data-go="integracoes">Integrações</a><a href="#" data-go="como">Como funciona</a><a href="#" data-go="planos">Planos</a><a href="#" data-go="faq">Dúvidas</a><a href="#/login" class="lp-login">Entrar</a><a href="#/cadastro" class="btn green">Testar grátis</a></div>
+    <div class="lp-links" id="lplinks"><a href="#" data-go="recursos">Recursos</a><a href="#" data-go="integracoes">Integrações</a><a href="#" data-go="como">Como funciona</a><a href="#" data-go="planos">Planos</a><a href="#" data-go="faq">Dúvidas</a><a href="/seja-revendedor">Seja revendedor</a><a href="#/login" class="lp-login">Entrar</a><button class="btn green" data-demo>Testar agora</button></div>
     <button class="iconbtn lp-burger" id="lpburger" aria-label="Menu">${icon('menu')}</button></nav>
 
   <header class="lp-hero"><div class="lp-blob b1"></div><div class="lp-blob b2"></div><div class="lp-blob b3"></div><div class="lp-grid"></div>
@@ -57,7 +63,8 @@ route('/', async () => {
         <span class="lp-pill"><span class="dot"></span> Sistema online para lojas físicas</span>
         <h1>O sistema que faz <span class="lp-rot" id="rot">o seu mercadinho</span> vender mais.</h1>
         <p>PDV, estoque, financeiro, relatórios e equipe em um só lugar. No computador, no tablet e no celular, a partir de <b>${fmt.money(minPrice)}/mês</b>.</p>
-        <div class="lp-cta"><a class="btn green lg lp-shine" href="#/cadastro">Começar teste grátis →</a><a class="btn lg lp-ghost" href="#" data-go="planos">Ver planos</a></div>
+        <div class="lp-cta"><button class="btn green lg lp-shine" data-demo>Testar agora, sem cadastro →</button><a class="btn lg lp-ghost" href="#/cadastro">Criar conta grátis</a></div>
+        <p class="lp-demo-note">Abre uma loja de demonstração pronta, com produtos e vendas de exemplo. Sem cadastro e sem cartão.</p>
         <div class="lp-checks"><span>✓ Sem instalação</span><span>✓ Funciona offline no caixa</span><span>✓ Pix, boleto e cartão</span></div>
       </div>
       <div class="lp-mock" id="mock"><div class="lp-mock-top"><i></i><i></i><i></i><span>PDV · Caixa aberto</span><b class="lp-live">● ao vivo</b></div>
@@ -76,6 +83,9 @@ route('/', async () => {
 
   <section class="lp-wrap lp-sec" id="recursos"><div class="lp-head reveal"><span class="lp-kicker">Recursos</span><h2>Tudo o que a sua loja precisa, sem planilha e sem caderno.</h2></div>
     <div class="lp-feats">${LP_FEATURES.map(([ic, t, d], i) => html`<div class="lp-feat reveal" style="transition-delay:${i * 70}ms"><div class="lp-ico">${icon(ic)}</div><h3>${t}</h3><p>${d}</p></div>`)}</div></section>
+
+  <section class="lp-wrap lp-sec" id="segmentos"><div class="lp-head reveal"><span class="lp-kicker">Para o seu tipo de loja</span><h2>Veja como o ARCA funciona no seu ramo</h2></div>
+    <div class="lp-segs">${LP_SEG_PAGES.map(([slug, ic, name, txt], i) => html`<a class="lp-seg reveal" style="transition-delay:${i * 50}ms" href="/para/${slug}"><span class="ic">${ic}</span><b>${name}</b><span class="small muted">${txt}</span><span class="go">Ver recursos →</span></a>`)}</div></section>
 
   ${apps.length ? html`<section class="lp-wrap lp-sec" id="integracoes"><div class="lp-integ">
     <div class="reveal"><span class="lp-kicker">Loja de aplicativos</span><h2 style="font-size:clamp(1.6rem,3vw,2.3rem)">Integre o ARCA com as ferramentas que você já usa.</h2>
@@ -103,10 +113,11 @@ route('/', async () => {
     <div class="lp-faq">${LP_FAQ.map(([q, a]) => html`<details class="reveal"><summary>${q}<span>+</span></summary><p>${a}</p></details>`)}</div></section>
 
   <section class="lp-wrap"><div class="lp-final reveal"><div><h2>Pronto para organizar sua loja?</h2><p>Comece hoje o teste grátis. Se gostar, continua; se não, não paga nada.</p></div>
-    <a class="btn lg lp-white" href="#/cadastro">Criar minha conta grátis →</a></div></section>
+    <div class="row"><button class="btn lg lp-white" data-demo>Testar agora</button><a class="btn lg lp-ghost" href="#/cadastro">Criar minha conta grátis →</a></div></div></section>
 
   <footer class="lp-foot lp-wrap"><div class="lp-logo"><img src="${logo()}" alt="">${brandName()}</div>
-    <div class="row"><a href="#/planos">Planos</a><a href="#/contato">Contato e suporte</a><a href="#/privacidade">Privacidade</a><a href="#/login">Entrar</a></div>
+    <div class="row">${LP_SEG_PAGES.map(([slug, , name]) => html`<a href="/para/${slug}">${name}</a>`)}</div>
+    <div class="row"><a href="#/planos">Planos</a><a href="/seja-revendedor">Seja revendedor</a><a href="#/contato">Contato e suporte</a><a href="#/privacidade">Privacidade</a><a href="#/login">Entrar</a></div>
     <span class="muted small">© ${new Date().getFullYear()} ${brandName()}</span></footer></div>`);
   landingFx(plans);
 });
@@ -266,10 +277,10 @@ route('/ativar-2fa', async () => {
 route('/contato', () => {
   mount($('#app'), html`${pubNav()}<section class="section" style="max-width:640px"><div class="card"><h1>Contato e suporte</h1>
     <form class="form" id="f"><label class="f c6">Nome *<input name="name" required></label><label class="f c6">E-mail *<input name="email" type="email" required></label>
-    <label class="f">Telefone / WhatsApp<input name="phone"></label><label class="f">Mensagem *<textarea name="message" rows="5" required></textarea></label><div><button class="btn green">Enviar</button></div></form></div></section>`);
+    <label class="f c6">Telefone / WhatsApp<input name="phone"></label><label class="f c6">Nome da loja<input name="company"></label><label class="f">Mensagem *<textarea name="message" rows="5" required></textarea></label><div><button class="btn green">Enviar</button></div></form></div></section>`);
   $('#f').onsubmit = (e) => guard(async () => {
     e.preventDefault(); const f = e.target.elements;
-    await POST('/public/contact', { name: f.name.value, email: f.email.value, phone: f.phone.value || undefined, message: f.message.value });
+    await POST('/public/contact', { name: f.name.value, email: f.email.value, phone: f.phone.value || undefined, company: f.company.value || undefined, message: f.message.value, page: '/#/contato' });
     toast('Mensagem enviada. Retornaremos em breve.', 'ok'); e.target.reset();
   });
 });

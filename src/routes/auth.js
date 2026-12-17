@@ -6,7 +6,7 @@ const sec = require('../lib/security');
 const { HttpError, parse } = require('../lib/http');
 const { audit } = require('../lib/audit');
 const { sendMail } = require('../lib/mailer');
-const { COOKIE, requireAuth } = require('../middleware/auth');
+const { COOKIE, IMP_COOKIE, requireAuth, demoPlan, readCookie } = require('../middleware/auth');
 
 const router = express.Router();
 const SESSION_HOURS = Number(process.env.SESSION_HOURS || 12);
@@ -108,7 +108,23 @@ router.post('/mfa', loginLimiter, async (req, res) => {
   res.json({ ok: true });
 });
 
+// Sai do modo suporte: encerra a sessao somente leitura e volta para a sessao do administrador
+router.post('/impersonation/end', async (req, res) => {
+  const t = readCookie(req, IMP_COOKIE);
+  if (t) {
+    const s = (await db.query('UPDATE user_sessions SET revoked_at=now() WHERE token_hash=$1 AND read_only AND revoked_at IS NULL RETURNING user_id, impersonator_id', [sec.sha256(t)])).rows[0];
+    if (s) await db.query(`INSERT INTO audit_logs (company_id, user_id, action, entity, entity_id, ip) SELECT u.company_id, $2, 'support.impersonation_ended', 'users', $3, $4 FROM users u WHERE u.id=$1`, [s.user_id, s.impersonator_id, String(s.user_id), req.ip]);
+  }
+  res.setHeader('Set-Cookie', `${IMP_COOKIE}=; HttpOnly; SameSite=Strict; Path=/; Max-Age=0`);
+  res.json({ ok: true });
+});
+
 router.post('/logout', async (req, res) => {
+  if (req.session?.readOnly) {
+    await db.query('UPDATE user_sessions SET revoked_at = now() WHERE id = $1', [req.session.id]);
+    res.setHeader('Set-Cookie', `${IMP_COOKIE}=; HttpOnly; SameSite=Strict; Path=/; Max-Age=0`);
+    return res.json({ ok: true, impersonation_ended: true });
+  }
   if (req.session) await db.query('UPDATE user_sessions SET revoked_at = now() WHERE id = $1', [req.session.id]);
   res.setHeader('Set-Cookie', `${COOKIE}=; HttpOnly; SameSite=Strict; Path=/; Max-Age=0`);
   res.json({ ok: true });
@@ -118,15 +134,20 @@ router.get('/me', requireAuth({ allowPasswordChange: true, allowMfaSetup: true }
   let company = null, reseller = null;
   if (req.user.company_id) {
     const r = await db.query(
-      `SELECT c.id, c.trade_name, c.status, s.status AS subscription_status, s.current_period_end, p.name AS plan, p.modules
+      `SELECT c.id, c.trade_name, c.status, c.is_demo, c.demo_expires_at, s.status AS subscription_status, s.current_period_end, p.name AS plan, p.modules
          FROM companies c LEFT JOIN subscriptions s ON s.company_id = c.id AND s.status NOT IN ('cancelled','ended')
          LEFT JOIN plans p ON p.id = s.plan_id WHERE c.id = $1`, [req.user.company_id]);
     company = r.rows[0];
+    if (company?.is_demo) { const d = await demoPlan(); Object.assign(company, { subscription_status: 'trial', current_period_end: company.demo_expires_at, plan: d.plan_name, modules: d.modules }); }
+  }
+  let impersonation = null;
+  if (req.session.readOnly && req.session.impersonatorId) {
+    impersonation = { by: (await db.query('SELECT name FROM users WHERE id=$1', [req.session.impersonatorId])).rows[0]?.name, read_only: true };
   }
   if (req.user.reseller_id) {
     reseller = (await db.query('SELECT id, full_name, code, white_label FROM resellers WHERE id=$1', [req.user.reseller_id])).rows[0];
   }
-  res.json({ user: publicUser(req.user), company, reseller });
+  res.json({ user: publicUser(req.user), company, reseller, impersonation });
 });
 
 router.post('/change-password', requireAuth({ allowPasswordChange: true, allowMfaSetup: true }), async (req, res) => {

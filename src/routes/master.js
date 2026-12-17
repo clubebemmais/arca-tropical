@@ -39,9 +39,9 @@ router.get('/dashboard', async (req, res) => {
   const to = req.query.to || billing.today();
   const one = async (sql, p = []) => (await db.query(sql, p)).rows[0];
   const counts = await one(`SELECT
-      (SELECT count(*) FROM companies) AS companies,
-      (SELECT count(*) FROM branches) AS branches,
-      (SELECT count(*) FROM companies WHERE status='active') AS active,
+      (SELECT count(*) FROM companies WHERE NOT is_demo) AS companies,
+      (SELECT count(*) FROM branches WHERE company_id NOT IN (SELECT id FROM companies WHERE is_demo)) AS branches,
+      (SELECT count(*) FROM companies WHERE status='active' AND NOT is_demo) AS active,
       (SELECT count(*) FROM companies WHERE status='pending') AS pending,
       (SELECT count(*) FROM companies WHERE status='overdue') AS overdue,
       (SELECT count(*) FROM companies WHERE status IN ('blocked','suspended')) AS blocked,
@@ -49,7 +49,7 @@ router.get('/dashboard', async (req, res) => {
       (SELECT count(*) FROM resellers) AS resellers,
       (SELECT count(*) FROM resellers WHERE status='active') AS resellers_active,
       (SELECT count(*) FROM resellers WHERE status='suspended') AS resellers_suspended,
-      (SELECT count(*) FROM users WHERE status <> 'deleted') AS users,
+      (SELECT count(*) FROM users WHERE status <> 'deleted' AND (company_id IS NULL OR company_id NOT IN (SELECT id FROM companies WHERE is_demo))) AS users,
       (SELECT count(*) FROM subscriptions WHERE status IN ('trial','active','expiring')) AS subs_current,
       (SELECT count(*) FROM subscriptions WHERE status='expiring') AS subs_expiring,
       (SELECT count(*) FROM subscriptions WHERE status IN ('overdue','suspended')) AS subs_expired`);
@@ -66,17 +66,17 @@ router.get('/dashboard', async (req, res) => {
   const delinquency = await one(`SELECT COALESCE(sum(amount),0) AS total FROM subscription_payments WHERE status='pending' AND due_date < CURRENT_DATE`);
   const churn = await one(`SELECT
       (SELECT count(*) FROM audit_logs WHERE action='company.cancelled' AND created_at >= now() - interval '30 days') AS cancelled_30,
-      (SELECT count(*) FROM companies WHERE created_at < now() - interval '30 days' AND status <> 'cancelled') AS base`);
+      (SELECT count(*) FROM companies WHERE created_at < now() - interval '30 days' AND status <> 'cancelled' AND NOT is_demo) AS base`);
   const growth = await one(`SELECT
-      (SELECT count(*) FROM companies WHERE created_at >= date_trunc('month', now())) AS this_month,
-      (SELECT count(*) FROM companies WHERE created_at >= date_trunc('month', now()) - interval '1 month' AND created_at < date_trunc('month', now())) AS last_month`);
+      (SELECT count(*) FROM companies WHERE created_at >= date_trunc('month', now()) AND NOT is_demo) AS this_month,
+      (SELECT count(*) FROM companies WHERE NOT is_demo AND created_at >= date_trunc('month', now()) - interval '1 month' AND created_at < date_trunc('month', now())) AS last_month`);
 
   const series = async (sql) => (await db.query(sql, [from, to])).rows;
   const charts = {
     revenue_by_month: await series(`SELECT to_char(date_trunc('month', paid_at),'YYYY-MM') AS month, sum(amount) AS total
         FROM subscription_payments WHERE status='confirmed' AND paid_at::date BETWEEN $1 AND $2 GROUP BY 1 ORDER BY 1`),
     new_companies: await series(`SELECT to_char(date_trunc('month', created_at),'YYYY-MM') AS month, count(*) AS total
-        FROM companies WHERE created_at::date BETWEEN $1 AND $2 GROUP BY 1 ORDER BY 1`),
+        FROM companies WHERE NOT is_demo AND created_at::date BETWEEN $1 AND $2 GROUP BY 1 ORDER BY 1`),
     cancellations: await series(`SELECT to_char(date_trunc('month', created_at),'YYYY-MM') AS month, count(*) AS total
         FROM audit_logs WHERE action='company.cancelled' AND created_at::date BETWEEN $1 AND $2 GROUP BY 1 ORDER BY 1`),
     subscribers: await series(`SELECT to_char(m,'YYYY-MM') AS month,
@@ -100,7 +100,7 @@ router.get('/dashboard', async (req, res) => {
       (SELECT finished_at FROM backups WHERE kind <> 'company' AND status='verified' ORDER BY id DESC LIMIT 1) AS backup_at,
       (SELECT count(*) FROM companies WHERE status='pending') AS companies_pending`);
   const recent = (await db.query(`SELECT a.action, a.created_at, u.name AS user_name, c.trade_name AS company FROM audit_logs a
-      LEFT JOIN users u ON u.id=a.user_id LEFT JOIN companies c ON c.id=a.company_id ORDER BY a.id DESC LIMIT 10`)).rows;
+      LEFT JOIN users u ON u.id=a.user_id LEFT JOIN companies c ON c.id=a.company_id WHERE NOT COALESCE(c.is_demo, false) AND a.action <> 'demo.created' ORDER BY a.id DESC LIMIT 10`)).rows;
   const mrr = round2(mrrRow.mrr);
   res.json({
     counts, revenue, mrr, arr: round2(mrr * 12), commissions: comm, delinquency: delinquency.total,
@@ -120,7 +120,7 @@ router.get('/companies', async (req, res) => {
        LEFT JOIN subscriptions s ON s.company_id = c.id AND s.status NOT IN ('cancelled','ended')
        LEFT JOIN plans p ON p.id = s.plan_id
        LEFT JOIN resellers r ON r.id = c.reseller_id
-      WHERE ($1::text IS NULL OR c.status = $1)
+      WHERE ($1::text IS NULL OR c.status = $1) AND NOT c.is_demo
         AND ($2::text IS NULL OR c.trade_name ILIKE '%'||$2||'%' OR c.legal_name ILIKE '%'||$2||'%' OR c.cnpj ILIKE '%'||$2||'%')
         AND ($3::bigint IS NULL OR c.reseller_id = $3)
       ORDER BY c.created_at DESC LIMIT 500`,
@@ -619,8 +619,10 @@ router.get('/settings', async (_req, res) => {
   res.json(Object.fromEntries(rows.map((r) => [r.key, r.value])));
 });
 router.put('/settings/:key', async (req, res) => {
-  if (!['subscription', 'backup_retention'].includes(req.params.key)) throw new HttpError(400, 'Chave não editável');
-  const value = parse(z.record(z.string(), z.any()), req.body);
+  if (!['subscription', 'backup_retention', 'site'].includes(req.params.key)) throw new HttpError(400, 'Chave não editável');
+  const value = req.params.key === 'site'
+    ? parse(z.object({ sales_whatsapp: z.string().trim().max(30).optional(), sales_email: z.string().email().optional().or(z.literal('')), demo_hours: z.coerce.number().int().min(1).max(168).optional() }), req.body)
+    : parse(z.record(z.string(), z.any()), req.body);
   await db.query(`INSERT INTO system_settings (key, value) VALUES ($1,$2) ON CONFLICT (key) DO UPDATE SET value=$2, updated_at=now()`, [req.params.key, JSON.stringify(value)]);
   await audit({ req, action: 'settings.updated', entity: 'system_settings', entityId: req.params.key, data: value });
   res.json({ ok: true });
@@ -666,5 +668,7 @@ router.post('/backups/:id/restore-company', async (req, res) => {
   await audit({ req, action: 'backup.company_restored', entity: 'backups', entityId: req.params.id, data: r });
   res.json(r);
 });
+
+require('./master-growth')(router);
 
 module.exports = router;
