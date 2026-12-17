@@ -1,0 +1,73 @@
+services:
+  db:
+    image: postgres:15
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: arca
+      POSTGRES_USER: arca
+      POSTGRES_PASSWORD: ${DB_PASSWORD}
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U arca -d arca"]
+      interval: 10s
+      retries: 10
+
+  app:
+    image: node:22-bookworm
+    restart: unless-stopped
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      NODE_ENV: production
+      PORT: "3000"
+      APP_URL: https://arcasistemas.online
+      TRUST_PROXY: "true"
+      DATABASE_URL: postgres://arca:${DB_PASSWORD}@db:5432/arca
+      APP_ENCRYPTION_KEY: ${APP_ENCRYPTION_KEY}
+      BACKUP_ENCRYPTION_KEY: ${BACKUP_ENCRYPTION_KEY}
+      BACKUP_DIR: /backups
+      ADMIN_EMAIL: danilo.cneves89@gmail.com
+      ADMIN_INITIAL_PASSWORD: ${ADMIN_INITIAL_PASSWORD}
+    volumes:
+      - backups:/backups
+    # A cada reinício baixa a versão mais recente do GitHub (atualização = reiniciar o projeto)
+    command:
+      - sh
+      - -c
+      - |
+        set -e
+        apt-get update -qq && apt-get install -y -qq --no-install-recommends postgresql-client >/dev/null
+        rm -rf /srv/arca && git clone --depth 1 https://github.com/clubebemmais/arca-tropical /srv/arca
+        cd /srv/arca && npm ci --omit=dev --no-audit --no-fund
+        chown -R node:node /srv/arca /backups
+        exec setpriv --reuid=node --regid=node --init-groups node src/server.js
+    healthcheck:
+      test: ["CMD", "curl", "-fs", "http://localhost:3000/api/health"]
+      interval: 30s
+      start_period: 180s
+
+  caddy:
+    image: caddy:2-alpine
+    restart: unless-stopped
+    depends_on:
+      - app
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - caddy_data:/data
+      - caddy_config:/config
+    command:
+      - sh
+      - -c
+      - |
+        printf 'arcasistemas.online, www.arcasistemas.online {\n  encode gzip\n  reverse_proxy app:3000\n}\n' > /etc/caddy/Caddyfile
+        exec caddy run --config /etc/caddy/Caddyfile --adapter caddyfile
+
+volumes:
+  pgdata:
+  backups:
+  caddy_data:
+  caddy_config:
