@@ -28,8 +28,8 @@
     try {
       await post('/public/demo', {});
       try { App.state.me = null; } catch { /* fora do aplicativo */ }
-      location.href = '/#/loja';
-      if (inApp() && window.renderRoute) window.renderRoute();
+      if (inApp() && location.hash === '#/loja' && window.renderRoute) window.renderRoute();
+      else location.href = '/#/loja';
     } catch (err) { say(err.message, 'err'); b.disabled = false; b.innerHTML = label; }
   });
 

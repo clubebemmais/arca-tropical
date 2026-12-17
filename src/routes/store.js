@@ -873,17 +873,31 @@ async function sendReport(res, format, name, columns, rows) {
 }
 const range = (q) => [q.from || '1970-01-01', q.to || '2999-12-31'];
 const REPORTS = {
+  methods: { perm: 'reports.view', cols: [['method', 'Forma de pagamento'], ['count', 'Vendas'], ['total', 'Total recebido'], ['fees', 'Taxas'], ['net', 'Líquido']],
+    sql: `SELECT CASE p.method WHEN 'cash' THEN 'Dinheiro' WHEN 'pix' THEN 'Pix' WHEN 'debit' THEN 'Débito' WHEN 'credit' THEN 'Crédito' WHEN 'transfer' THEN 'Transferência'
+        WHEN 'store_credit' THEN 'Credário' WHEN 'balance' THEN 'Saldo do cliente' ELSE p.method END AS method, p.method AS code,
+      count(DISTINCT p.sale_id) AS count, sum(p.amount) AS total, sum(p.fee) AS fees, sum(p.amount - p.fee) AS net
+      FROM payments p JOIN sales s ON s.id=p.sale_id WHERE s.company_id=$1 AND s.status='completed' AND s.created_at::date BETWEEN $2 AND $3 GROUP BY p.method ORDER BY total DESC` },
+  hours: { perm: 'reports.view', cols: [['weekday_name', 'Dia da semana'], ['hour', 'Hora'], ['count', 'Vendas'], ['total', 'Faturamento']],
+    sql: `SELECT extract(isodow from created_at)::int AS weekday, (ARRAY['Segunda','Terça','Quarta','Quinta','Sexta','Sábado','Domingo'])[extract(isodow from created_at)::int] AS weekday_name,
+      extract(hour from created_at)::int AS hour, count(*) AS count, sum(total) AS total
+      FROM sales WHERE company_id=$1 AND status='completed' AND created_at::date BETWEEN $2 AND $3 GROUP BY 1,2,3 ORDER BY 1,3` },
+  categories: { perm: 'reports.view', cols: [['name', 'Categoria'], ['qty', 'Quantidade'], ['total', 'Faturamento'], ['profit', 'Lucro bruto'], ['margin', 'Margem %']],
+    sql: `SELECT COALESCE(c.name, CASE WHEN si.product_id IS NULL THEN 'Itens avulsos' ELSE 'Sem categoria' END) AS name, sum(si.quantity) AS qty, sum(si.total) AS total,
+      sum(si.total - si.unit_cost*si.quantity) AS profit, round(CASE WHEN sum(si.total)>0 THEN sum(si.total - si.unit_cost*si.quantity)/sum(si.total)*100 ELSE 0 END,2) AS margin
+      FROM sale_items si JOIN sales s ON s.id=si.sale_id LEFT JOIN products p ON p.id=si.product_id LEFT JOIN categories c ON c.id=p.category_id
+      WHERE s.company_id=$1 AND s.status='completed' AND s.created_at::date BETWEEN $2 AND $3 GROUP BY 1 ORDER BY total DESC` },
   sales: { perm: 'sales.view', cols: [['day', 'Data'], ['count', 'Vendas'], ['gross', 'Bruto'], ['discount', 'Descontos'], ['total', 'Líquido'], ['fees', 'Taxas cartão/Pix'], ['profit', 'Lucro (após taxas)']],
     sql: `SELECT to_char(created_at::date,'YYYY-MM-DD') AS day, count(*) AS count, sum(subtotal) AS gross, sum(discount) AS discount, sum(total) AS total, sum(fee_total) AS fees, sum(total-cost_total-fee_total) AS profit
       FROM sales WHERE company_id=$1 AND status='completed' AND created_at::date BETWEEN $2 AND $3 GROUP BY 1 ORDER BY 1` },
-  products: { perm: 'reports.view', cols: [['name', 'Produto'], ['qty', 'Quantidade'], ['total', 'Faturamento'], ['profit', 'Lucro bruto'], ['margin', 'Margem %']],
-    sql: `SELECT COALESCE(p.name, 'Avulso: ' || si.description) AS name, sum(si.quantity) AS qty, sum(si.total) AS total, sum(si.total - si.unit_cost*si.quantity) AS profit,
+  products: { perm: 'reports.view', cols: [['name', 'Produto'], ['category', 'Categoria'], ['qty', 'Quantidade'], ['total', 'Faturamento'], ['profit', 'Lucro bruto'], ['margin', 'Margem %']],
+    sql: `SELECT COALESCE(p.name, 'Avulso: ' || si.description) AS name, max(cat.name) AS category, sum(si.quantity) AS qty, sum(si.total) AS total, sum(si.total - si.unit_cost*si.quantity) AS profit,
       round(CASE WHEN sum(si.total)>0 THEN sum(si.total - si.unit_cost*si.quantity)/sum(si.total)*100 ELSE 0 END,2) AS margin
-      FROM sale_items si JOIN sales s ON s.id=si.sale_id LEFT JOIN products p ON p.id=si.product_id
+      FROM sale_items si JOIN sales s ON s.id=si.sale_id LEFT JOIN products p ON p.id=si.product_id LEFT JOIN categories cat ON cat.id=p.category_id
       WHERE s.company_id=$1 AND s.status='completed' AND s.created_at::date BETWEEN $2 AND $3 GROUP BY 1 ORDER BY total DESC` },
-  stock: { perm: 'stock.view', cols: [['name', 'Produto'], ['quantity', 'Estoque'], ['min_stock', 'Mínimo'], ['cost_value', 'Valor (custo)'], ['price_value', 'Valor (venda)']],
-    sql: `SELECT p.name, COALESCE(sum(s.quantity),0) AS quantity, p.min_stock, round(COALESCE(sum(s.quantity),0)*p.cost,2) AS cost_value, round(COALESCE(sum(s.quantity),0)*p.price,2) AS price_value
-      FROM products p LEFT JOIN stock s ON s.product_id=p.id WHERE p.company_id=$1 AND p.active AND $2::text IS NOT NULL AND $3::text IS NOT NULL GROUP BY p.id ORDER BY p.name` },
+  stock: { perm: 'stock.view', cols: [['name', 'Produto'], ['category', 'Categoria'], ['quantity', 'Estoque'], ['min_stock', 'Mínimo'], ['cost_value', 'Valor (custo)'], ['price_value', 'Valor (venda)']],
+    sql: `SELECT p.name, max(cat.name) AS category, COALESCE(sum(s.quantity),0) AS quantity, p.min_stock, round(COALESCE(sum(s.quantity),0)*p.cost,2) AS cost_value, round(COALESCE(sum(s.quantity),0)*p.price,2) AS price_value
+      FROM products p LEFT JOIN stock s ON s.product_id=p.id LEFT JOIN categories cat ON cat.id=p.category_id WHERE p.company_id=$1 AND p.active AND $2::text IS NOT NULL AND $3::text IS NOT NULL GROUP BY p.id ORDER BY p.name` },
   sellers: { perm: 'reports.view', cols: [['name', 'Vendedor'], ['count', 'Vendas'], ['total', 'Total'], ['ticket', 'Ticket médio']],
     sql: `SELECT COALESCE(u.name,'—') AS name, count(*) AS count, sum(s.total) AS total, round(avg(s.total),2) AS ticket FROM sales s LEFT JOIN users u ON u.id=s.seller_id
       WHERE s.company_id=$1 AND s.status='completed' AND s.created_at::date BETWEEN $2 AND $3 GROUP BY u.name ORDER BY total DESC` },

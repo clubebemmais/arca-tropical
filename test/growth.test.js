@@ -183,3 +183,26 @@ test('fiscal: checklist e dados da empresa', async () => {
   assert.equal(g.company.state, 'SP');
   assert.ok(g.checks.find((c) => c.label.startsWith('CNPJ')).ok);
 });
+
+test('relatórios: formas de pagamento, horários de pico e categorias', async () => {
+  const s = await h.createStore(admin, { plan: 'PREMIUM' });
+  const cat = (await api(s.token, 'POST', '/api/store/categories', { name: 'Bebidas' })).data;
+  const p = (await api(s.token, 'POST', '/api/store/products', { name: 'Suco', price: 10, cost: 4, initial_stock: 50, category_id: cat.id })).data;
+  await api(s.token, 'PUT', '/api/store/settings', { fees: { debit: 2 } });
+  await api(s.token, 'POST', '/api/store/cash/open', {});
+  await sale(s.token, { items: [{ product_id: p.id, quantity: 3 }], payments: [{ method: 'debit', amount: 30 }] });
+  await sale(s.token, { items: [{ product_id: p.id, quantity: 1 }, { description: 'Gelo', unit_price: 5, quantity: 1 }], payments: [{ method: 'pix', amount: 15 }] });
+  const m = (await api(s.token, 'GET', '/api/store/reports/methods')).data;
+  const deb = m.rows.find((r) => r.code === 'debit');
+  assert.equal(deb.method, 'Débito'); assert.equal(deb.total, 30); assert.equal(deb.fees, 0.6); assert.equal(deb.net, 29.4);
+  const hr = (await api(s.token, 'GET', '/api/store/reports/hours')).data;
+  assert.equal(hr.rows.reduce((t, r) => t + r.count, 0), 2);
+  assert.ok(hr.rows[0].weekday >= 1 && hr.rows[0].weekday <= 7 && hr.rows[0].weekday_name);
+  const c = (await api(s.token, 'GET', '/api/store/reports/categories')).data;
+  assert.equal(c.rows.find((r) => r.name === 'Bebidas').total, 40);
+  assert.equal(c.rows.find((r) => r.name === 'Itens avulsos').total, 5);
+  const xl = await fetch(h.base() + '/api/store/reports/methods?format=xlsx', { headers: { Authorization: 'Bearer ' + s.token } });
+  assert.match(xl.headers.get('content-type'), /spreadsheet/);
+  const st = await h.createStore(admin, { plan: 'START' });
+  assert.equal((await api(st.token, 'GET', '/api/store/reports/hours')).status, 403, 'plano sem relatórios avançados');
+});

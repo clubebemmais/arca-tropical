@@ -11,6 +11,7 @@ const trend = (p, label) => (p == null ? html`<span class="tr">sem base de compa
 route('/loja', async () => {
   const page = layout('Dashboard da loja');
   const d = await GET('/store/dashboard');
+  if (currentRoute().path !== '/loja' || !document.body.contains(page)) return; // usuario ja saiu da tela
   const s = d.sales, me = App.state.me;
   const hour = new Date().getHours();
   const hello = hour < 12 ? 'Bom dia' : hour < 18 ? 'Boa tarde' : 'Boa noite';
@@ -357,27 +358,7 @@ route('/loja/financeiro', async () => {
 }, { ...S, can: () => hasModule('finance') && can('finance.view') });
 
 // ---------------- RELATORIOS ----------------
-const REPORTS = [['sales', 'Vendas', 'sales.view'], ['products', 'Produtos / lucratividade', 'reports.view'], ['stock', 'Estoque', 'stock.view'], ['finance', 'Financeiro', 'finance.view', 'finance'], ['customers', 'Clientes', 'reports.view'],
-  ['suppliers', 'Fornecedores', 'reports.view', 'suppliers'], ['cash', 'Caixa', 'finance.view'], ['sellers', 'Comissões / vendedores', 'reports.view']];
-route('/loja/relatorios', async (q) => {
-  const page = layout('Relatórios');
-  const avail = REPORTS.filter(([k, , p, mod]) => can(p) && (k === 'sales' || hasModule('reports')) && (!mod || hasModule(mod)));
-  const cur = q.r && avail.find((a) => a[0] === q.r) ? q.r : avail[0]?.[0];
-  const from = q.from || daysAgo(30), to = q.to || today();
-  if (!cur) return mount(page, html`<div class="card empty">Nenhum relatório disponível para o seu perfil.</div>`);
-  mount(page, html`${!hasModule('reports') ? html`<div class="banner warn">Seu plano inclui apenas o relatório de vendas. Faça upgrade para liberar os demais relatórios.</div>` : ''}
-    <div class="card"><div class="toolbar"><select id="r">${avail.map(([k, l]) => html`<option value="${k}" ${k === cur ? raw('selected') : ''}>${l}</option>`)}</select>
-    <input type="date" id="from" value="${from}"><input type="date" id="to" value="${to}"><button class="btn ghost" id="ap">Gerar</button><div class="grow"></div>
-    <button class="btn ghost" id="xl">${icon('download')} Excel</button><button class="btn ghost" data-print>PDF / Imprimir</button></div><div id="out" class="printable"></div></div>`);
-  const d = await GET(`/store/reports/${cur}` + qs({ from, to }));
-  const out = $('#out');
-  mount(out, html`<h3>Relatório: ${avail.find((a) => a[0] === cur)[1]} · ${fmt.date(from)} a ${fmt.date(to)}</h3><div id="tb"></div>`);
-  const money = /total|gross|discount|profit|value|amount|expected|closing|difference|ticket|open_balance/;
-  dataTable($('#tb', out), { rows: d.rows, columns: d.columns.map((c) => ({ key: c.key, label: c.header, num: typeof d.rows[0]?.[c.key] === 'number', fmt: money.test(c.key) ? fmt.money : c.key === 'margin' ? fmt.pct : undefined })) });
-  $('#ap').onclick = () => go('/loja/relatorios' + qs({ r: $('#r').value, from: $('#from').value, to: $('#to').value }));
-  $('#r').onchange = $('#ap').onclick;
-  $('#xl').onclick = () => download(`/store/reports/${cur}` + qs({ from, to, format: 'xlsx' }));
-}, S);
+// (Relatórios: ver reports.js)
 
 // ---------------- FUNCIONARIOS ----------------
 route('/loja/funcionarios', async () => {
