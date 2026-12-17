@@ -56,7 +56,7 @@ async function createDemo({ ip, hours = 24 }) {
 
     // vendas dos ultimos 14 dias (um caixa fechado por dia) + caixa de hoje aberto
     for (let day = 13; day >= 0; day--) {
-      const base = new Date(); base.setDate(base.getDate() - day); base.setHours(8, 0, 0, 0);
+      const base = new Date(); base.setUTCDate(base.getUTCDate() - day); base.setUTCHours(11, 0, 0, 0); // 8h em Brasilia (UTC-3)
       const cr = (await c.query(`INSERT INTO cash_registers (company_id, branch_id, opened_by, opening_amount, status, opened_at) VALUES ($1,$2,$3,100,'open',$4) RETURNING id`,
         [cid, branch, user, base])).rows[0].id;
       let cashIn = 0;
