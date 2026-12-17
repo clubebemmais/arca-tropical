@@ -10,7 +10,9 @@ WORKDIR /app
 COPY package*.json ./
 RUN npm ci --omit=dev
 COPY . .
-ENV NODE_ENV=production
+ENV NODE_ENV=production BACKUP_DIR=/backups PG_BIN=/usr/lib/postgresql/16/bin TRUST_PROXY=true
+RUN mkdir -p /backups && chown node:node /backups
+VOLUME /backups
 USER node
 EXPOSE 3000
 HEALTHCHECK --interval=30s --timeout=5s CMD curl -fs http://localhost:3000/api/health || exit 1
