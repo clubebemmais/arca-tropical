@@ -20,6 +20,11 @@ async function tick(now = new Date()) {
       const s = await billing.runDailyJob(day);
       console.log('[agendador] rotina diária', s);
     }
+    const localHour = Number(new Intl.DateTimeFormat('en-US', { hour: 'numeric', hourCycle: 'h23', timeZone: process.env.APP_TIMEZONE || 'America/Sao_Paulo' }).format(now));
+    if (localHour >= Number(process.env.STORE_ALERTS_HOUR || 7) && !(await alreadyRan('sched_store_alerts', day))) {
+      const a = await require('./storeAlerts').runAll(day);
+      console.log('[agendador] avisos das lojas', a);
+    }
     if (now.getHours() >= hour && !(await alreadyRan('sched_backup_daily', day))) {
       await backup.fullBackup('daily');
       if (now.getDay() === 0 && !(await alreadyRan('sched_backup_weekly', day))) await backup.fullBackup('weekly');

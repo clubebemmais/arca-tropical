@@ -28,11 +28,11 @@ const STATUS = {
   available: ['Disponível', 'green'], paid: ['Pago', 'green'], reversed: ['Revertida', 'gray'], requested: ['Solicitado', 'amber'], approved: ['Aprovado', 'green'], rejected: ['Recusado', 'red'],
   completed: ['Concluída', 'green'], returned: ['Devolvida', 'gray'], open: ['Aberto', 'amber'], closed: ['Fechado', 'gray'], received: ['Recebido', 'green'],
   requested: ['Solicitado', 'amber'], in_progress: ['Em andamento', ''], declined: ['Recusado', 'red'],
-  ordered: ['Pedido', 'amber'], quote: ['Cotação', 'gray'], verified: ['Verificado', 'green'], running: ['Em execução', 'amber'], deleted: ['Excluído', 'gray'],
+  converted: ['Convertido', 'green'], ordered: ['Pedido', 'amber'], quote: ['Cotação', 'gray'], verified: ['Verificado', 'green'], running: ['Em execução', 'amber'], deleted: ['Excluído', 'gray'],
 };
 const badge = (s) => { const [t, c] = STATUS[s] || [s, '']; return html`<span class="badge ${c}">${t}</span>`; };
 const ROLE_NAMES = { admin: 'Administrador', reseller: 'Revendedor', owner: 'Proprietário', manager: 'Gerente', cashier: 'Operador de caixa', stockist: 'Estoquista', finance: 'Financeiro', seller: 'Vendedor' };
-const PAY_NAMES = { cash: 'Dinheiro', pix: 'Pix', debit: 'Débito', credit: 'Crédito', transfer: 'Transferência', store_credit: 'Credário' };
+const PAY_NAMES = { cash: 'Dinheiro', pix: 'Pix', debit: 'Débito', credit: 'Crédito', transfer: 'Transferência', store_credit: 'Credário', balance: 'Saldo do cliente' };
 const PERM_NAMES = { 'sales.view': 'Visualizar vendas', 'sales.create': 'Realizar vendas', 'sales.discount': 'Aplicar descontos', 'sales.cancel': 'Cancelar vendas', 'finance.view': 'Consultar financeiro', 'products.edit': 'Alterar produtos', 'stock.view': 'Consultar estoque', 'staff.manage': 'Gerenciar funcionários', 'reports.view': 'Visualizar relatórios' };
 const CYCLES = { monthly: 'Mensal', quarterly: 'Trimestral', semiannual: 'Semestral', annual: 'Anual' };
 const today = () => new Date().toISOString().slice(0, 10);
@@ -201,7 +201,8 @@ const ICONS = {
   bag: 'M6 2 3 6v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2V6l-3-4zM3 6h18', money: 'M12 1v22M17 5H9.5a3.5 3.5 0 0 0 0 7h5a3.5 3.5 0 0 1 0 7H6',
   file: 'M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8zM14 2v6h6M8 13h8M8 17h8', star: 'M12 2l3 7 7 .6-5.3 4.6 1.6 7.1L12 17.8 5.7 21.3l1.6-7.1L2 9.6 9 9z',
   link: 'M10 13a5 5 0 0 0 7.5.5l3-3a5 5 0 0 0-7-7l-1.7 1.7M14 11a5 5 0 0 0-7.5-.5l-3 3a5 5 0 0 0 7 7l1.7-1.7', trophy: 'M8 21h8M12 17v4M7 4h10v5a5 5 0 0 1-10 0zM17 5h3v2a3 3 0 0 1-3 3M7 5H4v2a3 3 0 0 0 3 3',
-  apps: 'M4 4h6v6H4zM14 4h6v6h-6zM4 14h6v6H4zM17 14v6M14 17h6',
+  apps: 'M4 4h6v6H4zM14 4h6v6h-6zM4 14h6v6H4zM17 14v6M14 17h6', target: 'M12 22a10 10 0 1 0 0-20 10 10 0 0 0 0 20zM12 18a6 6 0 1 0 0-12 6 6 0 0 0 0 12zM12 14a2 2 0 1 0 0-4 2 2 0 0 0 0 4z',
+  tag: 'M20.6 13.4l-7.2 7.2a2 2 0 0 1-2.8 0L2 12V2h10l8.6 8.6a2 2 0 0 1 0 2.8zM7 7h.01', clipboard: 'M9 2h6v4H9zM16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2M8 12h8M8 16h5',
   menu: 'M3 6h18M3 12h18M3 18h18', x: 'M18 6 6 18M6 6l12 12', logout: 'M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4M16 17l5-5-5-5M21 12H9', plus: 'M12 5v14M5 12h14',
   download: 'M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4M7 10l5 5 5-5M12 15V3', upload: 'M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4M17 8l-5-5-5 5M12 3v12', bell: 'M18 8a6 6 0 0 0-12 0c0 7-3 9-3 9h18s-3-2-3-9M13.7 21a2 2 0 0 1-3.4 0',
 };
@@ -259,10 +260,10 @@ function menuFor(me) {
   ];
   return [
     ['/loja', 'Dashboard', 'home'], can('sales.create') && ['/loja/pdv', 'PDV – Frente de caixa', 'cart'], ['/loja/produtos', 'Produtos', 'box'],
-    can('stock.view') && ['/loja/estoque', 'Estoque', 'boxes'], can('sales.view') && ['/loja/vendas', 'Vendas', 'receipt'], ['/loja/clientes', 'Clientes', 'users'],
+    can('stock.view') && ['/loja/estoque', 'Estoque', 'boxes'], can('sales.view') && ['/loja/vendas', 'Vendas', 'receipt'], can('sales.create') && ['/loja/orcamentos', 'Orçamentos', 'clipboard'], ['/loja/clientes', 'Clientes', 'users'], ['/loja/metas', 'Metas e comissões', 'target'],
     hasModule('suppliers') && ['/loja/fornecedores', 'Fornecedores', 'truck'], hasModule('purchases') && ['/loja/compras', 'Compras', 'bag'],
     hasModule('finance') && can('finance.view') && ['/loja/financeiro', 'Financeiro', 'money'], ['/loja/relatorios', 'Relatórios', 'chart'],
-    can('staff.manage') && ['/loja/funcionarios', 'Funcionários', 'user'], ['/loja/aplicativos', 'Loja de aplicativos', 'apps'], ['/loja/configuracoes', 'Configurações', 'gear'],
+    can('staff.manage') && ['/loja/funcionarios', 'Funcionários', 'user'], ['owner', 'manager', 'finance'].includes(me.user.role) && ['/loja/fiscal', 'Nota fiscal', 'file'], ['/loja/aplicativos', 'Loja de aplicativos', 'apps'], ['/loja/configuracoes', 'Configurações', 'gear'],
     me.user.role === 'owner' && ['/loja/assinatura', 'Minha assinatura', 'card'],
   ].filter(Boolean);
 }

@@ -48,8 +48,11 @@ function beep(ok = true) {
   } catch { /* sem audio */ }
 }
 
-route('/loja/pdv', async () => {
-  const page = layout('PDV – Frente de caixa');
+route('/loja/pdv', async (rq) => {
+  const quoteMode = rq.orcamento === '1';
+  const page = layout(quoteMode ? 'Novo orçamento' : 'PDV – Frente de caixa');
+  await Store.settings().catch(() => null);
+  const mpOn = Boolean(Store.cache?.mp_configured);
   $('.content').classList.add('pdv-content');
   PDV.badge(); PDV.sync();
   let products = [];
@@ -60,6 +63,11 @@ route('/loja/pdv', async () => {
   try { cash = await GET('/store/cash/current'); customers = await GET('/store/customers'); staff = can('staff.manage') ? await GET('/store/staff') : []; } catch (e) { if (!e.network) throw e; }
   const cats = [...new Set(products.map((p) => p.category).filter(Boolean))].sort();
   const cart = []; let pays = []; let discount = 0; let cat = ''; let term = ''; let customerId = ''; let sellerId = ''; let lastAdded = null;
+  let quoteId = null;
+  // orcamento a converter (vindo da tela de Orcamentos)
+  const toLoad = (() => { try { return JSON.parse(localStorage.getItem('arca_pdv_load') || 'null'); } catch { return null; } })();
+  localStorage.removeItem('arca_pdv_load');
+  const custBal = () => Number(customers.find((c) => String(c.id) === String(customerId))?.balance || 0);
   const money2 = (v) => Math.round(v * 100) / 100;
   const totals = () => {
     const sub = money2(cart.reduce((t, i) => t + i.price * i.quantity, 0));
@@ -74,7 +82,8 @@ route('/loja/pdv', async () => {
   const errQ = PDV.queue().filter((x) => x.state === 'error');
   mount(page, html`${!writable() ? html`<div class="banner err">Assinatura inativa: o PDV está bloqueado (modo somente leitura).</div>` : ''}
     ${errQ.length ? html`<div class="banner err">${errQ.length} venda(s) da fila offline foram recusadas pelo servidor: ${errQ.map((x) => html`<div class="small">• ${fmt.dt(x.at)} – ${fmt.money(x.total)}: ${x.error} <button class="btn sm ghost" data-drop="${x.payload.client_uuid}">Descartar</button></div>`)}</div>` : ''}
-    <div class="pos-bar">
+    ${quoteMode ? html`<div class="banner ok">Modo orçamento: monte os itens e toque em <b>Salvar orçamento</b>. O estoque e o caixa não são alterados.</div>` : ''}
+  <div class="pos-bar">
       <div class="pos-status">${cash?.open ? html`<span class="cash-pill on"><span class="dot"></span>Caixa #${cash.register.id} aberto</span><span class="muted small">desde ${fmt.dt(cash.register.opened_at)} · dinheiro na gaveta <b>${fmt.money(cash.expected_cash)}</b></span>`
         : cash ? html`<span class="cash-pill off"><span class="dot"></span>Caixa fechado</span>` : html`<span class="cash-pill off"><span class="dot"></span>Offline</span>`}</div>
       <div class="pos-clock" id="clock"></div>
@@ -88,17 +97,17 @@ route('/loja/pdv', async () => {
           <button class="btn ghost pos-free" id="free" title="Vender produto não cadastrado com valor livre" ${!writable() ? raw('disabled') : ''}>✍️ Item avulso <kbd>F6</kbd></button></div>
         <div class="pos-cats" id="cats"><button data-c="" class="on">Todos</button>${cats.map((c) => html`<button data-c="${c}">${c}</button>`)}</div>
         <div class="pos-tiles" id="tiles"></div>
-        <div class="pos-cart-h"><h3>Carrinho <span class="badge" id="cnt">0</span></h3><div class="row"><button class="btn ghost sm" id="disc">% Desconto <kbd>F4</kbd></button><button class="btn ghost sm" id="clear">Limpar <kbd>F8</kbd></button></div></div>
+        <div class="pos-cart-h"><h3>Carrinho <span class="badge" id="cnt">0</span></h3><div class="row"><button class="btn ghost sm" id="quote" title="Salvar o carrinho como orçamento">📝 Orçamento <kbd>F9</kbd></button><button class="btn ghost sm" id="disc">% Desconto <kbd>F4</kbd></button><button class="btn ghost sm" id="clear">Limpar <kbd>F8</kbd></button></div></div>
         <div class="pos-cart" id="cart"></div>
       </section>
       <aside class="pos-right">
         <div class="pos-total"><div class="lbl">Total a pagar</div><div class="val" id="tot">R$ 0,00</div><div class="sub" id="totsub"></div></div>
-        <div class="pos-who"><label>👤 Cliente<select id="cust"><option value="">Consumidor final</option>${customers.filter((c) => c.active).map((c) => html`<option value="${c.id}">${c.name}${c.document ? ` · ${c.document}` : ''}</option>`)}</select></label>
+        <div class="pos-who"><label>👤 Cliente <span class="cbal" id="cbal"></span><select id="cust"><option value="">Consumidor final</option>${customers.filter((c) => c.active).map((c) => html`<option value="${c.id}">${c.name}${c.document ? ` · ${c.document}` : ''}</option>`)}</select></label>
           <label>🧑‍💼 Vendedor<select id="seller"><option value="">${App.state.me.user.name}</option>${staff.filter((s2) => s2.id !== App.state.me.user.id && s2.status === 'active').map((s2) => html`<option value="${s2.id}">${s2.name}</option>`)}</select></label></div>
         <div class="pos-methods" id="methods">${Object.entries(PAY_NAMES).map(([m, l]) => html`<button data-m="${m}"><span>${PAY_ICONS[m]}</span>${l}</button>`)}</div>
         <div class="pos-pays" id="pays"></div>
         <div class="pos-change" id="chg"></div>
-        <button class="pos-finish" id="fin" disabled>Finalizar venda <kbd>F2</kbd></button>
+        ${quoteMode ? html`<button class="pos-finish" id="qsave">📝 Salvar orçamento</button>` : html`<button class="pos-finish" id="fin" disabled>Finalizar venda <kbd>F2</kbd></button>`}
       </aside>
     </div>
     <div class="pos-mbar"><div><span>Total</span><b id="mtot">R$ 0,00</b></div><button class="btn green lg" id="mpay">Pagar →</button></div>`);
@@ -134,14 +143,18 @@ route('/loja/pdv', async () => {
     mount($('#totsub'), html`${cart.length} item(ns) · subtotal ${fmt.money(t.sub)}${discount ? html` · <span class="disc">desconto −${fmt.money(discount)} <button id="rmdisc" title="Remover desconto">✕</button></span>` : ''}`);
     const rd = $('#rmdisc'); if (rd) rd.onclick = () => { discount = 0; refresh(); };
     $$('#methods button').forEach((b) => b.classList.toggle('on', pays.some((p) => p.method === b.dataset.m)));
+    const bb = $('#methods [data-m="balance"]'); if (bb) bb.classList.toggle('hidden', !(custBal() > 0));
+    const cb = $('#cbal'); if (cb) cb.textContent = custBal() > 0 ? `saldo ${fmt.money(custBal())}` : '';
     mount($('#pays'), pays.map((p, k) => html`<div class="pos-pay"><span class="ic">${PAY_ICONS[p.method]}</span><b>${PAY_NAMES[p.method]}</b>
-        <input type="number" step="0.01" min="0" value="${p.amount}" data-pa="${k}" placeholder="0,00">
+        <input type="number" step="0.01" min="0" value="${p.amount}" data-pa="${k}" placeholder="0,00" ${p.pix_charge_id ? raw('readonly') : ''}>
+      ${p.method === 'pix' && mpOn && !quoteMode ? (p.pix_charge_id ? html`<span class="badge green">✓ Pix confirmado</span>` : html`<button class="btn sm pixqr" data-qr="${k}">QR Pix</button>`) : ''}
         ${['credit', 'store_credit'].includes(p.method) ? html`<select data-pi="${k}" title="Parcelas">${Array.from({ length: 12 }, (_, i) => i + 1).map((n) => html`<option value="${n}" ${Number(p.installments || 1) === n ? raw('selected') : ''}>${n}x</option>`)}</select>` : ''}
         <button class="iconbtn" data-pr="${k}">${icon('x')}</button>
         ${p.method === 'cash' ? html`<div class="quick">${['exato', 10, 20, 50, 100, 200].map((v) => html`<button data-qc="${v}" data-k="${k}">${v === 'exato' ? 'Valor exato' : 'R$ ' + v}</button>`)}</div>` : ''}</div>`));
     $$('[data-pa]').forEach((i) => i.oninput = () => { pays[i.dataset.pa].amount = i.value; drawChange(); });
     $$('[data-pi]').forEach((i) => i.onchange = () => { pays[i.dataset.pi].installments = Number(i.value); });
-    $$('[data-pr]').forEach((b) => b.onclick = () => { pays.splice(b.dataset.pr, 1); drawPay(); });
+    $$('[data-pr]').forEach((b) => b.onclick = () => guard(async () => { if (pays[b.dataset.pr].pix_charge_id && !(await confirmBox('Este Pix já foi pago. Remover mesmo assim? O valor precisará ser devolvido pelo Mercado Pago.'))) return; pays.splice(b.dataset.pr, 1); drawPay(); }));
+    $$('[data-qr]').forEach((b) => b.onclick = () => pixQr(Number(b.dataset.qr)));
     $$('[data-qc]').forEach((b) => b.onclick = () => {
       const k = Number(b.dataset.k); const other = pays.filter((_, j) => j !== k).reduce((s2, p) => s2 + Number(p.amount || 0), 0);
       const rest = Math.max(0, money2(totals().total - other));
@@ -155,16 +168,16 @@ route('/loja/pdv', async () => {
     const cashChange = t.change > t.cashPaid ? 0 : t.change;
     mount($('#chg'), !cart.length ? '' : t.missing > 0 ? html`<div class="miss"><span>Falta receber</span><b>${fmt.money(t.missing)}</b></div>`
       : html`<div class="ok"><span>Troco</span><b>${fmt.money(cashChange)}</b></div>`);
-    $('#fin').disabled = !cart.length || !writable() || !pays.length || t.missing > 0;
+    const fb = $('#fin'); if (fb) fb.disabled = !cart.length || !writable() || !pays.length || t.missing > 0;
   };
   const refresh = () => { drawCart(); drawPay(); };
 
   const add = (p) => {
     if (!p || !writable()) return;
-    if (cash && !cash.open) { beep(false); return toast('Abra o caixa antes de vender', 'err'); }
+    if (cash && !cash.open && !quoteMode) { beep(false); return toast('Abra o caixa antes de vender', 'err'); }
     const it = cart.find((x) => !x.free && x.product_id === p.id);
     const qtyAfter = (it ? it.quantity : 0) + 1;
-    if (Number(p.stock) < qtyAfter) { beep(false); toast(`Estoque insuficiente: ${p.name} (${fmt.num(p.stock)} disponível)`, 'err'); return; }
+    if (Number(p.stock) < qtyAfter && !quoteMode) { beep(false); toast(`Estoque insuficiente: ${p.name} (${fmt.num(p.stock)} disponível)`, 'err'); return; }
     if (it) it.quantity += 1; else cart.unshift({ product_id: p.id, name: p.name, price: Number(p.price), unit: p.unit, quantity: 1 });
     lastAdded = p.id; beep(true);
     if (pays.length === 1) pays[0].amount = '';
@@ -174,7 +187,7 @@ route('/loja/pdv', async () => {
 
   const addFree = (desc = '') => {
     if (!writable()) return;
-    if (cash && !cash.open) { beep(false); return toast('Abra o caixa antes de vender', 'err'); }
+    if (cash && !cash.open && !quoteMode) { beep(false); return toast('Abra o caixa antes de vender', 'err'); }
     openForm({ title: '✍️ Item avulso (não cadastrado)', size: 'sm',
       intro: html`<p class="small muted">Use para vender algo que não está no cadastro, com descrição e valor livres. Não movimenta o estoque.${can('sales.discount') ? '' : html` <b>Será pedida a senha do supervisor ao finalizar.</b>`}</p>`,
       fields: [{ name: 'description', label: 'Descrição do item', required: true, placeholder: 'Ex.: Serviço de embalagem, produto sem código…' },
@@ -204,13 +217,16 @@ route('/loja/pdv', async () => {
   };
   $$('#cats button').forEach((b) => b.onclick = () => { cat = b.dataset.c; $$('#cats button').forEach((x) => x.classList.toggle('on', x === b)); drawTiles(); });
   $$('#methods button').forEach((b) => b.onclick = () => {
+    if (quoteMode) return toast('No modo orçamento não há pagamento', 'err');
     if (!cart.length) return toast('Adicione produtos primeiro', 'err');
     const m = b.dataset.m; const ex = pays.find((p) => p.method === m);
     if (ex) { const i = pays.indexOf(ex); setTimeout(() => $(`[data-pa="${i}"]`)?.focus(), 0); return; }
-    const t = totals(); pays.push({ method: m, amount: t.missing > 0 ? t.missing.toFixed(2) : '', installments: 1 });
+    const t = totals(); let amt = t.missing;
+    if (m === 'balance') { amt = Math.min(t.missing, custBal(), money2(t.total * Number(Store.cfg().cashback?.max_use_pct ?? 100) / 100)); if (!(amt > 0)) return toast('Cliente sem saldo disponível', 'err'); }
+    pays.push({ method: m, amount: amt > 0 ? amt.toFixed(2) : '', installments: 1 });
     drawPay(); setTimeout(() => { const inp = $(`[data-pa="${pays.length - 1}"]`); inp?.focus(); inp?.select(); }, 0);
   });
-  $('#cust').onchange = (e) => { customerId = e.target.value; };
+  $('#cust').onchange = (e) => { customerId = e.target.value; pays = pays.filter((p) => p.method !== 'balance'); drawPay(); };
   $('#seller').onchange = (e) => { sellerId = e.target.value; };
   const askDiscount = () => {
     if (!cart.length) return;
@@ -226,16 +242,19 @@ route('/loja/pdv', async () => {
   $('#disc').onclick = askDiscount;
   $('#free').onclick = () => addFree();
   $('#clear').onclick = () => { cart.length = 0; pays = []; discount = 0; refresh(); };
-  $('#fin').onclick = () => finish();
+  const finB = $('#fin'); if (finB) finB.onclick = () => finish();
+  const qs2 = $('#qsave'); if (qs2) qs2.onclick = () => saveQuote();
+  $('#quote').onclick = () => saveQuote();
   $('#mpay').onclick = () => $('.pos-right').scrollIntoView({ behavior: 'smooth' });
   $('#snd').onclick = (e) => { pdvSound = !pdvSound; localStorage.setItem('arca_pdv_sound', pdvSound ? '1' : '0'); e.currentTarget.textContent = pdvSound ? '🔊' : '🔇'; };
   $$('[data-drop]').forEach((b) => b.onclick = () => { PDV.save(PDV.queue().filter((x) => x.payload.client_uuid !== b.dataset.drop)); renderRoute(); });
   document.onkeydown = (e) => {
     if (currentRoute().path !== '/loja/pdv' || $('.modal-bg')) return;
-    if (e.key === 'F2') { e.preventDefault(); finish(); }
+    if (e.key === 'F2' && !quoteMode) { e.preventDefault(); finish(); }
     if (e.key === 'F4') { e.preventDefault(); askDiscount(); }
     if (e.key === 'F8') { e.preventDefault(); $('#clear').click(); }
     if (e.key === 'F6') { e.preventDefault(); addFree(); }
+    if (e.key === 'F9') { e.preventDefault(); saveQuote(); }
   };
   const clock = () => { const el = $('#clock'); if (!el) return clearInterval(tClock); el.textContent = new Date().toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit', second: '2-digit' }); };
   const tClock = setInterval(clock, 1000); clock();
@@ -252,17 +271,84 @@ route('/loja/pdv', async () => {
     fields: [{ name: 'closing_amount', label: 'Valor contado em dinheiro (R$)', type: 'money', required: true }], submitLabel: 'Fechar caixa',
     onSubmit: async (v) => { const r = await POST(`/store/cash/${cash.register.id}/close`, v); toast(`Caixa fechado. Diferença: ${fmt.money(r.difference)}`, r.difference === 0 ? 'ok' : 'err'); renderRoute(); } });
 
+  // ---------- Pix com QR Code (Mercado Pago da loja) ----------
+  const pixQr = async (k) => {
+    const p = pays[k]; const amount = money2(Number(p.amount));
+    if (!(amount > 0)) return toast('Informe o valor do Pix', 'err');
+    if (!navigator.onLine) return toast('Gerar QR Pix exige internet', 'err');
+    let ch;
+    try { ch = await POST('/store/pix/charges', { client_uuid: crypto.randomUUID(), amount }); } catch (e) { return fail(e); }
+    let stop = false;
+    const m = modal({ title: `Pix de ${fmt.money(amount)}`, size: 'sm', footer: true, body: html`<div class="pixbox">
+      ${ch.qr_base64 ? html`<img alt="QR Code Pix" src="data:image/png;base64,${ch.qr_base64}">` : qrSvg(ch.qr_code || '', 5)}
+      <p class="small muted">Peça para o cliente ler o QR Code no app do banco. A venda é confirmada sozinha.</p>
+      <div class="pixcopy"><input readonly value="${ch.qr_code || ''}"><button class="btn ghost sm" id="cp">Copiar</button></div>
+      <div class="pixst" id="pst"><span class="spin"></span> Aguardando pagamento…</div></div>` });
+    mount(m.footer, html`<button class="btn ghost" id="pxc">Cancelar Pix</button>`);
+    $('#cp', m.body).onclick = () => { navigator.clipboard?.writeText(ch.qr_code || ''); toast('Código Pix copiado', 'ok'); };
+    const end = () => { stop = true; m.close(); };
+    $('#pxc', m.footer).onclick = () => guard(async () => { await POST(`/store/pix/charges/${ch.id}/cancel`); end(); toast('Pix cancelado'); });
+    m.el.addEventListener('click', (e) => { if (e.target.closest('[data-close]') || e.target === m.el) stop = true; });
+    const poll = async () => {
+      if (stop || !document.body.contains(m.el)) return;
+      try {
+        const r = await GET(`/store/pix/charges/${ch.id}`);
+        if (r.status === 'approved') {
+          end(); beep(true); pays[k].pix_charge_id = r.id; pays[k].amount = Number(r.amount).toFixed(2);
+          toast('Pix recebido! ✅', 'ok'); drawPay();
+          if (totals().missing <= 0) finish();
+          return;
+        }
+        if (r.status === 'cancelled') { $('#pst', m.body).textContent = 'Pix cancelado ou expirado. Gere um novo.'; return; }
+      } catch { /* tenta de novo */ }
+      setTimeout(poll, 3000);
+    };
+    setTimeout(poll, 3000);
+  };
+
+  // ---------- orcamento ----------
+  const saveQuote = () => {
+    if (!cart.length) return toast('Adicione itens ao orçamento', 'err');
+    if ((discount > 0 || cart.some((i) => i.free)) && !can('sales.discount')) return toast('Desconto ou item avulso no orçamento exige permissão de desconto', 'err');
+    const cu = customers.find((c) => String(c.id) === String(customerId));
+    openForm({ title: '📝 Salvar orçamento', size: 'sm', fields: [
+      ...(cu ? [] : [{ name: 'customer_name', label: 'Nome do cliente', col: 7 }, { name: 'customer_phone', label: 'WhatsApp', col: 5, placeholder: '(11) 99999-0000' }]),
+      { name: 'valid_days', label: 'Validade (dias)', type: 'number', step: '1', col: 4 }, { name: 'notes', label: 'Observações (prazo de entrega, condições…)', type: 'textarea' }],
+    values: { valid_days: Store.cfg().quotes?.valid_days || 7 }, intro: html`<p>Total: <b>${fmt.money(totals().total)}</b>${cu ? html` · Cliente: <b>${cu.name}</b>` : ''}</p>`, submitLabel: 'Salvar orçamento',
+    onSubmit: async (v) => {
+      const q = await POST('/store/quotes', { customer_id: cu ? cu.id : null, customer_name: v.customer_name, customer_phone: v.customer_phone, valid_days: v.valid_days, notes: v.notes, discount: discount || undefined,
+        items: cart.map((i) => (i.free ? { description: i.name, unit_price: i.price, quantity: i.quantity } : { product_id: i.product_id, quantity: i.quantity })) });
+      cart.length = 0; pays = []; discount = 0; refresh();
+      toast(`Orçamento nº ${q.id} salvo`, 'ok');
+      setTimeout(() => showQuote(q.id), 50);
+    } });
+  };
+  if (toLoad?.items?.length) {
+    const miss = [];
+    for (const it of toLoad.items) {
+      if (it.product_id) { const p = products.find((x) => Number(x.id) === Number(it.product_id)); if (p) cart.push({ product_id: p.id, name: p.name, price: Number(p.price), unit: p.unit, quantity: Number(it.quantity) }); else miss.push(it.name); }
+      else cart.push({ key: 'a' + Math.random(), product_id: null, free: true, name: it.name, price: Number(it.unit_price), unit: 'UN', quantity: Number(it.quantity) });
+    }
+    discount = Number(toLoad.discount || 0); quoteId = toLoad.quote_id;
+    if (toLoad.customer_id) { customerId = String(toLoad.customer_id); $('#cust').value = customerId; }
+    const changed = toLoad.items.some((it) => it.product_id && products.find((x) => Number(x.id) === Number(it.product_id) && Number(x.price) !== Number(it.unit_price)));
+    const b = document.createElement('div'); b.className = 'banner ok'; b.id = 'qbanner';
+    mount(b, html`Convertendo o <b>orçamento nº ${quoteId}</b> em venda.${changed ? ' Alguns preços mudaram desde o orçamento: valem os preços atuais.' : ''}${miss.length ? ` Itens indisponíveis: ${miss.join(', ')}.` : ''}`);
+    $('.pos-bar').before(b);
+  }
+
   // ---------- finalizacao ----------
   const finish = async () => {
     const t = totals();
     if (!cart.length || !writable()) return;
     if (cash && !cash.open) return toast('Abra o caixa antes de vender', 'err');
     if (!pays.length) return toast('Escolha a forma de pagamento', 'err');
-    const payments = pays.filter((p) => Number(p.amount) > 0).map((p) => ({ method: p.method, amount: money2(Number(p.amount)), installments: p.installments || 1 }));
+    const payments = pays.filter((p) => Number(p.amount) > 0).map((p) => ({ method: p.method, amount: money2(Number(p.amount)), installments: p.installments || 1, ...(p.pix_charge_id ? { pix_charge_id: p.pix_charge_id } : {}) }));
+    if (!navigator.onLine && payments.some((p) => p.method === 'balance')) return toast('Pagamento com saldo do cliente exige internet', 'err');
     if (t.missing > 0) return toast(`Falta receber ${fmt.money(t.missing)}`, 'err');
     if (t.change > t.cashPaid + 0.001) return toast('Troco só é possível sobre pagamento em dinheiro', 'err');
     const payload = { client_uuid: crypto.randomUUID(), items: cart.map((i) => (i.free ? { description: i.name, unit_price: i.price, quantity: i.quantity } : { product_id: i.product_id, quantity: i.quantity })), payments, discount: discount || undefined,
-      customer_id: customerId ? Number(customerId) : null, seller_id: sellerId ? Number(sellerId) : null };
+      customer_id: customerId ? Number(customerId) : null, seller_id: sellerId ? Number(sellerId) : null, quote_id: quoteId || undefined };
     if (payments.some((p) => p.method === 'store_credit') && !payload.customer_id) return toast('Credário exige selecionar o cliente', 'err');
     if ((discount > 0 || cart.some((i) => i.free)) && !can('sales.discount')) {
       if (!navigator.onLine) return toast('Desconto com autorização exige conexão', 'err');
@@ -277,7 +363,8 @@ route('/loja/pdv', async () => {
       const sale = await api('POST', '/store/sales', payload);
       done(); successScreen(sale, t);
       cash = await GET('/store/cash/current').catch(() => cash);
-      products = (await GET('/store/products').catch(() => products)).filter((p) => p.active); drawTiles();
+      products = (await GET('/store/products').catch(() => products)).filter((p) => p.active);
+      customers = await GET('/store/customers').catch(() => customers); drawTiles();
     } catch (e) {
       if (!e.network) throw e;
       if (payload.authorization) throw new Error('Sem conexão para validar a autorização');
@@ -292,12 +379,12 @@ route('/loja/pdv', async () => {
       ${(sale ? sale.change : t.change) > 0 ? html`<div class="troco">Troco: <b>${fmt.money(sale ? sale.change : t.change)}</b></div>` : ''}
       ${sale ? '' : html`<p class="small muted">Sem internet: a venda ficou na fila deste aparelho e será enviada automaticamente.</p>`}
       ${sale ? html`<details><summary>Ver comprovante</summary>${receiptHtml(sale)}</details>` : ''}</div>` });
-    mount(m.footer, html`${sale ? html`<button class="btn ghost" id="pr">🖨️ Imprimir</button>` : ''}<button class="btn green" data-close id="nv">Nova venda (Enter)</button>`);
-    const pr = $('#pr', m.footer); if (pr) pr.onclick = () => { $('details', m.body).open = true; window.print(); };
+    if (sale) mount(saleActions(sale, m.footer), html`<button class="btn green" data-close id="nv">Nova venda (Enter)</button>`);
+    else mount(m.footer, html`<button class="btn green" data-close id="nv">Nova venda (Enter)</button>`);
     setTimeout(() => $('#nv', m.footer)?.focus(), 50);
     m.el.addEventListener('click', (e) => { if (e.target.closest('[data-close]')) setTimeout(() => $('#scan')?.focus(), 50); });
   };
-  const done = () => { cart.length = 0; pays = []; discount = 0; customerId = ''; sellerId = ''; $('#cust').value = ''; $('#seller').value = ''; refresh(); };
+  const done = () => { cart.length = 0; pays = []; discount = 0; customerId = ''; sellerId = ''; quoteId = null; $('#qbanner')?.remove(); $('#cust').value = ''; $('#seller').value = ''; refresh(); };
 
   drawTiles(); refresh();
   setTimeout(() => scan.focus(), 30);

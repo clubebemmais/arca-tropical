@@ -470,7 +470,7 @@ test('integrações: chaves salvas criptografadas e nunca devolvidas', async () 
 test('loja de aplicativos: catálogo, solicitação, isolamento e ativação pelo admin', async () => {
   const s = await h.createStore(admin);
   const apps = (await api(s.token, 'GET', '/api/store/apps')).data;
-  assert.equal(apps.length, 28);
+  assert.equal(apps.length, 29);
   assert.deepEqual([...new Set(apps.map((a) => a.category))].sort(), ['cadastro', 'financeiro', 'vendas']);
   const shopee = apps.find((a) => a.name === 'Shopee');
   assert.ok(shopee.third_party_support && shopee.tags.includes('Loja Virtual'));
@@ -487,7 +487,7 @@ test('loja de aplicativos: catálogo, solicitação, isolamento e ativação pel
   assert.equal((await api(s.token, 'GET', '/api/store/apps')).data.find((a) => a.id === shopee.id).request_status, 'active');
   const notes = (await api(s.token, 'GET', '/api/store/notifications')).data;
   assert.ok(notes.some((n) => n.title.includes('Shopee')));
-  assert.equal((await api(null, 'GET', '/api/public/apps')).data.length, 28);
+  assert.equal((await api(null, 'GET', '/api/public/apps')).data.length, 29);
 });
 
 test('PDV: item avulso com descrição e valor livre (autorização, estoque, comprovante, cancelamento)', async () => {

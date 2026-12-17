@@ -6,6 +6,7 @@ const db = require('../db');
 const sec = require('../lib/security');
 const { HttpError, parse, round2 } = require('../lib/http');
 const { audit } = require('../lib/audit');
+const storeSettings = require('../lib/storeSettings');
 const {
   requireAuth, companyContext, requireWritable, requirePermission, requireModule, hasPermission, ALL_PERMISSIONS,
 } = require('../middleware/auth');
@@ -53,6 +54,20 @@ async function stockMove(c, { companyId, branchId, productId, kind, delta, userI
   return next;
 }
 
+/** Movimenta o saldo do cliente (cashback + vale-troca). amount positivo credita, negativo debita. */
+async function balanceMove(c, { companyId, customerId, saleId, kind, amount, notes, userId }) {
+  amount = round2(amount);
+  if (!amount) return null;
+  const cur = (await c.query('SELECT balance FROM customers WHERE id=$1 AND company_id=$2 FOR UPDATE', [customerId, companyId])).rows[0];
+  if (!cur) throw new HttpError(400, 'Cliente inválido');
+  const next = round2(Number(cur.balance) + amount);
+  if (next < 0) throw new HttpError(400, `Saldo do cliente insuficiente (disponível R$ ${Number(cur.balance).toFixed(2)})`);
+  await c.query('UPDATE customers SET balance=$2 WHERE id=$1', [customerId, next]);
+  await c.query(`INSERT INTO customer_balance_moves (company_id, customer_id, sale_id, kind, amount, balance_after, notes, user_id) VALUES ($1,$2,$3,$4,$5,$6,$7,$8)`,
+    [companyId, customerId, saleId || null, kind, amount, next, notes || null, userId || null]);
+  return next;
+}
+
 // ================= DASHBOARD =================
 router.get('/dashboard', async (req, res) => {
   const id = cid(req);
@@ -62,7 +77,8 @@ router.get('/dashboard', async (req, res) => {
     count(*) FILTER (WHERE created_at::date = CURRENT_DATE) AS today_count,
     COALESCE(sum(total) FILTER (WHERE created_at >= date_trunc('month', now())),0) AS month,
     count(*) FILTER (WHERE created_at >= date_trunc('month', now())) AS month_count,
-    COALESCE(sum(total - cost_total) FILTER (WHERE created_at >= date_trunc('month', now())),0) AS month_gross_profit
+    COALESCE(sum(total - cost_total - fee_total) FILTER (WHERE created_at >= date_trunc('month', now())),0) AS month_gross_profit,
+    COALESCE(sum(fee_total) FILTER (WHERE created_at >= date_trunc('month', now())),0) AS month_fees
     FROM sales WHERE company_id=$1 AND status='completed'`);
   const fin = await one(`SELECT
     (SELECT COALESCE(sum(amount),0) FROM accounts_payable WHERE company_id=$1 AND status='open') AS payable,
@@ -138,7 +154,7 @@ const productSchema = z.object({
   category_id: z.coerce.number().int().optional().nullable(), brand_id: z.coerce.number().int().optional().nullable(),
   description: opt, photo_url: opt, unit: z.string().max(6).optional(), cost: money.optional(), price: money,
   min_stock: z.coerce.number().min(0).optional(), max_stock: z.coerce.number().min(0).optional().nullable(),
-  ncm: opt, cest: opt, fiscal_origin: opt, active: z.boolean().optional(),
+  ncm: opt, cest: opt, fiscal_origin: opt, active: z.boolean().optional(), cfop: z.string().trim().regex(/^\d{4}$/, 'CFOP deve ter 4 dígitos').optional().nullable().or(z.literal('')),
 });
 async function checkRefs(req, d) {
   for (const [field, table] of [['category_id', 'categories'], ['brand_id', 'brands']]) {
@@ -148,9 +164,9 @@ async function checkRefs(req, d) {
     }
   }
 }
-const productCols = ['name', 'internal_code', 'barcode', 'sku', 'category_id', 'brand_id', 'description', 'photo_url', 'unit', 'cost', 'price', 'min_stock', 'max_stock', 'ncm', 'cest', 'fiscal_origin', 'active'];
+const productCols = ['name', 'internal_code', 'barcode', 'sku', 'category_id', 'brand_id', 'description', 'photo_url', 'unit', 'cost', 'price', 'min_stock', 'max_stock', 'ncm', 'cest', 'fiscal_origin', 'active', 'cfop'];
 const productVals = (d) => [d.name, d.internal_code || null, d.barcode || null, d.sku || null, d.category_id || null, d.brand_id || null, d.description || null,
-  d.photo_url || null, d.unit || 'UN', d.cost ?? 0, d.price, d.min_stock ?? 0, d.max_stock ?? null, d.ncm || null, d.cest || null, d.fiscal_origin || null, d.active !== false];
+  d.photo_url || null, d.unit || 'UN', d.cost ?? 0, d.price, d.min_stock ?? 0, d.max_stock ?? null, d.ncm || null, d.cest || null, d.fiscal_origin || null, d.active !== false, d.cfop || null];
 const uniqueErr = (e) => { if (e.code === '23505') throw new HttpError(409, 'Código de barras ou SKU já cadastrado nesta empresa'); throw e; };
 
 router.get('/products', async (req, res) => {
@@ -399,9 +415,11 @@ const saleSchema = z.object({
   ])).min(1).max(500),
   discount: money.optional(),
   payments: z.array(z.object({
-    method: z.enum(['cash', 'pix', 'debit', 'credit', 'transfer', 'store_credit']), amount: qty,
+    method: z.enum(['cash', 'pix', 'debit', 'credit', 'transfer', 'store_credit', 'balance']), amount: qty,
     installments: z.coerce.number().int().min(1).max(24).optional(),
+    pix_charge_id: z.coerce.number().int().optional().nullable(),
   })).min(1),
+  quote_id: z.coerce.number().int().optional().nullable(),
   authorization: authzSchema,
 });
 
@@ -461,15 +479,42 @@ router.post('/sales', requirePermission('sales.create'), async (req, res) => {
     const change = round2(paid - total);
     if (change > cashPaid) throw new HttpError(400, 'Troco só é permitido sobre pagamento em dinheiro');
     const credit = round2(d.payments.filter((p) => p.method === 'store_credit').reduce((s, p) => s + p.amount, 0));
+    const balanceUsed = round2(d.payments.filter((p) => p.method === 'balance').reduce((s, p) => s + p.amount, 0));
+    const cfg = await storeSettings.get(cid(req), c);
+    if (balanceUsed > 0) {
+      if (!customer) throw new HttpError(400, 'Pagamento com saldo exige cliente identificado');
+      if (balanceUsed > Number(customer.balance)) throw new HttpError(400, `Saldo do cliente insuficiente (disponível R$ ${Number(customer.balance).toFixed(2)})`);
+      const maxUse = round2(total * Number(cfg.cashback.max_use_pct ?? 100) / 100);
+      if (balanceUsed > maxUse) throw new HttpError(400, `O saldo pode pagar no máximo R$ ${maxUse.toFixed(2)} desta venda`);
+    }
+    // Pix confirmado pelo Mercado Pago da loja
+    const pixCharges = [];
+    for (const p of d.payments.filter((x) => x.pix_charge_id)) {
+      if (p.method !== 'pix') throw new HttpError(400, 'Cobrança Pix só pode ser usada em pagamento Pix');
+      const ch = (await c.query('SELECT * FROM pix_charges WHERE id=$1 AND company_id=$2 FOR UPDATE', [p.pix_charge_id, cid(req)])).rows[0];
+      if (!ch || ch.status !== 'approved') throw new HttpError(400, 'Pix ainda não confirmado pelo Mercado Pago');
+      if (ch.sale_id) throw new HttpError(409, 'Esta cobrança Pix já foi usada em outra venda');
+      if (round2(ch.amount) !== round2(p.amount)) throw new HttpError(400, 'Valor do Pix diferente da cobrança confirmada');
+      pixCharges.push(ch.id);
+    }
+    let quote = null;
+    if (d.quote_id) {
+      quote = (await c.query('SELECT * FROM quotes WHERE id=$1 AND company_id=$2 FOR UPDATE', [d.quote_id, cid(req)])).rows[0];
+      if (!quote || quote.status !== 'open') throw new HttpError(400, 'Orçamento inválido ou já convertido');
+    }
     if (credit > 0) {
       if (!customer) throw new HttpError(400, 'Credário exige cliente identificado');
       const open = (await c.query("SELECT COALESCE(sum(amount),0) AS v FROM accounts_receivable WHERE company_id=$1 AND customer_id=$2 AND status='open'", [cid(req), customer.id])).rows[0].v;
       if (open + credit > customer.credit_limit) throw new HttpError(400, `Limite de crédito excedido (disponível R$ ${Math.max(0, customer.credit_limit - open).toFixed(2)})`);
     }
 
-    const sale = (await c.query(`INSERT INTO sales (company_id, branch_id, cash_register_id, customer_id, seller_id, client_uuid, subtotal, discount, total, cost_total, paid, change)
-      VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12) RETURNING id`,
-    [cid(req), branch, cr.id, customer?.id || null, sellerId, d.client_uuid, subtotal, discount, total, round2(costTotal), paid, change])).rows[0];
+    const cashback = customer && cfg.cashback.enabled && Number(cfg.cashback.pct) > 0 ? round2((total - balanceUsed) * Number(cfg.cashback.pct) / 100) : 0;
+    const sale = (await c.query(`INSERT INTO sales (company_id, branch_id, cash_register_id, customer_id, seller_id, client_uuid, subtotal, discount, total, cost_total, paid, change, cashback, quote_id)
+      VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14) RETURNING id`,
+    [cid(req), branch, cr.id, customer?.id || null, sellerId, d.client_uuid, subtotal, discount, total, round2(costTotal), paid, change, cashback, quote?.id || null])).rows[0];
+    if (quote) await c.query("UPDATE quotes SET status='converted', sale_id=$2 WHERE id=$1", [quote.id, sale.id]);
+    if (pixCharges.length) await c.query('UPDATE pix_charges SET sale_id=$2 WHERE id = ANY($1)', [pixCharges, sale.id]);
+    let feeTotal = 0;
 
     for (const l of lines) {
       await c.query(`INSERT INTO sale_items (company_id, sale_id, product_id, description, quantity, unit_price, unit_cost, discount, total) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)`,
@@ -479,7 +524,10 @@ router.post('/sales', requirePermission('sales.create'), async (req, res) => {
     for (const p of d.payments) {
       const amount = p.method === 'cash' ? round2(p.amount - change) : p.amount;
       if (amount <= 0) continue;
-      await c.query('INSERT INTO payments (company_id, sale_id, method, amount, installments) VALUES ($1,$2,$3,$4,$5)', [cid(req), sale.id, p.method, amount, p.installments || 1]);
+      const fee = storeSettings.feeFor(cfg, p.method, amount, p.installments || 1);
+      feeTotal = round2(feeTotal + fee);
+      await c.query('INSERT INTO payments (company_id, sale_id, method, amount, installments, fee, pix_charge_id) VALUES ($1,$2,$3,$4,$5,$6,$7)', [cid(req), sale.id, p.method, amount, p.installments || 1, fee, p.pix_charge_id || null]);
+      if (p.method === 'balance') { await balanceMove(c, { companyId: cid(req), customerId: customer.id, saleId: sale.id, kind: 'use', amount: -amount, notes: `Venda #${sale.id}`, userId: req.user.id }); continue; }
       await c.query(`INSERT INTO cash_movements (company_id, cash_register_id, kind, method, amount, sale_id, user_id) VALUES ($1,$2,'sale',$3,$4,$5,$6)`,
         [cid(req), cr.id, p.method, amount, sale.id, req.user.id]);
       if (p.method === 'store_credit') {
@@ -491,7 +539,9 @@ router.post('/sales', requirePermission('sales.create'), async (req, res) => {
         }
       }
     }
-    const received = round2(total - credit);
+    if (feeTotal > 0) await c.query('UPDATE sales SET fee_total=$2 WHERE id=$1', [sale.id, feeTotal]);
+    if (cashback > 0) await balanceMove(c, { companyId: cid(req), customerId: customer.id, saleId: sale.id, kind: 'cashback', amount: cashback, notes: `Cashback venda #${sale.id}`, userId: req.user.id });
+    const received = round2(total - credit - balanceUsed);
     if (received > 0) await c.query(`INSERT INTO financial_transactions (company_id, kind, category, description, amount, source, source_id) VALUES ($1,'income','Vendas',$2,$3,'sale',$4)`,
       [cid(req), `Venda #${sale.id}`, received, sale.id]);
     if (customer) await c.query('UPDATE customers SET loyalty_points = loyalty_points + $2 WHERE id=$1', [customer.id, Math.floor(total)]);
@@ -514,8 +564,11 @@ async function loadSale(req, id) {
     LEFT JOIN users u ON u.id=s.seller_id JOIN branches b ON b.id=s.branch_id WHERE s.id=$1 AND s.company_id=$2`, [id, cid(req)])).rows[0];
   if (!s) throw new HttpError(404, 'Venda não encontrada');
   s.items = (await db.query("SELECT si.*, COALESCE(p.name, si.description || ' (avulso)') AS name FROM sale_items si LEFT JOIN products p ON p.id=si.product_id WHERE si.sale_id=$1 AND si.company_id=$2 ORDER BY si.id", [id, cid(req)])).rows;
-  s.payments = (await db.query('SELECT method, amount, installments FROM payments WHERE sale_id=$1 AND company_id=$2', [id, cid(req)])).rows;
-  s.company = req.company.trade_name;
+  s.payments = (await db.query('SELECT method, amount, installments, fee FROM payments WHERE sale_id=$1 AND company_id=$2', [id, cid(req)])).rows;
+  const co = (await db.query('SELECT trade_name, legal_name, cnpj, phone, whatsapp, street, number, district, city, state FROM companies WHERE id=$1', [cid(req)])).rows[0];
+  s.company = co.trade_name;
+  s.company_info = { legal_name: co.legal_name, cnpj: co.cnpj, phone: co.whatsapp || co.phone, address: [co.street && `${co.street}${co.number ? ', ' + co.number : ''}`, co.district, co.city && `${co.city}${co.state ? '/' + co.state : ''}`].filter(Boolean).join(' - ') };
+  if (s.customer_id) { const cu = (await db.query('SELECT whatsapp, phone, balance FROM customers WHERE id=$1', [s.customer_id])).rows[0]; s.customer_phone = cu?.whatsapp || cu?.phone || null; s.customer_balance = cu?.balance ?? null; }
   return s;
 }
 
@@ -535,7 +588,7 @@ router.get('/sales/:id', async (req, res) => {
 });
 
 // Cancelamento (mesmo dia/caixa aberto) e devolucao: estornam estoque, caixa, financeiro e credario.
-async function reverseSale(req, id, mode, reason) {
+async function reverseSale(req, id, mode, reason, refund = 'cash') {
   return db.tx(async (c) => {
     const s = (await c.query('SELECT * FROM sales WHERE id=$1 AND company_id=$2 FOR UPDATE', [id, cid(req)])).rows[0];
     if (!s) throw new HttpError(404, 'Venda não encontrada');
@@ -548,19 +601,32 @@ async function reverseSale(req, id, mode, reason) {
     for (const i of items.filter((x) => x.product_id != null)) {
       await stockMove(c, { companyId: cid(req), branchId: s.branch_id, productId: i.product_id, kind: mode === 'cancel' ? 'sale_cancel' : 'return', delta: i.quantity, userId: req.user.id, reference: `${mode === 'cancel' ? 'Cancelamento' : 'Devolução'} venda #${s.id}` });
     }
-    const pays = (await c.query("SELECT * FROM payments WHERE sale_id=$1 AND method <> 'store_credit'", [s.id])).rows;
-    for (const p of pays) {
+    const pays = (await c.query("SELECT * FROM payments WHERE sale_id=$1 AND method NOT IN ('store_credit','balance')", [s.id])).rows;
+    const usedBal = (await c.query("SELECT COALESCE(sum(amount),0) AS v FROM payments WHERE sale_id=$1 AND method='balance'", [s.id])).rows[0].v;
+    if (usedBal > 0) await balanceMove(c, { companyId: cid(req), customerId: s.customer_id, saleId: s.id, kind: 'use_reversal', amount: usedBal, notes: `Estorno venda #${s.id}`, userId: req.user.id });
+    if (Number(s.cashback) > 0 && s.customer_id) {
+      const bal = (await c.query('SELECT balance FROM customers WHERE id=$1 FOR UPDATE', [s.customer_id])).rows[0].balance;
+      const back = Math.min(Number(s.cashback), Number(bal));
+      if (back > 0) await balanceMove(c, { companyId: cid(req), customerId: s.customer_id, saleId: s.id, kind: 'cashback_reversal', amount: -back, notes: `Estorno do cashback da venda #${s.id}`, userId: req.user.id });
+    }
+    const refundedTotal = round2(pays.reduce((t, p) => t + p.amount, 0));
+    if (refund === 'voucher') {
+      if (mode !== 'return') throw new HttpError(400, 'Vale-troca só é gerado em devolução');
+      if (!s.customer_id) throw new HttpError(400, 'Vale-troca exige venda com cliente identificado');
+      if (refundedTotal > 0) await balanceMove(c, { companyId: cid(req), customerId: s.customer_id, saleId: s.id, kind: 'voucher', amount: refundedTotal, notes: `Vale-troca da devolução da venda #${s.id}`, userId: req.user.id });
+    }
+    for (const p of refund === 'voucher' ? [] : pays) {
       await c.query(`INSERT INTO cash_movements (company_id, cash_register_id, kind, method, amount, sale_id, notes, user_id) VALUES ($1,$2,'cancel',$3,$4,$5,$6,$7)`,
         [cid(req), cr.id, p.method, -p.amount, s.id, reason, req.user.id]);
     }
     await c.query("UPDATE accounts_receivable SET status='cancelled' WHERE sale_id=$1 AND status='open'", [s.id]);
-    const refunded = round2(pays.reduce((t, p) => t + p.amount, 0));
+    const refunded = refund === 'voucher' ? 0 : refundedTotal;
     if (refunded > 0) await c.query(`INSERT INTO financial_transactions (company_id, kind, category, description, amount, source, source_id) VALUES ($1,'expense','Estornos de vendas',$2,$3,'sale',$4)`,
       [cid(req), `${mode === 'cancel' ? 'Cancelamento' : 'Devolução'} venda #${s.id}`, refunded, s.id]);
     if (s.customer_id) await c.query('UPDATE customers SET loyalty_points = GREATEST(0, loyalty_points - $2) WHERE id=$1', [s.customer_id, Math.floor(s.total)]);
     await c.query(`UPDATE sales SET status=$2, cancelled_by=$3, cancel_reason=$4 WHERE id=$1`, [s.id, mode === 'cancel' ? 'cancelled' : 'returned', req.user.id, reason]);
-    await audit({ client: c, req, action: 'sale.' + (mode === 'cancel' ? 'cancelled' : 'returned'), entity: 'sales', entityId: s.id, data: { reason, total: s.total } });
-    return { ok: true };
+    await audit({ client: c, req, action: 'sale.' + (mode === 'cancel' ? 'cancelled' : 'returned'), entity: 'sales', entityId: s.id, data: { reason, total: s.total, refund } });
+    return { ok: true, voucher: refund === 'voucher' ? refundedTotal : 0 };
   });
 }
 router.post('/sales/:id/cancel', async (req, res) => {
@@ -569,32 +635,41 @@ router.post('/sales/:id/cancel', async (req, res) => {
   res.json(await reverseSale(req, req.params.id, 'cancel', d.reason));
 });
 router.post('/sales/:id/return', async (req, res) => {
-  const d = parse(z.object({ reason: z.string().min(3), authorization: authzSchema }), req.body);
+  const d = parse(z.object({ reason: z.string().min(3), refund: z.enum(['cash', 'voucher']).optional(), authorization: authzSchema }), req.body);
   await authorize(req, 'sales.cancel', d.authorization);
-  res.json(await reverseSale(req, req.params.id, 'return', d.reason));
+  res.json(await reverseSale(req, req.params.id, 'return', d.reason, d.refund || 'cash'));
 });
 
 // ================= CLIENTES =================
 const customerSchema = z.object({
   name: z.string().trim().min(2), document: opt, email: z.string().email().optional().nullable().or(z.literal('')), phone: opt, whatsapp: opt,
   address: opt, credit_limit: money.optional(), active: z.boolean().optional(),
+  birthdate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional().nullable().or(z.literal('')),
 });
+const CUSTOMER_STATS = `(SELECT COALESCE(sum(amount),0) FROM accounts_receivable a WHERE a.customer_id=c.id AND a.status='open') AS open_balance,
+    (SELECT COALESCE(sum(amount),0) FROM accounts_receivable a WHERE a.customer_id=c.id AND a.status='open' AND a.due_date < CURRENT_DATE) AS overdue_balance,
+    (SELECT count(*) FROM sales s WHERE s.customer_id=c.id AND s.status='completed') AS purchases,
+    (SELECT COALESCE(sum(total),0) FROM sales s WHERE s.customer_id=c.id AND s.status='completed') AS total_spent,
+    (SELECT max(created_at) FROM sales s WHERE s.customer_id=c.id AND s.status='completed') AS last_purchase`;
 router.get('/customers', async (req, res) => {
-  const { rows } = await db.query(`SELECT c.*, (SELECT COALESCE(sum(amount),0) FROM accounts_receivable a WHERE a.customer_id=c.id AND a.status='open') AS open_balance
-    FROM customers c WHERE company_id=$1 AND ($2::text IS NULL OR name ILIKE '%'||$2||'%' OR document ILIKE $2||'%') ORDER BY name LIMIT 1000`, [cid(req), req.query.q || null]);
+  const { rows } = await db.query(`SELECT c.*, ${CUSTOMER_STATS}
+    FROM customers c WHERE company_id=$1 AND ($2::text IS NULL OR name ILIKE '%'||$2||'%' OR document ILIKE $2||'%') ORDER BY name LIMIT 2000`, [cid(req), req.query.q || null]);
+  rows.forEach((r) => { r.ticket_avg = r.purchases ? round2(r.total_spent / r.purchases) : 0; r.days_since = r.last_purchase ? Math.floor((Date.now() - new Date(r.last_purchase)) / 864e5) : null; });
   res.json(rows);
 });
 router.get('/customers/:id', async (req, res) => {
-  const c = (await db.query('SELECT * FROM customers WHERE id=$1 AND company_id=$2', [req.params.id, cid(req)])).rows[0];
+  const c = (await db.query(`SELECT c.*, ${CUSTOMER_STATS} FROM customers c WHERE id=$1 AND company_id=$2`, [req.params.id, cid(req)])).rows[0];
   if (!c) throw new HttpError(404, 'Cliente não encontrado');
+  c.ticket_avg = c.purchases ? round2(c.total_spent / c.purchases) : 0;
+  c.balance_moves = (await db.query('SELECT kind, amount, balance_after, notes, sale_id, created_at FROM customer_balance_moves WHERE customer_id=$1 AND company_id=$2 ORDER BY id DESC LIMIT 100', [c.id, cid(req)])).rows;
   c.sales = (await db.query('SELECT id, created_at, total, status FROM sales WHERE customer_id=$1 AND company_id=$2 ORDER BY id DESC LIMIT 200', [c.id, cid(req)])).rows;
   c.receivables = (await db.query('SELECT * FROM accounts_receivable WHERE customer_id=$1 AND company_id=$2 ORDER BY due_date', [c.id, cid(req)])).rows;
   res.json(c);
 });
 router.post('/customers', async (req, res) => {
   const d = parse(customerSchema, req.body);
-  const { rows } = await db.query(`INSERT INTO customers (company_id, name, document, email, phone, whatsapp, address, credit_limit) VALUES ($1,$2,$3,$4,$5,$6,$7,$8) RETURNING *`,
-    [cid(req), d.name, d.document || null, d.email || null, d.phone, d.whatsapp, d.address, d.credit_limit || 0])
+  const { rows } = await db.query(`INSERT INTO customers (company_id, name, document, email, phone, whatsapp, address, credit_limit, birthdate) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9) RETURNING *`,
+    [cid(req), d.name, d.document || null, d.email || null, d.phone, d.whatsapp, d.address, d.credit_limit || 0, d.birthdate || null])
     .catch((e) => { if (e.code === '23505') throw new HttpError(409, 'CPF/CNPJ já cadastrado'); throw e; });
   await audit({ req, action: 'customer.created', entity: 'customers', entityId: rows[0].id });
   res.status(201).json(rows[0]);
@@ -605,8 +680,8 @@ router.put('/customers/:id', async (req, res) => {
     const cur = (await db.query('SELECT credit_limit FROM customers WHERE id=$1 AND company_id=$2', [req.params.id, cid(req)])).rows[0];
     if (cur && Number(cur.credit_limit) !== Number(d.credit_limit)) throw new HttpError(403, 'Alterar limite de crédito exige permissão financeira');
   }
-  const { rows } = await db.query(`UPDATE customers SET name=$3, document=$4, email=$5, phone=$6, whatsapp=$7, address=$8, credit_limit=COALESCE($9,credit_limit), active=COALESCE($10,active)
-    WHERE id=$1 AND company_id=$2 RETURNING *`, [req.params.id, cid(req), d.name, d.document || null, d.email || null, d.phone, d.whatsapp, d.address, d.credit_limit ?? null, d.active ?? null])
+  const { rows } = await db.query(`UPDATE customers SET name=$3, document=$4, email=$5, phone=$6, whatsapp=$7, address=$8, credit_limit=COALESCE($9,credit_limit), active=COALESCE($10,active), birthdate=$11
+    WHERE id=$1 AND company_id=$2 RETURNING *`, [req.params.id, cid(req), d.name, d.document || null, d.email || null, d.phone, d.whatsapp, d.address, d.credit_limit ?? null, d.active ?? null, d.birthdate || null])
     .catch((e) => { if (e.code === '23505') throw new HttpError(409, 'CPF/CNPJ já cadastrado'); throw e; });
   if (!rows[0]) throw new HttpError(404, 'Cliente não encontrado');
   await audit({ req, action: 'customer.updated', entity: 'customers', entityId: rows[0].id });
@@ -758,11 +833,12 @@ router.get('/finance/cashflow', ...fin, async (req, res) => {
 router.get('/finance/dre', ...fin, async (req, res) => {
   const from = req.query.from || new Date(new Date().getFullYear(), new Date().getMonth(), 1).toISOString().slice(0, 10);
   const to = req.query.to || new Date().toISOString().slice(0, 10);
-  const s = (await db.query(`SELECT COALESCE(sum(subtotal),0) AS gross, COALESCE(sum(discount),0) AS discounts, COALESCE(sum(total),0) AS net, COALESCE(sum(cost_total),0) AS cogs
+  const s = (await db.query(`SELECT COALESCE(sum(subtotal),0) AS gross, COALESCE(sum(discount),0) AS discounts, COALESCE(sum(total),0) AS net, COALESCE(sum(cost_total),0) AS cogs, COALESCE(sum(fee_total),0) AS fees
     FROM sales WHERE company_id=$1 AND status='completed' AND created_at::date BETWEEN $2 AND $3`, [cid(req), from, to])).rows[0];
   const exp = (await db.query(`SELECT COALESCE(category,'Outras') AS category, sum(amount) AS total FROM financial_transactions
     WHERE company_id=$1 AND kind='expense' AND COALESCE(category,'') NOT IN ('Compras','Estornos de vendas') AND occurred_on BETWEEN $2 AND $3 GROUP BY 1 ORDER BY 2 DESC`, [cid(req), from, to])).rows;
   const other = (await db.query(`SELECT COALESCE(sum(amount),0) AS v FROM financial_transactions WHERE company_id=$1 AND kind='income' AND source='manual' AND occurred_on BETWEEN $2 AND $3`, [cid(req), from, to])).rows[0].v;
+  if (s.fees > 0) exp.unshift({ category: 'Taxas de cartão e Pix', total: s.fees });
   const expenses = round2(exp.reduce((t, e) => t + e.total, 0));
   const grossProfit = round2(s.net - s.cogs);
   res.json({
@@ -789,8 +865,8 @@ async function sendReport(res, format, name, columns, rows) {
 }
 const range = (q) => [q.from || '1970-01-01', q.to || '2999-12-31'];
 const REPORTS = {
-  sales: { perm: 'sales.view', cols: [['day', 'Data'], ['count', 'Vendas'], ['gross', 'Bruto'], ['discount', 'Descontos'], ['total', 'Líquido'], ['profit', 'Lucro bruto']],
-    sql: `SELECT to_char(created_at::date,'YYYY-MM-DD') AS day, count(*) AS count, sum(subtotal) AS gross, sum(discount) AS discount, sum(total) AS total, sum(total-cost_total) AS profit
+  sales: { perm: 'sales.view', cols: [['day', 'Data'], ['count', 'Vendas'], ['gross', 'Bruto'], ['discount', 'Descontos'], ['total', 'Líquido'], ['fees', 'Taxas cartão/Pix'], ['profit', 'Lucro (após taxas)']],
+    sql: `SELECT to_char(created_at::date,'YYYY-MM-DD') AS day, count(*) AS count, sum(subtotal) AS gross, sum(discount) AS discount, sum(total) AS total, sum(fee_total) AS fees, sum(total-cost_total-fee_total) AS profit
       FROM sales WHERE company_id=$1 AND status='completed' AND created_at::date BETWEEN $2 AND $3 GROUP BY 1 ORDER BY 1` },
   products: { perm: 'reports.view', cols: [['name', 'Produto'], ['qty', 'Quantidade'], ['total', 'Faturamento'], ['profit', 'Lucro bruto'], ['margin', 'Margem %']],
     sql: `SELECT COALESCE(p.name, 'Avulso: ' || si.description) AS name, sum(si.quantity) AS qty, sum(si.total) AS total, sum(si.total - si.unit_cost*si.quantity) AS profit,
@@ -935,5 +1011,7 @@ router.get('/export', async (req, res) => {
   res.setHeader('Content-Disposition', 'attachment; filename="meus-dados.json"');
   res.json(data);
 });
+
+require('./store-growth')(router, { cid, authorize, authzSchema, balanceMove, defaultBranch });
 
 module.exports = router;

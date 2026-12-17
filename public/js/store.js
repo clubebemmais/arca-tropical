@@ -118,6 +118,7 @@ route('/loja', async () => {
   setTimeout(() => $$('.dash .fill').forEach((f) => f.classList.add('go')), 50);
   $('#ref').onclick = () => renderRoute();
   const qp = $('#qprod'); if (qp) qp.onclick = () => guard(() => productForm());
+  goalCard($('.dash')); onboardingCard($('.dash'));
 }, S);
 
 // ---------------- PRODUTOS ----------------
@@ -134,8 +135,8 @@ async function productForm(p) {
     ...(p ? [] : [{ name: 'initial_stock', label: 'Estoque inicial', type: 'number', col: 3 }]),
     { name: 'min_stock', label: 'Estoque mínimo', type: 'number', col: 3 }, { name: 'max_stock', label: 'Estoque máximo', type: 'number', col: 3 },
     { type: 'section', label: 'Fiscal' },
-    { name: 'ncm', label: 'NCM', col: 3 }, { name: 'cest', label: 'CEST (quando aplicável)', col: 3 },
-    { name: 'fiscal_origin', label: 'Origem fiscal', type: 'select', options: [['0', '0 – Nacional'], ['1', '1 – Estrangeira (importação direta)'], ['2', '2 – Estrangeira (mercado interno)']], col: 6 },
+    { name: 'ncm', label: 'NCM (8 dígitos)', col: 3 }, { name: 'cest', label: 'CEST (quando aplicável)', col: 3 }, { name: 'cfop', label: 'CFOP', col: 2, placeholder: '5102' },
+    { name: 'fiscal_origin', label: 'Origem fiscal', type: 'select', options: [['0', '0 – Nacional'], ['1', '1 – Estrangeira (importação direta)'], ['2', '2 – Estrangeira (mercado interno)']], col: 4 },
     { name: 'active', label: 'Produto ativo', type: 'checkbox' },
   ];
   const promise = openForm({ title: p ? 'Editar produto' : 'Novo produto', fields, values: p || { active: true, unit: 'UN', fiscal_origin: '0' }, onSubmit: async (v) => {
@@ -158,15 +159,16 @@ route('/loja/produtos', async (q) => {
   dataTable(card(page), {
     rows, toolbar: html`<label class="small" style="display:flex;gap:6px;align-items:center"><input type="checkbox" id="low" ${q.low ? raw('checked') : ''}> Só estoque baixo</label>
       <label class="small" style="display:flex;gap:6px;align-items:center"><input type="checkbox" id="ina" ${q.inactive ? raw('checked') : ''}> Incluir inativos</label>
-      <button class="btn ghost" id="exp">${icon('download')} Exportar Excel</button>${edit ? html`<button class="btn ghost" id="imp">${icon('upload')} Importar Excel</button><button class="btn green" id="new">${icon('plus')} Novo produto</button>` : ''}`,
+      <button class="btn ghost" id="lbl">${icon('tag')} Etiquetas</button><button class="btn ghost" id="exp">${icon('download')} Exportar Excel</button>${edit ? html`<button class="btn ghost" id="imp">${icon('upload')} Importar Excel</button><button class="btn green" id="new">${icon('plus')} Novo produto</button>` : ''}`,
     columns: [{ key: 'name', label: 'Produto', fmt: (v, r) => html`${v}${r.active ? '' : html` <span class="badge gray">inativo</span>`}<div class="small muted">${[r.internal_code, r.barcode, r.sku].filter(Boolean).join(' · ')}</div>` },
       { key: 'category', label: 'Categoria' }, { key: 'brand', label: 'Marca' }, { key: 'cost', label: 'Custo', num: true, fmt: fmt.money }, { key: 'price', label: 'Preço', num: true, fmt: fmt.money },
       { key: 'margin_pct', label: 'Margem', num: true, fmt: fmt.pct }, { key: 'stock', label: 'Estoque', num: true, fmt: (v, r) => html`<span style="${Number(v) <= Number(r.min_stock) ? 'color:var(--red);font-weight:700' : ''}">${fmt.num(v)} ${r.unit}</span>` }],
-    actions: edit ? (p) => [{ label: 'Editar', onClick: () => guard(() => productForm(p)) }, { label: 'Desativar', cls: 'danger', show: p.active, onClick: () => guard(async () => { if (await confirmBox(`Desativar ${p.name}? O histórico é mantido.`)) { await DEL('/store/products/' + p.id); renderRoute(); } }) }] : null,
+    actions: edit ? (p) => [{ label: '🏷️', onClick: () => guard(() => labelsDialog([p.id])) }, { label: 'Editar', onClick: () => guard(() => productForm(p)) }, { label: 'Desativar', cls: 'danger', show: p.active, onClick: () => guard(async () => { if (await confirmBox(`Desativar ${p.name}? O histórico é mantido.`)) { await DEL('/store/products/' + p.id); renderRoute(); } }) }] : null,
   });
   $('#low').onchange = (e) => go('/loja/produtos' + qs({ low: e.target.checked ? 'true' : '', inactive: q.inactive }));
   $('#ina').onchange = (e) => go('/loja/produtos' + qs({ inactive: e.target.checked ? 'true' : '', low: q.low }));
   $('#exp').onclick = () => download('/store/products-export.xlsx');
+  $('#lbl').onclick = () => guard(() => labelsDialog());
   if (edit) {
     $('#new').onclick = () => guard(() => productForm());
     $('#imp').onclick = () => {
@@ -212,29 +214,36 @@ route('/loja/estoque', async () => {
 
 // ---------------- VENDAS ----------------
 function receiptHtml(s) {
-  return html`<div class="receipt printable"><div style="text-align:center"><b>${s.company}</b><br>${s.branch}<br>Comprovante de venda nº ${s.id}<br>${fmt.dt(s.created_at)}</div><hr>
+  const cfg = (typeof Store !== 'undefined' && Store.cfg()) || {};
+  const ci = s.company_info || {};
+  return html`<div class="receipt"><div style="text-align:center"><b class="rc-name">${s.company}</b>${ci.legal_name && ci.legal_name !== s.company ? html`<br>${ci.legal_name}` : ''}${ci.cnpj ? html`<br>CNPJ ${ci.cnpj}` : ''}${ci.address ? html`<br>${ci.address}` : ''}${ci.phone ? html`<br>Tel. ${ci.phone}` : ''}<br>${s.branch}<br>Comprovante de venda nº ${s.id}<br>${fmt.dt(s.created_at)}</div><hr>
     ${s.items.map((i) => html`<div>${i.name}</div><div class="row space"><span>${fmt.num(i.quantity)} x ${fmt.money(i.unit_price)}${i.discount ? ` (-${fmt.money(i.discount)})` : ''}</span><span>${fmt.money(i.total)}</span></div>`)}<hr>
     <div class="row space"><span>Subtotal</span><span>${fmt.money(s.subtotal)}</span></div>${s.discount ? html`<div class="row space"><span>Descontos</span><span>-${fmt.money(s.discount)}</span></div>` : ''}
     <div class="row space"><b>TOTAL</b><b>${fmt.money(s.total)}</b></div>${s.payments.map((p) => html`<div class="row space"><span>${PAY_NAMES[p.method]}${p.installments > 1 ? ` ${p.installments}x` : ''}</span><span>${fmt.money(p.amount)}</span></div>`)}
     ${s.change ? html`<div class="row space"><span>Troco</span><span>${fmt.money(s.change)}</span></div>` : ''}<hr>
     ${s.customer ? html`<div>Cliente: ${s.customer}</div>` : ''}<div>Vendedor: ${s.seller || '—'}</div>${s.status !== 'completed' ? html`<div><b>${STATUS[s.status][0].toUpperCase()}</b></div>` : ''}
+    ${s.cashback > 0 && cfg.receipt?.show_cashback !== false ? html`<hr><div style="text-align:center">🎁 Cashback ganho: <b>${fmt.money(s.cashback)}</b>${s.customer_balance != null ? html`<br>Saldo para a próxima compra: ${fmt.money(s.customer_balance)}` : ''}</div>` : ''}
+    ${cfg.receipt?.footer ? html`<div style="text-align:center;margin-top:8px;white-space:pre-line">${cfg.receipt.footer}</div>` : ''}
     <div style="text-align:center;margin-top:8px">Documento sem valor fiscal</div></div>`;
 }
 async function showSale(id) {
-  const s = await GET('/store/sales/' + id);
+  const [s] = await Promise.all([GET('/store/sales/' + id), Store.settings().catch(() => null)]);
   const m = modal({ title: `Venda #${s.id}`, size: 'sm', footer: true, body: receiptHtml(s) });
-  mount(m.footer, html`<button class="btn ghost" id="pr">Imprimir</button>${s.status === 'completed' && writable() ? html`<button class="btn danger" id="cn">Cancelar venda</button><button class="btn danger" id="dv">Devolução</button>` : ''}`);
-  $('#pr', m.footer).onclick = () => window.print();
+  const extra = saleActions(s, m.footer);
+  if (s.status === 'completed' && writable()) mount(extra, html`<button class="btn danger sm" id="cn">Cancelar</button> <button class="btn danger sm" id="dv">Devolução</button>`);
   const rev = (kind) => async () => {
     const fields = [{ name: 'reason', label: 'Motivo', required: true }];
+    if (kind === 'return') fields.push(s.customer_id ? { name: 'refund', label: 'Como devolver o valor', type: 'select', empty: false, options: [['cash', 'Estornar (dinheiro / cartão / Pix)'], ['voucher', `Vale-troca: crédito no saldo de ${s.customer}`]] }
+      : { type: 'section', label: 'Vale-troca disponível apenas para vendas com cliente identificado' });
     if (!can('sales.cancel')) fields.push({ type: 'section', label: 'Autorização do supervisor' }, { name: 'email', label: 'E-mail do supervisor', type: 'email', required: true, col: 6 }, { name: 'password', label: 'Senha', type: 'password', required: true, col: 6 });
     m.close();
     await openForm({ title: kind === 'cancel' ? 'Cancelar venda' : 'Registrar devolução', size: 'sm', fields, submitLabel: 'Confirmar', onSubmit: async (v) => {
-      await POST(`/store/sales/${id}/${kind}`, { reason: v.reason, authorization: v.email ? { email: v.email, password: v.password } : undefined });
-      toast(kind === 'cancel' ? 'Venda cancelada; estoque e caixa estornados' : 'Devolução registrada', 'ok'); renderRoute();
+      const r = await POST(`/store/sales/${id}/${kind}`, { reason: v.reason, refund: v.refund, authorization: v.email ? { email: v.email, password: v.password } : undefined });
+      toast(kind === 'cancel' ? 'Venda cancelada; estoque e caixa estornados' : r.voucher ? `Devolução registrada: ${fmt.money(r.voucher)} de vale-troca no saldo do cliente` : 'Devolução registrada', 'ok'); renderRoute();
     } });
   };
   const cn = $('#cn', m.footer); if (cn) { cn.onclick = rev('cancel'); $('#dv', m.footer).onclick = rev('return'); }
+  return s;
 }
 route('/loja/vendas', async (q) => {
   const page = layout('Vendas');
@@ -251,25 +260,7 @@ route('/loja/vendas', async (q) => {
   $('#ap').onclick = () => go('/loja/vendas' + qs({ from: $('#from').value, to: $('#to').value, status: $('#st').value }));
 }, { ...S, can: () => can('sales.view') });
 
-// ---------------- CLIENTES ----------------
-const customerFields = [{ name: 'name', label: 'Nome / Razão social', required: true, col: 8 }, { name: 'document', label: 'CPF/CNPJ', col: 4 }, { name: 'email', label: 'E-mail', type: 'email', col: 6 }, { name: 'phone', label: 'Telefone', col: 3 }, { name: 'whatsapp', label: 'WhatsApp', col: 3 }, { name: 'address', label: 'Endereço' }, { name: 'credit_limit', label: 'Limite de crédito (credário)', type: 'money', col: 6 }, { name: 'active', label: 'Ativo', type: 'checkbox', col: 6 }];
-route('/loja/clientes', async () => {
-  const page = layout('Clientes');
-  const rows = await GET('/store/customers');
-  const w = writable();
-  dataTable(card(page), {
-    rows, onRow: (c) => guard(async () => {
-      const d = await GET('/store/customers/' + c.id);
-      const m = modal({ title: d.name, body: html`<p class="muted">${[d.document, d.email, d.whatsapp || d.phone].filter(Boolean).join(' · ')}</p>${kpis([{ k: 'Limite de crédito', v: fmt.money(d.credit_limit) }, { k: 'Pontos de fidelidade', v: d.loyalty_points, cls: 'green' }, { k: 'Compras', v: d.sales.length }])}<h3>Histórico de compras</h3><div id="hs"></div><h3>Contas a receber / pagamentos</h3><div id="hr"></div>` });
-      dataTable($('#hs', m.body), { rows: d.sales, search: false, onRow: (s) => { m.close(); guard(() => showSale(s.id)); }, columns: [{ key: 'id', label: '#' }, { key: 'created_at', label: 'Data', fmt: fmt.dt }, { key: 'total', label: 'Total', num: true, fmt: fmt.money }, { key: 'status', label: 'Status', fmt: badge }] });
-      dataTable($('#hr', m.body), { rows: d.receivables, search: false, columns: [{ key: 'description', label: 'Descrição' }, { key: 'due_date', label: 'Vencimento', fmt: fmt.date }, { key: 'amount', label: 'Valor', num: true, fmt: fmt.money }, { key: 'status', label: 'Status', fmt: badge }, { key: 'received_at', label: 'Recebido em', fmt: fmt.date }] });
-    }),
-    toolbar: w ? html`<button class="btn green" id="new">${icon('plus')} Novo cliente</button>` : '',
-    columns: [{ key: 'name', label: 'Nome' }, { key: 'document', label: 'CPF/CNPJ' }, { key: 'whatsapp', label: 'WhatsApp', fmt: (v, r) => v || r.phone || '—' }, { key: 'credit_limit', label: 'Limite', num: true, fmt: fmt.money }, { key: 'open_balance', label: 'Em aberto', num: true, fmt: fmt.money }, { key: 'loyalty_points', label: 'Pontos', num: true }, { key: 'active', label: 'Status', fmt: (v) => badge(v ? 'active' : 'cancelled') }],
-    actions: w ? (c) => [{ label: 'Editar', onClick: () => openForm({ title: 'Editar cliente', fields: customerFields, values: c, onSubmit: async (v) => { await PUT('/store/customers/' + c.id, v); toast('Salvo', 'ok'); renderRoute(); } }) }] : null,
-  });
-  if (w) $('#new').onclick = () => openForm({ title: 'Novo cliente', fields: customerFields, values: { active: true }, onSubmit: async (v) => { await POST('/store/customers', v); toast('Cliente cadastrado', 'ok'); renderRoute(); } });
-}, S);
+// (Clientes: ver growth.js)
 
 // ---------------- FORNECEDORES / COMPRAS ----------------
 const supplierFields = [{ name: 'name', label: 'Nome / Razão social', required: true, col: 8 }, { name: 'document', label: 'CNPJ/CPF', col: 4 }, { name: 'email', label: 'E-mail', col: 6 }, { name: 'phone', label: 'Telefone', col: 6 }, { name: 'address', label: 'Endereço' }];
@@ -419,7 +410,8 @@ route('/loja/funcionarios', async () => {
 route('/loja/configuracoes', async () => {
   const page = layout('Configurações');
   const branches = await GET('/store/branches');
-  mount(page, html`<div class="grid2"><div class="card"><h2>Lojas (filiais)</h2><div id="br"></div></div>
+  mount(page, html`<div id="sset"></div><div class="grid2"><div class="card"><h2>Lojas (filiais)</h2><div id="br"></div>
+      ${['owner', 'manager', 'finance'].includes(App.state.me.user.role) ? html`<p class="small" style="margin-top:12px"><a href="#/loja/fiscal">Dados da empresa e nota fiscal →</a></p>` : ''}</div>
     <div class="card"><h2>Minha conta</h2><p>${App.state.me.user.name} · ${App.state.me.user.email}</p>
       <div class="row"><a class="btn ghost" href="#/trocar-senha">Alterar senha</a><button class="btn ghost" id="sess">Sessões ativas</button>
       ${App.state.me.user.totp_enabled ? html`<span class="badge green">2FA ativo</span>` : html`<button class="btn green" id="tfa">Ativar 2FA</button>`}</div>
@@ -430,6 +422,7 @@ route('/loja/configuracoes', async () => {
   $('#sess').onclick = () => guard(mySessions);
   const tfa = $('#tfa'); if (tfa) tfa.onclick = () => guard(async () => { const m = modal({ title: 'Autenticação em dois fatores', size: 'sm' }); await twoFactorSetup(m.body, () => { m.close(); App.state.me = null; renderRoute(); }); });
   const exp = $('#exp'); if (exp) exp.onclick = () => download('/store/export');
+  storeSettingsPanel($('#sset')).catch(fail);
 }, S);
 
 route('/loja/assinatura', async () => {
