@@ -8,7 +8,11 @@ const DEFAULTS = {
   fees: { debit: 0, credit: 0, credit_installment: 0, pix: 0 },
   goals: { store: 0, sellers: {} },
   alerts: { enabled: false, email: '', low_stock: true, expiring: true, payables: true },
-  fiscal: { environment: 'homologacao', nfce_series: '1', csc_id: '', default_cfop: '5102' },
+  fiscal: { environment: 'homologacao', nfce_series: '1', csc_id: '', default_cfop: '5102', provider: '', icms_csosn: '102' },
+  catalog: { enabled: false, whatsapp: '', message: '', only_in_stock: true, show_stock: false, pickup: true, delivery: false, delivery_fee: 0, min_order: 0, delivery_area: '', payments: ['pix', 'cash', 'debit', 'credit'], color: '#13a36e' },
+  loyalty: { enabled: false, redeem_points: 100, redeem_value: 5 },
+  monthly_report: { enabled: true, email: '' },
+  wa_templates: { collect: '', bill: '', birthday: '', missing: '', receipt_footer: '' },
   quotes: { valid_days: 7 },
   onboarding_dismissed: false,
 };

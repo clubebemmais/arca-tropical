@@ -164,7 +164,8 @@ async function onboardingCard(container) {
   const el = document.createElement('div'); el.className = 'dash-card onb';
   mount(el, html`<div class="dash-h"><h3>🚀 Primeiros passos</h3><div class="row" style="gap:10px"><span class="small muted">${d.done} de ${d.total} concluídos</span><button class="btn ghost sm" id="onbx">Ocultar</button></div></div>
     <div class="onb-bar"><div style="width:${pct}%"></div></div>
-    <div class="onb-steps">${d.steps.map((s, i) => html`<a class="onb-step ${s.done ? 'done' : ''}" href="#${s.href}"><span class="n">${s.done ? '✓' : i + 1}</span><div><b>${s.title}</b><div class="small muted">${s.desc}</div>${s.done ? '' : html`<span class="cta">${s.cta} →</span>`}</div></a>`)}</div>`);
+    <div class="onb-steps">${d.steps.map((s, i) => html`<a class="onb-step ${s.done ? 'done' : ''}" href="#${s.href}"><span class="n">${s.done ? '✓' : i + 1}</span><div><b>${s.title}</b><div class="small muted">${s.desc}</div>${s.done ? '' : html`<span class="cta">${s.cta} →</span>`}${s.lesson && !s.done ? html` <span class="onb-les" data-les="${s.lesson}">🎓 ver aula</span>` : ''}</div></a>`)}</div>`);
+  $$('[data-les]', el).forEach((x) => x.onclick = (e) => { e.preventDefault(); e.stopPropagation(); go('/loja/treinamentos?aula=' + x.dataset.les); });
   container.prepend(el);
   $('#onbx', el).onclick = () => guard(async () => { await PUT('/store/settings', { onboarding_dismissed: true }); el.remove(); });
 }
@@ -220,6 +221,7 @@ async function customerCard(id) {
   const cb = $('#cbal', m.body); if (cb) cb.onclick = () => openForm({ title: 'Ajustar saldo do cliente', size: 'sm', intro: html`<p class="small muted">Saldo atual: <b>${brl(d.balance)}</b>. Use valor positivo para dar crédito (vale-troca, brinde) e negativo para retirar.</p>`,
     fields: [{ name: 'amount', label: 'Valor (R$)', type: 'number', step: '0.01', required: true }, { name: 'notes', label: 'Motivo', required: true }],
     onSubmit: async (v) => { const r = await POST(`/store/customers/${d.id}/balance`, v); toast(`Novo saldo: ${brl(r.balance)}`, 'ok'); m.close(); customerCard(d.id); } });
+  if (typeof spLoyalty === 'function') spLoyalty(d, m);
   tabs($('#ctabs', m.body), [`Compras (${d.sales.length})`, `Credário (${d.receivables.length})`, `Saldo (${d.balance_moves.length})`], (i, body) => {
     if (i === 0) dataTable(body, { rows: d.sales, search: false, empty: 'Nenhuma compra ainda.', onRow: (s) => { m.close(); guard(() => showSale(s.id)); }, columns: [{ key: 'id', label: '#' }, { key: 'created_at', label: 'Data', fmt: fmt.dt }, { key: 'total', label: 'Total', num: true, fmt: fmt.money }, { key: 'status', label: 'Status', fmt: badge }] });
     if (i === 1) dataTable(body, { rows: d.receivables, search: false, empty: 'Nenhuma compra no credário.', columns: [{ key: 'description', label: 'Descrição' }, { key: 'due_date', label: 'Vencimento', fmt: (v, r) => html`${fmt.date(v)}${r.status === 'open' && v < today() ? html` <span class="badge red">vencida</span>` : ''}` }, { key: 'amount', label: 'Valor', num: true, fmt: fmt.money }, { key: 'status', label: 'Status', fmt: badge }, { key: 'received_at', label: 'Recebido em', fmt: fmt.date }] });
@@ -318,12 +320,13 @@ route('/loja/metas', async (q) => {
   const page = layout('Metas e comissões');
   const month = q.m || new Date().toISOString().slice(0, 7);
   const g = await GET('/store/goals?month=' + month);
+  setTimeout(() => { const tv = $('#tvm'); if (tv) tv.onclick = () => guard(spGoalsTv); }, 0);
   const st = g.store, p = Math.min(100, st.progress || 0);
   const monthName = new Date(month + '-15').toLocaleDateString('pt-BR', { month: 'long', year: 'numeric' });
   const remainingDays = Math.max(0, g.days_in_month - g.days_elapsed);
   const perDay = st.goal > st.total && remainingDays ? (st.goal - st.total) / remainingDays : 0;
   mount(page, html`<div class="row space" style="margin-bottom:14px;flex-wrap:wrap;gap:10px"><div class="row" style="gap:8px"><input type="month" id="mm" value="${month}" style="width:auto"><span class="muted">${monthName}</span></div>
-      ${g.can_manage && writable() ? html`<button class="btn green" id="set">🎯 Definir metas e comissões</button>` : ''}</div>
+      <div class="row" style="gap:8px"><button class="btn ghost" id="tvm">📺 Modo TV</button>${g.can_manage && writable() ? html`<button class="btn green" id="set">🎯 Definir metas e comissões</button>` : ''}</div></div>
     <div class="goal-hero"><div class="grow"><div class="k">Meta da loja</div><div class="v">${brl(st.total)} <small>de ${st.goal ? brl(st.goal) : 'meta não definida'}</small></div>
       <div class="goal-track big"><div class="goal-fill ${p >= 100 ? 'win' : ''}" style="width:${st.goal ? p : 0}%"></div></div>
       <div class="row space small"><span>${st.goal ? html`<b>${fmt.pct(st.progress)}</b> atingido` : 'Defina uma meta para acompanhar o progresso'}</span><span>${st.sales} venda(s) · projeção do mês ${brl(st.projection)}</span></div></div>
@@ -366,7 +369,7 @@ async function storeSettingsPanel(container) {
     form.onsubmit = (e) => { e.preventDefault(); guard(async () => { await PUT('/store/settings', build(readForm(form, fields))); await Store.settings(true); toast('Configurações salvas', 'ok'); }); };
     return form;
   };
-  tabs($('#stabs', container), ['🧾 Cupom', '🎁 Cashback', '💳 Taxas', '📧 Avisos', '⚡ Pix automático', '📝 Orçamentos'], (i, body) => {
+  tabs($('#stabs', container), ['🧾 Cupom', '🎁 Cashback', '💳 Taxas', '📧 Avisos', '⚡ Pix automático', '📝 Orçamentos', '⭐ Fidelidade', '💬 Mensagens WhatsApp', '📊 Resumo mensal'], (i, body) => {
     mount(body, '');
     if (i === 0) sectionForm(body, [{ name: 'width', label: 'Papel padrão do cupom', type: 'select', empty: false, options: [['58', 'Bobina 58 mm'], ['80', 'Bobina 80 mm'], ['a4', 'Folha A4']], col: 6 },
       { name: 'show_cashback', label: 'Mostrar cashback e saldo no cupom', type: 'checkbox', col: 6 }, { name: 'footer', label: 'Mensagem no rodapé do cupom', type: 'textarea', placeholder: 'Ex.: Trocas em até 30 dias com este comprovante. Obrigado e volte sempre!' }],
@@ -397,6 +400,15 @@ async function storeSettingsPanel(container) {
       const rm = $('#mprm', body); if (rm) rm.onclick = () => guard(async () => { if (await confirmBox('Desconectar o Pix automático?')) { await PUT('/store/settings/mercadopago', { access_token: null }); await Store.settings(true); renderRoute(); } });
     }
     if (i === 5) sectionForm(body, [{ name: 'valid_days', label: 'Validade padrão dos orçamentos (dias)', type: 'number', step: '1', col: 6 }], s.quotes, (v) => ({ quotes: { valid_days: v.valid_days || 7 } }));
+    if (i === 6) sectionForm(body, [{ name: 'enabled', label: 'Ativar programa de pontos', type: 'checkbox' }, { name: 'redeem_points', label: 'Pontos para trocar', type: 'number', step: '1', col: 6 }, { name: 'redeem_value', label: 'Valor que vira saldo (R$)', type: 'number', step: '0.01', col: 6 }],
+      s.loyalty, (v) => ({ loyalty: { enabled: v.enabled, redeem_points: Number(v.redeem_points || 100), redeem_value: Number(v.redeem_value || 5) } }),
+      html`<p class="small muted c12">Cada R$ 1 em compras de um cliente identificado vale 1 ponto (já vem sendo contado nas vendas). Quando juntar os pontos, você troca por saldo na ficha do cliente e ele usa como desconto no PDV. Funciona junto com o cashback.</p>`);
+    if (i === 7) sectionForm(body, [{ name: 'birthday', label: '🎂 Parabéns de aniversário', type: 'textarea', placeholder: 'Ex.: Feliz aniversário, {nome}! Venha buscar seu presente na {loja} 🎁' }, { name: 'missing', label: '👋 Sentimos sua falta', type: 'textarea' },
+      { name: 'collect', label: '💰 Cobrança do fiado', type: 'textarea', placeholder: 'Olá, {nome}! Lembrete das parcelas em aberto na {loja}:\n{parcelas}\nTotal: {total}' }, { name: 'bill', label: '📥 Lembrete de conta a receber', type: 'textarea', placeholder: 'Olá, {nome}! Lembrete: {descricao} de {valor} vence em {vencimento}.' }],
+      s.wa_templates || {}, (v) => ({ wa_templates: { birthday: v.birthday || '', missing: v.missing || '', collect: v.collect || '', bill: v.bill || '' } }),
+      html`<p class="small muted c12">Deixe em branco para usar a mensagem padrão. Pode usar: <b>{nome}</b>, <b>{loja}</b>; na cobrança também <b>{parcelas}</b> e <b>{total}</b>; no lembrete de conta <b>{descricao}</b>, <b>{valor}</b> e <b>{vencimento}</b>.</p>`);
+    if (i === 8) sectionForm(body, [{ name: 'enabled', label: 'Receber o resumo do mês por e-mail (todo dia 1º)', type: 'checkbox' }, { name: 'email', label: 'E-mail (em branco = e-mail do proprietário)', type: 'email' }],
+      s.monthly_report || {}, (v) => ({ monthly_report: { enabled: v.enabled, email: v.email || '' } }), html`<p class="small muted c12">Vendas, lucro, campeões de venda, meta e as contas do mês seguinte. <a href="#/loja/resumo">Ver o resumo do mês passado</a>.</p>`);
   });
 }
 

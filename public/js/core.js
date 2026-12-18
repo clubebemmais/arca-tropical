@@ -277,9 +277,9 @@ function menuFor(me) {
   ];
   return [
     ['/loja', 'Dashboard', 'home'], can('sales.create') && ['/loja/pdv', 'PDV – Frente de caixa', 'cart'], ['/loja/produtos', 'Produtos', 'box'],
-    can('stock.view') && ['/loja/estoque', 'Estoque', 'boxes'], can('sales.view') && ['/loja/vendas', 'Vendas', 'receipt'], can('sales.create') && ['/loja/orcamentos', 'Orçamentos', 'clipboard'], ['/loja/clientes', 'Clientes', 'users'], ['/loja/metas', 'Metas e comissões', 'target'],
+    can('stock.view') && ['/loja/estoque', 'Estoque', 'boxes'], can('sales.view') && ['/loja/vendas', 'Vendas', 'receipt'], can('sales.create') && ['/loja/orcamentos', 'Orçamentos', 'clipboard'], ['/loja/catalogo', 'Catálogo online', 'tag'], ['/loja/clientes', 'Clientes', 'users'], ['/loja/metas', 'Metas e comissões', 'target'],
     hasModule('suppliers') && ['/loja/fornecedores', 'Fornecedores', 'truck'], hasModule('purchases') && ['/loja/compras', 'Compras', 'bag'],
-    hasModule('finance') && can('finance.view') && ['/loja/contas', 'Contas a pagar e receber', 'wallet'], hasModule('finance') && can('finance.view') && ['/loja/financeiro', 'Financeiro', 'money'], ['/loja/relatorios', 'Relatórios', 'chart'],
+    hasModule('finance') && can('finance.view') && ['/loja/contas', 'Contas a pagar e receber', 'wallet'], hasModule('finance') && can('finance.view') && ['/loja/financeiro', 'Financeiro', 'money'], ['/loja/relatorios', 'Relatórios', 'chart'], ['owner', 'manager', 'finance'].includes(me.user.role) && ['/loja/resumo', 'Resumo do mês', 'trend'],
     can('staff.manage') && ['/loja/funcionarios', 'Funcionários', 'user'], can('hr.manage') && ['/loja/dp', 'Departamento pessoal', 'idcard'], ['/loja/ponto', 'Meu ponto', 'clock'], ['owner', 'manager', 'finance'].includes(me.user.role) && ['/loja/fiscal', 'Nota fiscal', 'file'], ['owner', 'manager', 'finance'].includes(me.user.role) && ['/loja/credito', 'Crédito para o negócio', 'coin'], (['owner', 'manager', 'finance'].includes(me.user.role) || can('finance.view')) && ['/loja/contabilidade', 'Contabilidade', 'calc'], ['/loja/aplicativos', 'Loja de aplicativos', 'apps'], ['/loja/configuracoes', 'Configurações', 'gear'],
     me.user.role === 'owner' && ['/loja/assinatura', 'Assinatura e faturas', 'card'], ['/loja/treinamentos', 'Treinamentos', 'book'], ['/loja/novidades', 'Novidades do sistema', 'sparkle'], ['/loja/sugestoes', 'Sugestões de melhoria', 'bulb'], ['/loja/suporte', 'Suporte', 'help'],
   ].filter(Boolean);
@@ -308,6 +308,7 @@ function layout(title, body) {
     <div class="main"><div class="topbar"><button class="iconbtn" id="tg" aria-label="Menu">${icon('menu')}</button><div class="title">${title}</div>
       <span class="sync on hidden" id="netstate"></span>
       ${me.user.role === 'admin' && !me.impersonation ? html`<button class="ax-sbtn" id="axs" title="Buscar (Ctrl+K)">${icon('search')}<span>Buscar cliente, fatura, chamado…</span><kbd>Ctrl K</kbd></button>` : ''}
+      ${co && me.user.role !== 'admin' && !me.impersonation ? html`<button class="iconbtn nt-bell" id="spbell" title="Avisos" aria-label="Avisos">${icon('bell')}<span class="nt-badge" hidden></span></button>` : ''}
       ${me.user.role === 'admin' && !me.impersonation ? html`<button class="iconbtn nt-bell" id="ntbell" title="Avisos" aria-label="Avisos">${icon('bell')}<span class="nt-badge" hidden></span></button>` : ''}
       <button class="iconbtn" id="logout" title="Sair" aria-label="Sair">${icon('logout')}</button></div>
       <div class="content">${banner}<div id="page">${body || ''}</div></div></div></div>`);
@@ -318,12 +319,13 @@ function layout(title, body) {
   };
   $('.scrim').onclick = () => shell.classList.remove('mobile-open');
   $$('.sidebar nav a').forEach((a) => a.addEventListener('click', () => shell.classList.remove('mobile-open')));
-  $('#logout').onclick = async () => { const r = await guard(() => POST('/auth/logout')); if (window.AdminAlerts) AdminAlerts.stop(); App.state.me = null; if (r?.impersonation_ended) return go(sessionStorage.getItem('arca_imp_back') || '/master'); go('/login'); };
+  $('#logout').onclick = async () => { const r = await guard(() => POST('/auth/logout')); if (window.AdminAlerts) AdminAlerts.stop(); if (typeof StoreBell !== 'undefined') StoreBell.stop(); App.state.me = null; if (r?.impersonation_ended) return go(sessionStorage.getItem('arca_imp_back') || '/master'); go('/login'); };
   const ie = $('#impEnd'); if (ie) ie.onclick = () => guard(async () => { await POST('/auth/impersonation/end'); App.state.me = null; go(sessionStorage.getItem('arca_imp_back') || '/master/empresas'); });
   if (co && !co.is_demo && !me.impersonation) showAnnouncements();
   document.title = `${title} · ${brand}`;
   if (window.AdminAlerts && me.user.role === 'admin') AdminAlerts.mount(path);
-  const axs = $('#axs'); if (axs && window.AxSearch) axs.onclick = () => AxSearch.open();
+  if (typeof StoreBell !== 'undefined' && $('#spbell')) StoreBell.mount();
+  const axs = $('#axs'); if (axs && typeof AxSearch !== 'undefined') axs.onclick = () => AxSearch.open();
   return $('#page');
 }
 // Comunicados da plataforma para as lojas (fechados ficam ocultos neste aparelho)

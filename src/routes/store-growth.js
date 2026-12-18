@@ -32,6 +32,9 @@ module.exports = function register(router, { cid, balanceMove }) {
     fees: z.object({ debit: pct.optional(), credit: pct.optional(), credit_installment: pct.optional(), pix: pct.optional() }).optional(),
     alerts: z.object({ enabled: z.boolean().optional(), email: z.string().email().optional().or(z.literal('')), low_stock: z.boolean().optional(), expiring: z.boolean().optional(), payables: z.boolean().optional() }).optional(),
     quotes: z.object({ valid_days: z.coerce.number().int().min(1).max(365).optional() }).optional(),
+    loyalty: z.object({ enabled: z.boolean().optional(), redeem_points: z.coerce.number().int().min(1).max(1000000).optional(), redeem_value: z.coerce.number().min(0.01).max(100000).optional() }).optional(),
+    monthly_report: z.object({ enabled: z.boolean().optional(), email: z.string().email().optional().or(z.literal('')) }).optional(),
+    wa_templates: z.object(Object.fromEntries(['collect', 'bill', 'birthday', 'missing', 'receipt_footer'].map((k) => [k, z.string().max(1000).optional()]))).optional(),
     onboarding_dismissed: z.boolean().optional(),
   }).strict();
   router.put('/settings', async (req, res) => {
@@ -86,16 +89,19 @@ module.exports = function register(router, { cid, balanceMove }) {
       (SELECT count(*) FROM sales WHERE company_id=$1) AS sales,
       (SELECT count(*) FROM users WHERE company_id=$1) AS users,
       (SELECT count(*) FROM customers WHERE company_id=$1) AS customers,
-      (SELECT (cnpj IS NOT NULL OR owner_cpf IS NOT NULL) AND (phone IS NOT NULL OR whatsapp IS NOT NULL) AND city IS NOT NULL FROM companies WHERE id=$1) AS company_ok`, [id])).rows[0];
+      (SELECT (cnpj IS NOT NULL OR owner_cpf IS NOT NULL) AND (phone IS NOT NULL OR whatsapp IS NOT NULL) AND city IS NOT NULL FROM companies WHERE id=$1) AS company_ok,
+      (SELECT mp_access_token_enc IS NOT NULL FROM companies WHERE id=$1) AS mp_ok`, [id])).rows[0];
     const s = await storeSettings.get(id);
+    const payOk = r.mp_ok || Object.values(s.fees || {}).some((v) => Number(v) > 0);
     const steps = [
-      { key: 'company', title: 'Complete os dados da loja', desc: 'CNPJ/CPF, telefone e endereço aparecem no cupom e no orçamento.', done: Boolean(r.company_ok), href: req.user.role === 'owner' ? '/loja/fiscal' : '/loja/configuracoes', cta: 'Completar' },
-      { key: 'products', title: 'Cadastre seus produtos', desc: 'Um por um ou vários de uma vez pela planilha do Excel.', done: r.products > 0, href: '/loja/produtos', cta: 'Cadastrar' },
-      { key: 'cash', title: 'Abra o caixa', desc: 'Informe o fundo de troco e comece a vender.', done: r.cash > 0, href: '/loja/pdv', cta: 'Abrir caixa' },
-      { key: 'sale', title: 'Faça a primeira venda', desc: 'Pelo PDV, no computador ou no celular.', done: r.sales > 0, href: '/loja/pdv', cta: 'Vender' },
-      { key: 'customer', title: 'Cadastre um cliente', desc: 'Para usar credário, cashback e mensagens no WhatsApp.', done: r.customers > 0, href: '/loja/clientes', cta: 'Cadastrar' },
-      { key: 'staff', title: 'Convide um funcionário', desc: 'Cada um com o seu acesso e as suas permissões.', done: r.users > 1, href: '/loja/funcionarios', cta: 'Convidar', perm: 'staff.manage' },
-    ].filter((x) => !x.perm || hasPermission(req.user, x.perm) || req.user.role === 'owner');
+      { key: 'company', title: 'Complete os dados da loja', desc: 'CNPJ/CPF, telefone e endereço aparecem no cupom e no orçamento.', done: Boolean(r.company_ok), href: req.user.role === 'owner' ? '/loja/fiscal' : '/loja/configuracoes', cta: 'Completar', lesson: 'empresa' },
+      { key: 'products', title: 'Cadastre seus produtos', desc: 'Um por um ou vários de uma vez pela planilha do Excel.', done: r.products > 0, href: '/loja/produtos', cta: 'Cadastrar', lesson: 'cadastro' },
+      { key: 'payments', title: 'Configure as formas de pagamento', desc: 'Pix com QR Code automático e as taxas da maquininha, para o lucro sair certo.', done: Boolean(payOk), href: '/loja/configuracoes', cta: 'Configurar', lesson: 'empresa', perm: 'owner' },
+      { key: 'cash', title: 'Abra o caixa', desc: 'Informe o fundo de troco e comece a vender.', done: r.cash > 0, href: '/loja/pdv', cta: 'Abrir caixa', lesson: 'caixa' },
+      { key: 'sale', title: 'Faça a primeira venda', desc: 'Pelo PDV, no computador ou no celular.', done: r.sales > 0, href: '/loja/pdv', cta: 'Vender', lesson: 'vender' },
+      { key: 'customer', title: 'Cadastre um cliente', desc: 'Para usar credário, cashback e mensagens no WhatsApp.', done: r.customers > 0, href: '/loja/clientes', cta: 'Cadastrar', lesson: 'clientes' },
+      { key: 'staff', title: 'Convide um funcionário', desc: 'Cada um com o seu acesso e as suas permissões.', done: r.users > 1, href: '/loja/funcionarios', cta: 'Convidar', perm: 'staff.manage', lesson: 'usuarios' },
+    ].filter((x) => !x.perm || req.user.role === 'owner' || (x.perm !== 'owner' && hasPermission(req.user, x.perm)));
     res.json({ steps, done: steps.filter((x) => x.done).length, total: steps.length, dismissed: s.onboarding_dismissed });
   });
 
@@ -286,7 +292,7 @@ module.exports = function register(router, { cid, balanceMove }) {
       ['Regime tributário', Boolean(co.tax_regime)],
       ['Endereço completo (CEP, rua, número, bairro, cidade e UF)', Boolean(co.zip && co.street && co.number && co.district && co.city && co.state)],
       [`NCM em todos os produtos ativos (${prod.missing_ncm} sem NCM válido)`, Number(prod.missing_ncm) === 0 && Number(prod.total) > 0],
-      ['Emissor de notas contratado e ativado', app?.request_status === 'active'],
+      ['Emissor de notas contratado e conectado', app?.request_status === 'active' || Boolean(s.fiscal.provider && (await db.query('SELECT fiscal_token_enc IS NOT NULL AS t FROM companies WHERE id=$1', [cid(req)])).rows[0].t)],
     ].map(([label, ok]) => ({ label, ok }));
     res.json({ company: co, fiscal: s.fiscal, products: prod, checks, app_id: app?.id || null, app_status: app?.request_status || null, ready: checks.every((c) => c.ok) });
   });

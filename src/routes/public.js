@@ -153,4 +153,5 @@ router.post('/accountant-apply', signupLimiter, async (req, res) => {
   res.status(201).json({ ok: true });
 });
 
+require('./store-pro').publicRoutes(router);
 module.exports = router;

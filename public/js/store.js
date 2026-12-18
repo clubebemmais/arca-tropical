@@ -160,6 +160,7 @@ async function showSale(id) {
     } });
   };
   const cn = $('#cn', m.footer); if (cn) { cn.onclick = rev('cancel'); $('#dv', m.footer).onclick = rev('return'); }
+  if (typeof spNfce === 'function') spNfce(s, m.footer).catch(() => {});
   return s;
 }
 // /loja/vendas: ver pages.js

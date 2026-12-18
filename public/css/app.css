@@ -1220,3 +1220,33 @@ td input[data-ck] { width: 18px; height: 18px; cursor: pointer; }
 
 #ar, #hq { width: auto; } #hq { min-width: 200px; }
 #mm, #tas { width: auto; } #tas { min-width: 180px; }
+
+/* ---------- Area das lojas PRO ---------- */
+.sp-pop .sp-live { display: flex; flex-direction: column; gap: 6px; padding: 8px 10px; border-bottom: 1px solid var(--line); }
+.sp-lv { display: flex; gap: 10px; align-items: center; padding: 8px 10px; border-radius: 10px; text-decoration: none; color: var(--text); background: var(--blue-soft); }
+.sp-lv.red { background: var(--red-soft); } .sp-lv.amber { background: var(--amber-soft); } .sp-lv.green { background: var(--green-soft); }
+.sp-lv > span { font-size: 20px; } .sp-lv b { display: block; font-size: 14px; } .sp-lv small { color: var(--muted); font-size: 12.5px; }
+.onb-les { font-size: 12.5px; color: var(--navy-3); text-decoration: underline; cursor: pointer; margin-left: 6px; }
+.sp-orders { display: flex; flex-direction: column; gap: 10px; }
+.sp-o { border: 1px solid var(--line); border-left: 4px solid var(--amber); border-radius: 12px; padding: 12px 14px; display: flex; flex-direction: column; gap: 4px; }
+.sp-o.confirmed { border-left-color: var(--navy-3); } .sp-o.done { border-left-color: var(--green); } .sp-o.cancelled { border-left-color: #c3cdd9; opacity: .75; }
+.sp-ot { font-size: 18px; }
+.sp-share { display: flex; gap: 20px; align-items: center; flex-wrap: wrap; } .sp-qr { width: 200px; background: #fff; border: 1px solid var(--line); border-radius: 12px; padding: 8px; } .sp-qr svg { width: 100%; height: auto; }
+.sp-share > div:last-child { flex: 1; min-width: 240px; } .sp-share a { word-break: break-all; }
+.sp-top { margin: 0; padding-left: 22px; } .sp-top li { margin: 8px 0; } .sp-top li b { display: inline-block; min-width: 50%; } .sp-top li span { float: right; font-weight: 700; } .sp-top small { display: block; color: var(--muted); }
+.sp-hl { display: grid; grid-template-columns: repeat(auto-fill, minmax(160px, 1fr)); gap: 8px; }
+.sp-hl > div { border: 1px solid var(--line); border-radius: 12px; padding: 10px 12px; } .sp-hl small { display: block; color: var(--muted); font-size: 12px; } .sp-hl b { font-size: 17px; } .sp-hl em { display: block; font-style: normal; font-size: 12px; color: var(--muted); }
+.sp-pays > div { display: grid; grid-template-columns: 110px 1fr 100px; gap: 8px; align-items: center; margin: 6px 0; font-size: 14px; }
+.sp-pays .bar { height: 10px; background: #edf1f6; border-radius: 99px; overflow: hidden; } .sp-pays .bar i { display: block; height: 100%; background: var(--green); } .sp-pays b { text-align: right; }
+.sp-loy { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; background: var(--amber-soft); border-radius: 12px; padding: 10px 14px; margin: 10px 0; }
+.sp-tv { position: fixed; inset: 0; z-index: 300; background: linear-gradient(135deg, #0b2545, #13315c); color: #fff; padding: 4vh 5vw; overflow: auto; display: flex; flex-direction: column; gap: 3vh; }
+.sp-tvx { position: absolute; top: 16px; right: 16px; border: 0; background: rgba(255,255,255,.15); color: #fff; width: 44px; height: 44px; border-radius: 50%; font-size: 18px; cursor: pointer; }
+.sp-tvh h1 { margin: 0; font-size: clamp(28px, 4vw, 56px); } .sp-tvh span { color: #9fb3cc; font-size: clamp(14px, 1.6vw, 22px); text-transform: capitalize; }
+.sp-tvg { display: grid; grid-template-columns: 1fr 1.2fr; gap: 4vw; align-items: start; flex: 1; }
+.sp-tvs small { color: #9fb3cc; font-size: clamp(14px, 1.6vw, 22px); } .sp-tvs b { display: block; font-size: clamp(40px, 7vw, 110px); line-height: 1.05; color: #7fe0b8; } .sp-tvs span { color: #cfd9e8; font-size: clamp(14px, 1.5vw, 20px); }
+.sp-tvbar { height: 22px; background: rgba(255,255,255,.12); border-radius: 99px; overflow: hidden; margin: 14px 0 8px; } .sp-tvbar i { display: block; height: 100%; background: #13a36e; border-radius: 99px; } .sp-tvbar.sm { height: 8px; margin: 6px 0 0; grid-column: 1 / -1; }
+.sp-tvr { display: flex; flex-direction: column; gap: 1.4vh; }
+.sp-tvr > div { display: grid; grid-template-columns: 60px 1fr auto; align-items: center; gap: 12px; background: rgba(255,255,255,.07); border-radius: 16px; padding: 1.4vh 18px; font-size: clamp(16px, 1.8vw, 28px); }
+.sp-tvr .pos { font-size: 1.3em; text-align: center; } .sp-tvr .v { font-weight: 800; } .sp-tvr .top1 { background: rgba(255,212,121,.18); }
+.sp-tvf { color: #7d93ae; font-size: 13px; margin: 0; }
+@media (max-width: 800px) { .sp-tvg { grid-template-columns: 1fr; } }

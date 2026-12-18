@@ -304,7 +304,25 @@ async function accountantPage() {
     ld: [{ '@context': 'https://schema.org', '@type': 'WebPage', name: 'Contador parceiro', url }] });
 }
 
+// Catalogo online da loja (pagina publica, pedidos pelo WhatsApp)
+async function catalogPage(slug) {
+  const db = require('../db');
+  const co = (await db.query("SELECT trade_name, city, state, settings FROM companies WHERE lower(catalog_slug)=lower($1) AND status='active'", [slug])).rows[0];
+  const on = co && co.settings?.catalog?.enabled;
+  const name = on ? co.trade_name : 'Catálogo';
+  const desc = on ? `Veja os produtos e preços da ${co.trade_name}${co.city ? ` em ${co.city}` : ''} e faça seu pedido pelo WhatsApp.` : 'Catálogo não encontrado.';
+  return `<!doctype html><html lang="pt-BR"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>${esc(name)} · Catálogo</title><meta name="description" content="${esc(desc)}"><meta property="og:title" content="${esc(name)}"><meta property="og:description" content="${esc(desc)}">
+${on ? '' : '<meta name="robots" content="noindex">'}<meta name="theme-color" content="${esc(on && /^#[0-9a-f]{6}$/i.test(co.settings.catalog.color || '') ? co.settings.catalog.color : '#13a36e')}">
+<link rel="icon" href="/img/logo.svg"><link rel="stylesheet" href="/css/catalog.css"><script src="/js/catalog.js" defer></script></head>
+<body data-slug="${esc(slug)}"><div id="cat"><div class="ct-load">Carregando catálogo…</div></div><noscript>Ative o JavaScript para ver o catálogo.</noscript></body></html>`;
+}
+
 module.exports = function register(app) {
+  app.get('/catalogo/:slug', async (req, res) => {
+    if (!/^[a-z0-9-]{3,40}$/i.test(req.params.slug)) return res.status(404).type('html').send('Catálogo não encontrado');
+    res.type('html').set('Cache-Control', 'no-cache').send(await catalogPage(req.params.slug));
+  });
   app.get('/para/:slug', async (req, res, next) => {
     if (!SEGMENTS[req.params.slug]) return next();
     res.type('html').set('Cache-Control', 'public, max-age=600').send(await segmentPage(req.params.slug));
