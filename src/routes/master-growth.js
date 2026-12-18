@@ -136,10 +136,10 @@ module.exports = function register(router) {
 
   // ================= CHAMADOS DE SUPORTE =================
   router.get('/tickets', async (req, res) => {
-    res.json((await db.query(`SELECT t.*, c.trade_name AS company, u.name AS opened_by_name,
+    res.json((await db.query(`SELECT t.*, c.trade_name AS company, u.name AS opened_by_name, au.name AS assigned_name, (t.status='open' AND t.first_response_at IS NULL AND t.due_at < now()) AS sla_late,
         (SELECT count(*) FROM support_messages m WHERE m.ticket_id=t.id) AS messages,
         (SELECT from_admin FROM support_messages m WHERE m.ticket_id=t.id ORDER BY id DESC LIMIT 1) AS last_from_admin
-      FROM support_tickets t JOIN companies c ON c.id=t.company_id LEFT JOIN users u ON u.id=t.opened_by
+      FROM support_tickets t JOIN companies c ON c.id=t.company_id LEFT JOIN users u ON u.id=t.opened_by LEFT JOIN users au ON au.id=t.assigned_to
       WHERE ($1::text IS NULL OR t.status=$1) ORDER BY CASE t.status WHEN 'open' THEN 0 WHEN 'waiting' THEN 1 WHEN 'answered' THEN 2 ELSE 3 END, t.updated_at DESC LIMIT 500`, [req.query.status || null])).rows);
   });
   router.get('/tickets/:id', async (req, res) => {
@@ -154,7 +154,7 @@ module.exports = function register(router) {
     const t = (await db.query('SELECT t.*, u.email FROM support_tickets t LEFT JOIN users u ON u.id=t.opened_by WHERE t.id=$1', [req.params.id])).rows[0];
     if (!t) throw new HttpError(404, 'Chamado não encontrado');
     await db.query('INSERT INTO support_messages (ticket_id, company_id, author_id, from_admin, body) VALUES ($1,$2,$3,true,$4)', [t.id, t.company_id, req.user.id, d.body]);
-    await db.query(`UPDATE support_tickets SET status=$2, updated_at=now(), closed_at=CASE WHEN $2='closed' THEN now() END WHERE id=$1`, [t.id, d.close ? 'closed' : 'answered']);
+    await db.query(`UPDATE support_tickets SET status=$2, updated_at=now(), closed_at=CASE WHEN $2='closed' THEN now() END, first_response_at=COALESCE(first_response_at, now()), assigned_to=COALESCE(assigned_to, $3) WHERE id=$1`, [t.id, d.close ? 'closed' : 'answered', req.user.id]);
     await db.query("INSERT INTO notifications (company_id, user_id, kind, title, body) VALUES ($1,$2,'support_reply',$3,$4)", [t.company_id, t.opened_by, `Resposta no chamado #${t.id}`, d.body.slice(0, 300)]);
     if (t.email) await sendMail({ to: t.email, subject: `Resposta do suporte – chamado #${t.id}: ${t.subject}`, text: `${d.body}\n\nResponda pelo painel em Suporte.` });
     await audit({ req, action: 'ticket.replied', entity: 'support_tickets', entityId: t.id, data: { close: !!d.close } });

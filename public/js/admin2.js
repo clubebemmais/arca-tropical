@@ -102,7 +102,11 @@ async function adminTicket(id) {
   const t = await GET('/master/tickets/' + id);
   const m = modal({ title: `Chamado #${t.id} · ${t.subject}`, size: 'lg', footer: true, body: html`<div class="row space small muted" style="margin-bottom:10px"><span><a href="#/master/empresa?id=${t.company_id}">${t.company}</a> · ${t.opened_by_name || ''} ${t.opened_by_email ? '· ' + t.opened_by_email : ''}</span>
       <span>${TK_CAT[t.category]} · <span class="badge ${TK_PRI[t.priority][1]}">${TK_PRI[t.priority][0]}</span> · <span class="badge ${TK_ST[t.status][1]}">${TK_ST[t.status][0]}</span></span></div>
-    ${ticketThread(t, { admin: true })}<form class="form" id="rp"><label class="f c12">Resposta<textarea name="body" rows="4" required placeholder="Escreva a resposta para o cliente…"></textarea></label></form>` });
+    <div class="row" style="gap:8px;margin-bottom:8px;flex-wrap:wrap">${axSla(t)}<span class="small muted">Responsável:</span><select id="tas"><option value="">— ninguém —</option></select></div>
+    ${ticketThread(t, { admin: true })}<form class="form" id="rp"><label class="f c12"><span class="row space">Resposta <button type="button" class="linkbtn" id="tcan">⚡ Respostas prontas</button></span><textarea name="body" rows="4" required placeholder="Escreva a resposta para o cliente…"></textarea></label></form>` });
+  $('#tcan', m.body).onclick = () => guard(() => axCannedPicker($('#rp textarea', m.body), t));
+  GET('/master/team').then((team) => { const sel = $('#tas', m.body); if (!sel) return; mount(sel, html`<option value="">— ninguém —</option>${team.map((u) => html`<option value="${u.id}" ${String(u.id) === String(t.assigned_to) ? raw('selected') : ''}>${u.name}</option>`)}`);
+    sel.onchange = () => guard(async () => { await POST(`/master/tickets/${t.id}/assign`, { user_id: sel.value ? Number(sel.value) : null }); toast('Responsável atualizado', 'ok'); }); }).catch(() => {});
   mount(m.footer, html`${t.phone ? html`<button class="btn wa" id="tw">WhatsApp</button>` : ''}<button class="btn ghost" id="tv">👁️ Ver como cliente</button><div class="grow"></div>
     ${t.status !== 'closed' ? html`<button class="btn ghost" id="tc">Fechar sem responder</button>` : ''}<button class="btn ghost" id="sendc">Responder e fechar</button><button class="btn green" id="send">Responder</button>`);
   const send = (close) => guard(async () => { const b = $('#rp textarea', m.body).value.trim(); if (!b) return toast('Escreva a resposta', 'err'); await POST(`/master/tickets/${t.id}/messages`, { body: b, close }); m.close(); toast('Resposta enviada', 'ok'); renderRoute(); });
@@ -113,14 +117,22 @@ async function adminTicket(id) {
 }
 route('/master/suporte', async (q) => {
   const page = layout('Suporte e chamados');
-  const [tickets, notes] = await Promise.all([GET('/master/tickets'), GET('/master/notifications')]);
+  const [tickets, notes, st] = await Promise.all([GET('/master/tickets'), GET('/master/notifications'), GET('/master/support-stats')]);
   const open = tickets.filter((t) => t.status === 'open').length;
-  mount(page, html`${kpis([{ k: 'Aguardando suporte', v: open, cls: open ? 'red' : 'green' }, { k: 'Aguardando cliente', v: tickets.filter((t) => ['answered', 'waiting'].includes(t.status)).length, cls: 'amber' }, { k: 'Fechados', v: tickets.filter((t) => t.status === 'closed').length }, { k: 'Avisos não lidos', v: notes.filter((n) => !n.read_at).length }])}<div class="card" id="tb"></div>`);
+  const mine = App.state.me.user.id;
+  mount(page, html`${kpis([{ k: 'Aguardando suporte', v: open, cls: open ? 'red' : 'green' }, { k: 'Fora do prazo agora', v: st.late_now, cls: st.late_now ? 'red' : 'green' }, { k: 'Vencem em 2 horas', v: st.due_soon, cls: st.due_soon ? 'amber' : '' }, { k: '1ª resposta (média 30 dias)', v: st.avg_first_h != null ? `${String(st.avg_first_h).replace('.', ',')} h` : '—' }, { k: 'Respondidos no prazo', v: st.within_sla_pct != null ? `${st.within_sla_pct}%` : '—', cls: st.within_sla_pct != null && st.within_sla_pct < 80 ? 'amber' : 'green' }, { k: 'Aguardando cliente', v: tickets.filter((t) => ['answered', 'waiting'].includes(t.status)).length }])}<div class="card" id="tb"></div>`);
+  if (q.id) guard(() => adminTicket(q.id));
   tabs($('#tb'), ['Chamados das lojas', 'Avisos e contatos'], (i, body) => {
-    if (i === 0) dataTable(body, { rows: tickets, onRow: (t) => guard(() => adminTicket(t.id)), empty: 'Nenhum chamado ainda.',
-      columns: [{ key: 'id', label: '#' }, { key: 'subject', label: 'Assunto', fmt: (v, r) => html`<b>${v}</b><div class="small muted">${r.company} · ${r.opened_by_name || ''}</div>` }, { key: 'category', label: 'Tipo', fmt: (v) => TK_CAT[v] },
+    let tbl; if (i === 0) tbl = dataTable(body, { rows: tickets, onRow: (t) => guard(() => adminTicket(t.id)), empty: 'Nenhum chamado ainda.',
+      toolbar: html`<button class="btn ghost sm" id="tmine">👤 Só os meus</button><button class="btn ghost sm" id="tcanm">⚡ Respostas prontas</button><button class="btn ghost sm" id="tslas">⏱ Prazos</button>`,
+      columns: [{ key: 'id', label: '#' }, { key: 'subject', label: 'Assunto', fmt: (v, r) => html`<b>${v}</b><div class="small muted">${r.company} · ${r.opened_by_name || ''}${r.assigned_name ? ` · 👤 ${r.assigned_name}` : ''}</div>` }, { key: 'due_at', label: 'Prazo', fmt: (v, r) => axSla(r) }, { key: 'category', label: 'Tipo', fmt: (v) => TK_CAT[v] },
         { key: 'priority', label: 'Prioridade', fmt: (v) => html`<span class="badge ${TK_PRI[v][1]}">${TK_PRI[v][0]}</span>` }, { key: 'status', label: 'Situação', fmt: (v) => html`<span class="badge ${TK_ST[v][1]}">${TK_ST[v][0]}</span>` },
         { key: 'messages', label: 'Mensagens', num: true }, { key: 'updated_at', label: 'Atualizado', fmt: (v) => ago(v) }] });
+    if (i === 0) {
+      $('#tslas', body).onclick = () => guard(axSlaSettings);
+      $('#tcanm', body).onclick = () => guard(() => axCannedPicker(document.createElement('textarea'), { id: '', company: '', opened_by_name: '' }));
+      let onlyMine = false; $('#tmine', body).onclick = (e) => { onlyMine = !onlyMine; e.target.classList.toggle('green', onlyMine); const rows = onlyMine ? tickets.filter((t) => String(t.assigned_to) === String(mine)) : tickets; tbl.rows = rows; };
+    }
     if (i === 1) dataTable(body, { rows: notes, columns: [{ key: 'created_at', label: 'Data', fmt: fmt.dt }, { key: 'kind', label: 'Tipo', fmt: (v) => ({ contact: 'Contato', lead: 'Lead do site', ticket: 'Chamado', backup_failed: 'Falha de backup', health: 'Saúde do sistema', app_request: 'Aplicativo' }[v] || v) }, { key: 'title', label: 'Assunto' }, { key: 'body', label: 'Mensagem', fmt: (v) => html`<span class="small" style="white-space:pre-wrap">${v}</span>` }, { key: 'read_at', label: 'Lida', fmt: (v) => (v ? 'Sim' : html`<b>Não</b>`) }],
       actions: (n) => [{ label: 'Marcar lida', show: !n.read_at, onClick: () => guard(async () => { await POST(`/master/notifications/${n.id}/read`); renderRoute(); }) }] });
   }, q.t === 'avisos' ? 1 : 0);

@@ -23,8 +23,9 @@ module.exports = function register(router, { cid }) {
     const open = (await db.query("SELECT count(*) AS n FROM support_tickets WHERE company_id=$1 AND status <> 'closed'", [cid(req)])).rows[0].n;
     if (open >= 20) throw new HttpError(429, 'Muitos chamados em aberto. Aguarde as respostas ou feche os resolvidos.');
     const t = await db.tx(async (c) => {
-      const t = (await c.query('INSERT INTO support_tickets (company_id, opened_by, subject, category, priority) VALUES ($1,$2,$3,$4,$5) RETURNING *',
-        [cid(req), req.user.id, d.subject, d.category || 'duvida', d.priority || 'normal'])).rows[0];
+      const sla = await require('./master-pro').slaHours();
+      const t = (await c.query('INSERT INTO support_tickets (company_id, opened_by, subject, category, priority, due_at) VALUES ($1,$2,$3,$4,$5, now() + make_interval(secs => $6::numeric * 3600)) RETURNING *',
+        [cid(req), req.user.id, d.subject, d.category || 'duvida', d.priority || 'normal', sla[d.priority || 'normal']])).rows[0];
       await c.query('INSERT INTO support_messages (ticket_id, company_id, author_id, body) VALUES ($1,$2,$3,$4)', [t.id, cid(req), req.user.id, d.body]);
       await c.query("INSERT INTO notifications (kind, title, body) VALUES ('ticket', $1, $2)", [`Chamado #${t.id} – ${req.company.trade_name}: ${d.subject}`, d.body.slice(0, 500)]);
       return t;

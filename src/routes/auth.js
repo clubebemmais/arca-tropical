@@ -29,7 +29,7 @@ function publicUser(u) {
   return {
     id: u.id, name: u.name, email: u.email, role: u.role, company_id: u.company_id,
     reseller_id: u.reseller_id, permissions: u.permissions, must_change_password: u.must_change_password,
-    totp_enabled: u.totp_enabled,
+    totp_enabled: u.totp_enabled, admin_profile: u.role === 'admin' ? (u.admin_profile || 'full') : undefined,
   };
 }
 

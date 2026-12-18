@@ -26,7 +26,7 @@ router.use((req, res, next) => {
 });
 // Toda escrita exige assinatura apta (leitura e exportacao sempre liberadas)
 // o registro de ponto do funcionario continua funcionando mesmo com a assinatura em modo somente leitura
-router.use((req, res, next) => (req.method === 'GET' || req.path.startsWith('/subscription/') || req.path === '/me/clock' || req.path.startsWith('/accounting/') || req.path.startsWith('/suggestions') || req.path.startsWith('/training/') ? next() : requireWritable(req, res, next)));
+router.use((req, res, next) => (req.method === 'GET' || req.path.startsWith('/subscription/') || req.path === '/me/clock' || req.path.startsWith('/accounting/') || req.path.startsWith('/suggestions') || req.path.startsWith('/training/') || req.path.startsWith('/changelog') ? next() : requireWritable(req, res, next)));
 
 const cid = (req) => req.company.id;
 const opt = z.string().trim().max(1000).optional().nullable();

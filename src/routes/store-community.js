@@ -39,6 +39,18 @@ function storeRoutes(router, { cid }) {
     res.json(r);
   });
 
+  // Novidades do sistema
+  router.get('/changelog', async (req, res) => {
+    const seen = (await db.query('SELECT changelog_seen_at FROM users WHERE id=$1', [req.user.id])).rows[0]?.changelog_seen_at;
+    const rows = (await db.query('SELECT id, title, body, area, votes, suggestion_id IS NOT NULL AS from_suggestion, published_at FROM changelog ORDER BY published_at DESC LIMIT 100')).rows;
+    res.json({ rows: rows.map((r) => ({ ...r, unread: !seen || new Date(r.published_at) > new Date(seen) })), unread: rows.filter((r) => !seen || new Date(r.published_at) > new Date(seen)).length, areas: AREAS });
+  });
+  router.post('/changelog/seen', async (req, res) => {
+    await db.query('UPDATE users SET changelog_seen_at=now() WHERE id=$1', [req.user.id]);
+    await db.query("UPDATE notifications SET read_at=now() WHERE company_id=$1 AND kind='changelog' AND read_at IS NULL AND (user_id IS NULL OR user_id=$2)", [cid(req), req.user.id]);
+    res.json({ ok: true });
+  });
+
   // Treinamentos
   router.get('/training/progress', async (req, res) => {
     res.json((await db.query('SELECT lesson, done_at FROM training_progress WHERE user_id=$1 ORDER BY done_at', [req.user.id])).rows);
@@ -62,6 +74,8 @@ function masterRoutes(router) {
     const s = (await db.query('UPDATE suggestions SET status=$2, admin_reply=$3, updated_at=now() WHERE id=$1 RETURNING *', [req.params.id, d.status, d.admin_reply || null])).rows[0];
     if (!s) throw new HttpError(404, 'Sugestão não encontrada');
     await audit({ req, action: 'suggestion.updated', entity: 'suggestions', entityId: s.id, data: { status: d.status } });
+    // Sugestao que virou "Disponivel" entra automaticamente nas Novidades e todas as lojas sao avisadas
+    if (d.status === 'done') await require('./master-pro').publishChangelog({ title: s.title, body: d.admin_reply || `Pedido pelos clientes: ${s.body.slice(0, 600)}`, area: s.area, suggestionId: s.id, votes: s.votes, userId: req.user.id });
     if (d.notify && s.company_id) {
       await db.query("INSERT INTO notifications (company_id, kind, title, body) VALUES ($1,'suggestion',$2,$3)", [s.company_id, `Sua sugestão: ${STATUS[d.status]}`, `"${s.title}"${d.admin_reply ? ` — ${d.admin_reply}` : ''}`]);
       const u = (await db.query('SELECT email FROM users WHERE id=$1 AND status=$2', [s.user_id, 'active'])).rows[0];

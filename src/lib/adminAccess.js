@@ -1,0 +1,46 @@
+// Perfis da equipe administrativa: cada perfil ve so as areas de que precisa. 'full' acessa tudo.
+const PROFILES = { full: 'Acesso total', support: 'Suporte', finance: 'Financeiro', sales: 'Comercial' };
+const ALL = ['support', 'finance', 'sales'];
+
+// [metodo ('*' = qualquer, 'GET' = so leitura), regex do caminho dentro de /api/master, perfis liberados]
+const RULES = [
+  ['*', /^\/(search|notifications|customer-health|dashboard|my-access)(\/|$)/, ALL],
+  ['GET', /^\/companies(\/\d+)?$/, ALL],
+  ['*', /^\/companies\/\d+\/(timeline|credit-history|contacts|health)(\/|$)/, ALL],
+  ['*', /^\/companies\/bulk$/, ALL], // a propria rota confere a acao por perfil
+  ['*', /^\/companies\/\d+\/impersonate$/, ['support', 'sales']],
+  ['POST', /^\/companies$/, ['sales', 'finance']],
+  ['PUT', /^\/companies\/\d+$/, ['sales', 'finance', 'support']],
+  ['*', /^\/companies\/\d+\/(status|renew|plan|subscriptions)$/, ['finance']],
+  ['GET', /^\/users(\/\d+\/sessions)?$/, ['support']],
+  ['*', /^\/users\/\d+\/reset-password$/, ['support']],
+  ['*', /^\/(tickets|support-canned|support-sla|suggestions|changelog)(\/|$)/, ['support']],
+  ['*', /^\/announcements(\/|$)/, ['support', 'sales']],
+  ['*', /^\/(payments|subscriptions|commissions|withdrawals|dunning|reconciliation|commission-rules)(\/|$)/, ['finance']],
+  ['*', /^\/credit(\/|$)/, ['finance']],
+  ['*', /^\/(leads|funnel)(\/|$)/, ['sales']],
+  ['GET', /^\/resellers(\/|$)/, ['sales', 'finance']],
+  ['*', /^\/resellers(\/|$)/, ['sales']],
+  ['GET', /^\/(plans|coupons)(\/|$)/, ['sales', 'finance']],
+  ['*', /^\/coupons(\/|$)/, ['sales']],
+  ['*', /^\/metrics(\/|$)/, ['finance', 'sales']],
+  ['GET', /^\/settings$/, ALL],
+];
+
+function allowed(profile, method, path) {
+  if (!profile || profile === 'full') return true;
+  for (const [m, re, profs] of RULES) {
+    if (m !== '*' && m !== method) continue;
+    if (re.test(path)) return profs.includes(profile);
+  }
+  return false;
+}
+
+// Menus do painel liberados por perfil (o frontend usa esta lista)
+const MENU = {
+  support: ['/master', '/master/busca', '/master/empresas', '/master/empresa', '/master/saude-clientes', '/master/usuarios', '/master/suporte', '/master/sugestoes', '/master/novidades', '/master/comunicados'],
+  finance: ['/master', '/master/busca', '/master/empresas', '/master/empresa', '/master/saude-clientes', '/master/assinaturas', '/master/pagamentos', '/master/conciliacao', '/master/comissoes', '/master/saques', '/master/cobranca', '/master/credito', '/master/metricas'],
+  sales: ['/master', '/master/busca', '/master/empresas', '/master/empresa', '/master/saude-clientes', '/master/revendedores', '/master/planos', '/master/leads', '/master/metricas', '/master/comunicados'],
+};
+
+module.exports = { PROFILES, allowed, MENU };

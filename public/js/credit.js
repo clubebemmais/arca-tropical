@@ -333,8 +333,9 @@ async function adminCredit(id) {
     void f;
   };
 }
-route('/master/credito', async () => {
+route('/master/credito', async (q) => {
   const page = layout('Crédito para lojistas');
+  if (q.id) setTimeout(() => guard(() => adminCredit(q.id)), 0);
   const d = await GET('/master/credit/requests');
   const s = d.settings, rows = d.rows;
   const openRows = rows.filter((r) => ['received', 'analyzing', 'sent_partner', 'offer', 'accepted'].includes(r.status));
@@ -342,6 +343,7 @@ route('/master/credito', async () => {
   mount(page, html`${!s.partner_name ? html`<div class="banner warn">Cadastre abaixo a instituição financeira parceira. O crédito precisa ser concedido por instituição autorizada pelo Banco Central; o ARCA organiza e acompanha os pedidos.</div>` : ''}
     ${kpis([{ k: 'Pedidos em andamento', v: openRows.length, cls: openRows.length ? 'amber' : '' }, { k: 'Valor pedido em andamento', v: fmt.money(openRows.reduce((t, r) => t + r.amount, 0)) },
       { k: 'Aguardando você', v: rows.filter((r) => ['received', 'accepted'].includes(r.status)).length, cls: 'red' }, { k: 'Crédito contratado', v: fmt.money(contracted.reduce((t, r) => t + Number(r.offer?.amount || r.amount), 0)), cls: 'green' }])}
+    <div id="crdash"></div>
     <div class="card" id="t"></div>
     <div class="card"><h3>Configurações do crédito</h3><form class="form" id="cfg">
       <label class="f c4"><span><input type="checkbox" name="enabled" ${s.enabled ? raw('checked') : ''}> Receber pedidos das lojas</span></label>
@@ -350,6 +352,7 @@ route('/master/credito', async () => {
       <label class="f c4">Valor mínimo (R$)<input name="min_amount" type="number" value="${s.min_amount}"></label><label class="f c4">Valor máximo (R$)<input name="max_amount" type="number" value="${s.max_amount}"></label>
       <label class="f c4">Prazos (meses, separados por vírgula)<input name="terms" value="${s.terms.join(', ')}"></label>
       <div class="c12"><button class="btn green">Salvar</button></div></form></div>`);
+  guard(() => axCreditDash($('#crdash')));
   dataTable($('#t'), { rows, onRow: (r) => guard(() => adminCredit(r.id)), empty: 'Nenhum pedido de crédito ainda. As lojas pedem em Crédito para o negócio.',
     columns: [{ key: 'id', label: 'Nº' }, { key: 'company', label: 'Loja', fmt: (v, r) => html`<b>${v}</b><div class="small muted">${r.contact_name} · ${r.contact_phone}</div>` }, { key: 'purpose_text', label: 'Finalidade' },
       { key: 'amount', label: 'Valor', num: true, fmt: fmt.money }, { key: 'term_months', label: 'Prazo', fmt: (v) => `${v}x` }, { key: 'avg_revenue', label: 'Fatur. médio', num: true, fmt: fmt.money },

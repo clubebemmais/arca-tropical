@@ -4,10 +4,10 @@
 const NT_KIND = {
   ticket: ['💬', 'Chamado de suporte', '/master/suporte'], suggestion: ['💡', 'Sugestão', '/master/sugestoes'], credit: ['💰', 'Crédito', '/master/credito'],
   lead: ['📨', 'Contato do site', '/master/leads'], contact: ['📨', 'Contato', '/master/leads'], signup: ['🏪', 'Nova loja', '/master/empresas'], withdrawal: ['🏦', 'Pedido de saque', '/master/saques'],
-  app_request: ['🧩', 'Aplicativo', '/master/aplicativos'], backup_failed: ['⚠️', 'Falha de backup', '/master/backup'], health: ['🩺', 'Saúde do sistema', '/master/saude'],
+  app_request: ['🧩', 'Aplicativo', '/master/aplicativos'], backup_failed: ['⚠️', 'Falha de backup', '/master/backup'], health: ['🩺', 'Saúde do sistema', '/master/saude'], sla: ['⏰', 'Chamado fora do prazo', '/master/suporte'],
 };
 const NT_GROUPS = [['ticket', 'Chamados de suporte'], ['suggestion', 'Sugestões'], ['credit', 'Pedidos de crédito'], ['lead', 'Contatos e candidaturas do site'], ['signup', 'Novas lojas'], ['withdrawal', 'Pedidos de saque'], ['alert', 'Falhas e saúde do sistema']];
-const ntGroup = (k) => (['backup_failed', 'health'].includes(k) ? 'alert' : k === 'contact' ? 'lead' : k);
+const ntGroup = (k) => (['backup_failed', 'health'].includes(k) ? 'alert' : k === 'contact' ? 'lead' : k === 'sla' ? 'ticket' : k);
 
 const AdminAlerts = {
   timer: null, data: null, ctx: null, first: true,
@@ -25,7 +25,7 @@ const AdminAlerts = {
     const c = this.cfg(); if (!c.sound) return;
     this.unlock(); const ctx = this.ctx; if (!ctx) return;
     if (ctx.state === 'suspended') ctx.resume().catch(() => {});
-    const urgent = ['ticket', 'withdrawal', 'backup_failed', 'health'].includes(kind);
+    const urgent = ['ticket', 'withdrawal', 'backup_failed', 'health', 'sla'].includes(kind);
     const seq = c.tone === 'bell' ? [[1318.5, 0, 0.9], [1975.5, 0.02, 0.7]] : c.tone === 'beep' ? [[880, 0, 0.12], [880, 0.18, 0.12]] : urgent ? [[784, 0, 0.18], [1046.5, 0.16, 0.18], [1318.5, 0.32, 0.35]] : [[880, 0, 0.18], [1318.5, 0.15, 0.4]];
     const t0 = ctx.currentTime + 0.02;
     for (const [f, at, dur] of seq) {

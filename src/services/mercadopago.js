@@ -182,10 +182,23 @@ async function reconcilePending() {
   return { checked: pend.length, confirmed };
 }
 
+/** Pagamentos recebidos no Mercado Pago num periodo (para a conciliacao). Pagina ate 2.000 registros. */
+async function searchPayments(begin, end) {
+  await integ.load();
+  if (!enabled()) return null;
+  const out = [];
+  for (let offset = 0; offset < 2000; offset += 100) {
+    const r = await mp('GET', `/v1/payments/search?sort=date_created&criteria=asc&range=date_created&begin_date=${encodeURIComponent(begin)}&end_date=${encodeURIComponent(end)}&limit=100&offset=${offset}`);
+    out.push(...(r.results || []));
+    if (!r.results || r.results.length < 100) break;
+  }
+  return out;
+}
+
 /** Testa o Access Token configurado. */
 async function testToken() {
   const me = await mp('GET', '/users/me');
   return { ok: true, account: me.nickname || me.email || me.id, site: me.site_id };
 }
 
-module.exports = { pixFor, statusFor, testToken, enabled, checkoutFor, webhookHandler, applyMpPayment, reconcilePending, validSignature };
+module.exports = { searchPayments, pixFor, statusFor, testToken, enabled, checkoutFor, webhookHandler, applyMpPayment, reconcilePending, validSignature };

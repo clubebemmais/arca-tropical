@@ -13,6 +13,11 @@ const backup = require('../services/backup');
 
 const router = express.Router();
 router.use(requireAuth(), requireRole('admin'));
+// Perfis da equipe (Suporte, Financeiro, Comercial): cada um acessa so as suas areas
+router.use((req, _res, next) => {
+  if (!require('../lib/adminAccess').allowed(req.user.admin_profile || 'full', req.method, req.path)) throw new HttpError(403, 'Seu perfil não tem acesso a esta área', { code: 'PROFILE_DENIED' });
+  next();
+});
 
 const opt = z.string().trim().max(500).optional().nullable();
 const companySchema = z.object({
@@ -278,7 +283,7 @@ router.post('/companies/:id/anonymize', async (req, res) => {
 router.get('/users', async (req, res) => {
   const { role, q, company_id } = req.query;
   const { rows } = await db.query(
-    `SELECT u.id, u.name, u.email, u.role, u.status, u.last_login_at, u.totp_enabled, u.company_id, c.trade_name AS company,
+    `SELECT u.id, u.name, u.email, u.role, u.admin_profile, u.status, u.last_login_at, u.totp_enabled, u.company_id, c.trade_name AS company,
             (SELECT count(*) FROM user_sessions s WHERE s.user_id=u.id AND s.revoked_at IS NULL AND s.expires_at > now()) AS active_sessions
        FROM users u LEFT JOIN companies c ON c.id = u.company_id
       WHERE u.status <> 'deleted' AND ($1::text IS NULL OR u.role=$1) AND ($2::text IS NULL OR u.name ILIKE '%'||$2||'%' OR u.email ILIKE '%'||$2||'%')
@@ -288,11 +293,11 @@ router.get('/users', async (req, res) => {
 });
 
 router.post('/users', async (req, res) => {
-  const d = parse(z.object({ name: z.string().min(2), email: z.string().email(), role: z.literal('admin') }), req.body);
+  const d = parse(z.object({ name: z.string().min(2), email: z.string().email(), role: z.literal('admin'), admin_profile: z.enum(['full', 'support', 'finance', 'sales']).default('full') }), req.body);
   const temp = sec.temporaryPassword();
   const { rows } = await db.query(
-    `INSERT INTO users (role, name, email, password_hash, must_change_password) VALUES ('admin',$1,$2,$3,true) RETURNING id`,
-    [d.name, d.email.toLowerCase(), await sec.hashPassword(temp)]).catch((e) => {
+    `INSERT INTO users (role, name, email, password_hash, must_change_password, admin_profile) VALUES ('admin',$1,$2,$3,true,$4) RETURNING id`,
+    [d.name, d.email.toLowerCase(), await sec.hashPassword(temp), d.admin_profile]).catch((e) => {
     if (e.code === '23505') throw new HttpError(409, 'E-mail já cadastrado'); throw e;
   });
   await sendMail({ to: d.email, subject: 'Acesso administrativo ARCA TROPICAL', text: `Senha temporária: ${temp}` });
@@ -707,6 +712,7 @@ router.post('/backups/:id/restore-company', async (req, res) => {
 });
 
 require('./master-growth')(router);
+require('./master-pro')(router);
 require('./credit').masterRoutes(router);
 require('./store-community').masterRoutes(router);
 
