@@ -35,8 +35,9 @@ const ROLE_NAMES = { admin: 'Administrador', reseller: 'Revendedor', owner: 'Pro
 const PAY_NAMES = { cash: 'Dinheiro', pix: 'Pix', debit: 'Débito', credit: 'Crédito', transfer: 'Transferência', store_credit: 'Credário', balance: 'Saldo do cliente' };
 const PERM_NAMES = { 'sales.view': 'Visualizar vendas', 'sales.create': 'Realizar vendas', 'sales.discount': 'Aplicar descontos', 'sales.cancel': 'Cancelar vendas', 'finance.view': 'Consultar financeiro', 'products.edit': 'Alterar produtos', 'stock.view': 'Consultar estoque', 'staff.manage': 'Gerenciar funcionários', 'reports.view': 'Visualizar relatórios' };
 const CYCLES = { monthly: 'Mensal', quarterly: 'Trimestral', semiannual: 'Semestral', annual: 'Anual' };
-const today = () => new Date().toISOString().slice(0, 10);
-const daysAgo = (n) => new Date(Date.now() - n * 864e5).toISOString().slice(0, 10);
+const localISO = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+const today = () => localISO(new Date());
+const daysAgo = (n) => { const d = new Date(); d.setDate(d.getDate() - n); return localISO(d); };
 
 // ---------- API ----------
 class ApiError extends Error { constructor(status, data) { super(data?.error || 'Erro ' + status); this.status = status; this.data = data; } }

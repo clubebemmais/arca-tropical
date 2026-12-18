@@ -254,7 +254,7 @@ module.exports = function register(app) {
   app.get('/robots.txt', (_req, res) => res.type('text/plain').send(`User-agent: *\nAllow: /\nDisallow: /api/\n\nSitemap: ${appUrl()}/sitemap.xml\n`));
   app.get('/sitemap.xml', (_req, res) => {
     const urls = ['/', '/seja-revendedor', ...Object.keys(SEGMENTS).map((k) => `/para/${k}`)];
-    const today = new Date().toISOString().slice(0, 10);
+    const today = require('../lib/day').localDay();
     res.type('application/xml').send(`<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n${urls.map((u) => `  <url><loc>${appUrl()}${u}</loc><lastmod>${today}</lastmod><changefreq>weekly</changefreq><priority>${u === '/' ? '1.0' : '0.8'}</priority></url>`).join('\n')}\n</urlset>\n`);
   });
   app.get(['/', '/index.html'], async (_req, res) => res.type('html').set('Cache-Control', 'no-cache').send(await renderIndex()));

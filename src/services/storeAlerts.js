@@ -29,7 +29,7 @@ function compose(name, d) {
   return lines.join('\n');
 }
 
-async function runForCompany(companyId, { force = false, day = new Date().toISOString().slice(0, 10) } = {}) {
+async function runForCompany(companyId, { force = false, day = require('../lib/day').localDay() } = {}) {
   const cfg = await storeSettings.get(companyId);
   if (!force && !cfg.alerts.enabled) return { sent: false, reason: 'desativado' };
   if (!cfg.alerts.email) return { sent: false, reason: 'Informe o e-mail que receberá os avisos' };

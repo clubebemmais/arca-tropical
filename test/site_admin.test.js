@@ -141,10 +141,10 @@ test('cobrança automática, métricas, funil e saúde do sistema', async () => 
   await db.query("UPDATE subscription_payments SET due_date = CURRENT_DATE - 3 WHERE id=$1", [pay.id]);
   const dunning = require('../src/services/dunning');
   const before2 = outbox.length;
-  const r1 = await dunning.run(new Date().toISOString().slice(0, 10));
+  const r1 = await dunning.run(require('../src/lib/day').localDay());
   assert.ok(r1.sent >= 1);
   assert.ok(outbox.slice(before2).some((m) => m.subject.includes('atraso') && m.text.includes('/#/loja/assinatura')));
-  assert.equal((await dunning.run(new Date().toISOString().slice(0, 10))).sent, 0, 'não repete a mesma etapa');
+  assert.equal((await dunning.run(require('../src/lib/day').localDay())).sent, 0, 'não repete a mesma etapa');
   const d = (await api(admin, 'GET', '/api/master/dunning')).data;
   const row = d.rows.find((x) => x.id === pay.id);
   assert.equal(row.days_late, 3); assert.ok(row.reminders.length >= 1);

@@ -54,7 +54,7 @@ async function send(p, stage, { force = false } = {}) {
   return { sent: true, delivered: r.delivered, to: p.email };
 }
 
-async function run(day = new Date().toISOString().slice(0, 10)) {
+async function run(day = require('../lib/day').localDay()) {
   let sent = 0;
   for (const p of await pending()) {
     const diff = daysBetween(p.due_date, day);
@@ -67,13 +67,13 @@ async function run(day = new Date().toISOString().slice(0, 10)) {
 async function sendNow(paymentId) {
   const p = (await pending('AND sp.id=$1', [paymentId]))[0];
   if (!p) return { sent: false, reason: 'Cobrança não está em aberto' };
-  const today = new Date().toISOString().slice(0, 10);
+  const today = require('../lib/day').localDay();
   const stage = daysBetween(p.due_date, today) > 0 ? STAGES[2] : STAGES[0];
   return send(p, stage, { force: true });
 }
 
 function whatsappText(p, link) {
-  const late = daysBetween(p.due_date, new Date().toISOString().slice(0, 10)) > 0;
+  const late = daysBetween(p.due_date, require('../lib/day').localDay()) > 0;
   return `Olá, ${(p.owner_name || p.trade_name).split(' ')[0]}! Aqui é da ARCA TROPICAL SISTEMAS PRO. ${late ? `A mensalidade de ${brl(p.amount)} que venceu em ${dt(p.due_date)} ainda está em aberto.` : `Sua mensalidade de ${brl(p.amount)} vence em ${dt(p.due_date)}.`} Você pode pagar com Pix, boleto ou cartão por aqui: ${link}\n\nSe já pagou, pode desconsiderar. Obrigado!`;
 }
 

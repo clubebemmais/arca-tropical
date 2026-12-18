@@ -138,7 +138,7 @@ module.exports = function register(router, { cid, balanceMove }) {
     const q = (await db.query(`SELECT q.*, COALESCE(c.name, q.customer_name) AS customer, COALESCE(c.whatsapp, c.phone, q.customer_phone) AS phone, u.name AS seller
       FROM quotes q LEFT JOIN customers c ON c.id=q.customer_id LEFT JOIN users u ON u.id=q.created_by WHERE q.id=$1 AND q.company_id=$2`, [id, cid(req)])).rows[0];
     if (!q) throw new HttpError(404, 'Orçamento não encontrado');
-    q.expired = q.status === 'open' && q.valid_until < new Date().toISOString().slice(0, 10);
+    q.expired = q.status === 'open' && q.valid_until < require('../lib/day').localDay();
     const co = (await db.query('SELECT trade_name, cnpj, phone, whatsapp, city, state FROM companies WHERE id=$1', [cid(req)])).rows[0];
     q.company = co;
     return q;
@@ -147,7 +147,7 @@ module.exports = function register(router, { cid, balanceMove }) {
     const { rows } = await db.query(`SELECT q.id, q.created_at, q.valid_until, q.total, q.status, q.sale_id, COALESCE(c.name, q.customer_name) AS customer,
         COALESCE(c.whatsapp, c.phone, q.customer_phone) AS phone, u.name AS seller, jsonb_array_length(q.items) AS items
       FROM quotes q LEFT JOIN customers c ON c.id=q.customer_id LEFT JOIN users u ON u.id=q.created_by WHERE q.company_id=$1 ORDER BY q.id DESC LIMIT 500`, [cid(req)]);
-    const today = new Date().toISOString().slice(0, 10);
+    const today = require('../lib/day').localDay();
     rows.forEach((r) => { r.expired = r.status === 'open' && r.valid_until < today; });
     res.json(rows);
   });

@@ -82,7 +82,7 @@ module.exports = function register(router) {
       WHERE NOT c.is_demo AND c.created_at >= now() - ($1 || ' days')::interval ORDER BY c.created_at DESC`, [String(days)])).rows;
     for (const r of rows) {
       r.stage = r.paid ? 'paid' : r.sales > 0 ? 'selling' : r.products > 0 ? 'using' : 'signed';
-      r.trial_days_left = r.subscription_status === 'trial' && r.period_end ? dunning.daysBetween(new Date().toISOString().slice(0, 10), r.period_end) : null;
+      r.trial_days_left = r.subscription_status === 'trial' && r.period_end ? dunning.daysBetween(require('../lib/day').localDay(), r.period_end) : null;
       r.stalled = !r.paid && (!r.last_seen || Date.now() - new Date(r.last_seen) > 3 * 864e5);
     }
     const count = (k) => rows.filter((r) => ({ signed: true, using: r.products > 0, selling: r.sales > 0, paid: r.paid })[k]).length;
@@ -93,7 +93,7 @@ module.exports = function register(router) {
 
   // ================= COBRANCA AUTOMATICA =================
   router.get('/dunning', async (_req, res) => {
-    const today = new Date().toISOString().slice(0, 10);
+    const today = require('../lib/day').localDay();
     const rows = await dunning.pending("AND sp.due_date <= CURRENT_DATE + 7");
     const logs = (await db.query('SELECT payment_id, stage, delivered, sent_at FROM dunning_log WHERE payment_id = ANY($1) ORDER BY sent_at DESC', [rows.map((r) => r.id)])).rows;
     for (const r of rows) {

@@ -68,7 +68,7 @@ async function check({ deep = false } = {}) {
   return { status: worst, checked_at: new Date().toISOString(), items };
 }
 
-async function alert(day = new Date().toISOString().slice(0, 10)) {
+async function alert(day = require('../lib/day').localDay()) {
   const h = await check();
   const bad = h.items.filter((i) => i.status === 'error');
   for (const i of bad) {

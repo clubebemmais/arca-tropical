@@ -839,8 +839,8 @@ router.get('/finance/cashflow', ...fin, async (req, res) => {
 });
 // DRE gerencial
 router.get('/finance/dre', ...fin, async (req, res) => {
-  const from = req.query.from || new Date(new Date().getFullYear(), new Date().getMonth(), 1).toISOString().slice(0, 10);
-  const to = req.query.to || new Date().toISOString().slice(0, 10);
+  const from = req.query.from || require('../lib/day').localDay().slice(0, 8) + '01';
+  const to = req.query.to || require('../lib/day').localDay();
   const s = (await db.query(`SELECT COALESCE(sum(subtotal),0) AS gross, COALESCE(sum(discount),0) AS discounts, COALESCE(sum(total),0) AS net, COALESCE(sum(cost_total),0) AS cogs, COALESCE(sum(fee_total),0) AS fees
     FROM sales WHERE company_id=$1 AND status='completed' AND created_at::date BETWEEN $2 AND $3`, [cid(req), from, to])).rows[0];
   const exp = (await db.query(`SELECT COALESCE(category,'Outras') AS category, sum(amount) AS total FROM financial_transactions

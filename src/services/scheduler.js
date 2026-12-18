@@ -12,7 +12,7 @@ async function alreadyRan(key, stamp) {
 }
 
 async function tick(now = new Date()) {
-  const day = now.toISOString().slice(0, 10);
+  const day = require('../lib/day').localDay(now);
   const hour = Number(process.env.BACKUP_HOUR || 3);
   try {
     require('./health').markTick();

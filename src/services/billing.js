@@ -19,7 +19,7 @@ function addDays(dateStr, days) {
   d.setUTCDate(d.getUTCDate() + days);
   return d.toISOString().slice(0, 10);
 }
-const today = () => new Date().toISOString().slice(0, 10);
+const today = () => require('../lib/day').localDay();
 
 async function applyCoupon(c, code, price) {
   if (!code) return { couponId: null, discount: 0 };
