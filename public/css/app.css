@@ -933,3 +933,4 @@ body.site { background: #f6f9fc; }
 .pt-rec-hash { font-family: ui-monospace, monospace; font-size: .72rem; text-align: center; background: #f4f7fb; border-radius: 8px; padding: 8px !important; margin-top: 8px; word-break: break-all; }
 .pt-print h2 { margin: 0 0 4px; } .pt-sign { display: grid; grid-template-columns: 1fr 1fr; gap: 40px; margin-top: 60px; } .pt-sign div { border-top: 1px solid #000; text-align: center; padding-top: 6px; font-size: .85rem; }
 @media (max-width: 800px) { .pt-clock { grid-template-columns: 1fr; text-align: center; padding: 22px; } .pt-btn { width: 170px; height: 170px; } }
+.pt-sheet td:nth-child(2) { min-width: 210px; } .pt-sheet td:last-child { white-space: nowrap; }
