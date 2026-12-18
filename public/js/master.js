@@ -359,30 +359,48 @@ route('/master/assinaturas', async (q) => {
   $('#st').onchange = (e) => go('/master/assinaturas' + qs({ status: e.target.value }));
   $('#job').onclick = () => guard(async () => { const s = await POST('/master/jobs/daily'); toast(`Rotina executada: ${s.expiring} a vencer, ${s.overdue} em atraso, ${s.suspended} suspensas, ${s.commissions_released} comissões liberadas`, 'ok'); renderRoute(); });
 }, M);
+async function masterInvoice(id) {
+  const p = await GET('/master/payments/' + id);
+  modal({ title: `Fatura nº ${p.id} · ${p.company}`, size: 'sm', body: html`<div class="row space"><div><b style="font-size:22px">${fmt.money(p.amount)}</b><div class="small muted">vencimento ${fmt.date(p.due_date)}${p.paid_at ? ` · paga em ${fmt.dt(p.paid_at)}` : ''}</div></div>${badge(p.status)}</div>
+    <table class="inv-items">${p.items.map((i) => html`<tr><td>${i.description}</td><td>${fmt.money(i.amount)}</td></tr>`)}<tr class="tot"><td>Total</td><td>${fmt.money(p.amount)}</td></tr></table>
+    ${p.commission_base != null ? html`<p class="small muted">Base de comissão (parte do plano): ${fmt.money(p.commission_base)}</p>` : ''}
+    ${p.parts.length ? html`<h4>Parcelada em ${p.parts.length}x</h4>${p.parts.map((x) => html`<div class="row space small"><span>Parcela ${x.installment_no} · nº ${x.id} · ${fmt.date(x.due_date)}</span><span>${fmt.money(x.amount)} ${badge(x.status)}</span></div>`)}` : ''}` });
+}
 route('/master/pagamentos', async (q) => {
-  const page = layout('Pagamentos de assinaturas');
+  const page = layout('Faturas');
   const rows = await GET('/master/payments' + qs({ status: q.status }));
   const box = document.createElement('div'); box.className = 'card'; page.appendChild(box);
   mount(box, '');
   const gw = await GET('/master/gateway');
   const info = document.createElement('div'); info.className = 'banner ' + (gw.mercadopago ? 'ok' : 'warn');
-  info.textContent = gw.mercadopago ? 'Mercado Pago ativo: pagamentos aprovados são confirmados automaticamente. Use "Link de pagamento" para enviar a cobrança ao cliente.' : 'Mercado Pago não configurado: confirme os pagamentos manualmente após conferir o recebimento.';
+  info.textContent = gw.mercadopago ? 'Mercado Pago ativo: faturas pagas são confirmadas automaticamente. A fatura reúne o plano e as parcelas do crédito para o negócio. Use "Link de pagamento" para enviar ao cliente.' : 'Mercado Pago não configurado: confirme as faturas manualmente após conferir o recebimento.';
   box.before(info);
   dataTable(box, {
-    rows, toolbar: html`<select id="st"><option value="">Todos</option>${['pending', 'confirmed', 'refunded', 'failed', 'fraud'].map((s) => html`<option value="${s}" ${q.status === s ? raw('selected') : ''}>${STATUS[s][0]}</option>`)}</select>${gw.mercadopago ? html`<button class="btn ghost" id="rec">Verificar pagamentos no Mercado Pago</button>` : ''}`,
-    columns: [{ key: 'id', label: '#' }, { key: 'company', label: 'Empresa' }, { key: 'due_date', label: 'Vencimento', fmt: fmt.date }, { key: 'amount', label: 'Valor', num: true, fmt: fmt.money }, { key: 'method', label: 'Forma' }, { key: 'is_first', label: '1ª cobrança', fmt: (v) => (v ? 'Sim' : '') }, { key: 'status', label: 'Status', fmt: badge }, { key: 'paid_at', label: 'Pago em', fmt: fmt.dt }],
+    rows, toolbar: html`<select id="st"><option value="">Todos</option>${['pending', 'confirmed', 'split', 'refunded', 'failed', 'fraud'].map((s) => html`<option value="${s}" ${q.status === s ? raw('selected') : ''}>${STATUS[s][0]}</option>`)}</select>${gw.mercadopago ? html`<button class="btn ghost" id="rec">Verificar pagamentos no Mercado Pago</button>` : ''}`,
+    onRow: (p) => guard(() => masterInvoice(p.id)),
+    columns: [{ key: 'id', label: 'Fatura' }, { key: 'company', label: 'Empresa' }, { key: 'due_date', label: 'Vencimento', fmt: fmt.date }, { key: 'amount', label: 'Valor', num: true, fmt: fmt.money }, { key: 'kind', label: 'Tipo', fmt: (v, p) => (v === 'split' ? `Parcela ${p.installment_no}/${p.installment_count} da nº ${p.parent_id}` : v === 'loan' ? 'Crédito' : p.commission_base != null && Number(p.commission_base) < Number(p.amount) ? 'Plano + crédito' : 'Plano') }, { key: 'method', label: 'Forma' }, { key: 'is_first', label: '1ª fatura', fmt: (v) => (v ? 'Sim' : '') }, { key: 'status', label: 'Status', fmt: badge }, { key: 'paid_at', label: 'Pago em', fmt: fmt.dt }],
     actions: (p) => [
       { label: 'Link de pagamento', show: gw.mercadopago && ['pending', 'failed'].includes(p.status), onClick: () => guard(async () => {
         const r = await POST(`/master/payments/${p.id}/checkout`);
-        const msg = `Olá! Segue o link para pagamento da sua assinatura ARCA TROPICAL (${fmt.money(p.amount)}): ${r.url}`;
+        const msg = `Olá! Segue o link para pagamento da sua fatura nº ${p.id} ARCA TROPICAL (${fmt.money(p.amount)}): ${r.url}`;
         const m = modal({ title: `Link de pagamento – ${p.company}`, size: 'sm', body: html`<p class="small">Pix, boleto ou cartão. A confirmação é automática.</p><p><code class="secret">${r.url}</code></p><div class="row"><button class="btn ghost" id="cpl">Copiar</button><a class="btn green" target="_blank" rel="noopener" href="https://wa.me/?text=${encodeURIComponent(msg)}">Enviar por WhatsApp</a></div>` });
         $('#cpl', m.body).onclick = () => navigator.clipboard.writeText(r.url).then(() => toast('Link copiado', 'ok'));
       }) },
-      { label: 'Confirmar', cls: 'green', show: ['pending', 'failed'].includes(p.status), onClick: () => openForm({ title: `Confirmar pagamento #${p.id} – ${fmt.money(p.amount)}`, size: 'sm', fields: [{ name: 'method', label: 'Forma', type: 'select', options: [['pix', 'Pix'], ['boleto', 'Boleto'], ['credit', 'Cartão'], ['transfer', 'Transferência']] }, { name: 'gateway_ref', label: 'Identificador / comprovante' }], submitLabel: 'Confirmar recebimento', onSubmit: async (v) => { await POST(`/master/payments/${p.id}/confirm`, v); toast('Pagamento confirmado; assinatura ativada', 'ok'); renderRoute(); } }) },
+      { label: 'Confirmar', cls: 'green', show: ['pending', 'failed'].includes(p.status), onClick: () => openForm({ title: `Confirmar fatura nº ${p.id} – ${fmt.money(p.amount)}`, size: 'sm', fields: [{ name: 'method', label: 'Forma', type: 'select', options: [['pix', 'Pix'], ['boleto', 'Boleto'], ['credit', 'Cartão'], ['transfer', 'Transferência']] }, { name: 'gateway_ref', label: 'Identificador / comprovante' }], submitLabel: 'Confirmar recebimento', onSubmit: async (v) => { await POST(`/master/payments/${p.id}/confirm`, v); toast('Fatura confirmada', 'ok'); renderRoute(); } }) },
       { label: 'Estornar', cls: 'danger', show: p.status === 'confirmed', onClick: () => guard(async () => { if (await confirmBox('Estornar este pagamento? As comissões vinculadas serão revertidas.')) { await POST(`/master/payments/${p.id}/reverse`, { reason: 'refund' }); renderRoute(); } }) },
       { label: 'Fraude', cls: 'danger', show: p.status === 'confirmed', onClick: () => guard(async () => { if (await confirmBox('Marcar como fraude?')) { await POST(`/master/payments/${p.id}/reverse`, { reason: 'fraud' }); renderRoute(); } }) },
     ],
   });
+  const cfgBox = document.createElement('div'); cfgBox.className = 'card'; page.appendChild(cfgBox);
+  const st = await GET('/master/settings'); const iv = { split_enabled: true, split_max: 3, split_fee_pct: 0, split_min_part: 30, ...(st.invoice || {}) };
+  mount(cfgBox, html`<h3>Parcelamento de faturas</h3><p class="small muted">As lojas podem parcelar uma fatura em aberto em parcelas mensais. A 1ª parcela renova o plano.</p><form class="form" id="ivcfg">
+    <label class="f c3"><span><input type="checkbox" name="split_enabled" ${iv.split_enabled ? raw('checked') : ''}> Permitir parcelar</span></label>
+    <label class="f c3">Máximo de parcelas<input name="split_max" type="number" min="2" max="12" value="${iv.split_max}"></label>
+    <label class="f c3">Taxa de parcelamento (%)<input name="split_fee_pct" type="number" min="0" max="20" step="0.1" value="${iv.split_fee_pct}"></label>
+    <label class="f c3">Parcela mínima (R$)<input name="split_min_part" type="number" min="0" step="1" value="${iv.split_min_part}"></label>
+    <div class="c12"><button class="btn green">Salvar</button></div></form>`);
+  $('#ivcfg').onsubmit = (e) => { e.preventDefault(); guard(async () => { const f = e.target.elements;
+    await PUT('/master/settings/invoice', { split_enabled: f.split_enabled.checked, split_max: Number(f.split_max.value), split_fee_pct: Number(f.split_fee_pct.value), split_min_part: Number(f.split_min_part.value) }); toast('Configuração salva', 'ok'); }); };
   $('#st').onchange = (e) => go('/master/pagamentos' + qs({ status: e.target.value }));
   const rec = $('#rec'); if (rec) rec.onclick = () => guard(async () => { const r = await POST('/master/payments/reconcile'); toast(`${r.checked} cobrança(s) verificada(s), ${r.confirmed} confirmada(s)`, 'ok'); renderRoute(); });
 }, M);

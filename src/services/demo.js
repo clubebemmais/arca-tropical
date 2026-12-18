@@ -183,6 +183,21 @@ async function createDemo({ ip, hours = 24 }) {
       VALUES ($1,'Cliente Exemplo Bruno',$2,$3,0,$3,'Orçamento de exemplo da demonstração',CURRENT_DATE + 7,$4)`,
     [cid, JSON.stringify([{ product_id: prods[0].id, name: prods[0].name, unit: 'UN', quantity: 5, unit_price: prods[0].price, total: round2(prods[0].price * 5) }]), round2(prods[0].price * 5), user]);
 
+    { // credito contratado de exemplo, com parcelas cobradas junto com a fatura
+      const { addMonths } = require('./billing');
+      const first = addMonths(d(-75), 0), term = 12, inst = 1185.4;
+      const offer = { amount: 12000, term_months: term, rate_month: 2.49, installment: inst, cet_year: 38.9, conditions: 'Exemplo da demonstração' };
+      const contract = { amount: 12000, term_months: term, installment: inst, first_due: first, total: round2(inst * term), contracted_at: new Date(`${d(-100)}T12:00:00Z`).toISOString() };
+      const hist = [['received', -110], ['analyzing', -109], ['sent_partner', -108], ['offer', -104], ['accepted', -103], ['contracted', -100]].map(([st, k]) => ({ at: new Date(`${d(k)}T12:00:00Z`).toISOString(), status: st, by: st === 'accepted' || st === 'received' ? 'loja' : 'ARCA' }));
+      const cr = (await c.query(`INSERT INTO credit_requests (company_id, requested_by, amount, term_months, purpose, contact_name, contact_phone, consent_at, status, partner_name, offer, contract, history, created_at)
+        VALUES ($1,$2,12000,$3,'estoque','Visitante (demonstração)','11900000000',now(),'contracted','Instituição parceira (exemplo)',$4,$5,$6,$7) RETURNING id`,
+      [cid, user, term, JSON.stringify(offer), JSON.stringify(contract), JSON.stringify(hist), new Date(`${d(-110)}T12:00:00Z`).toISOString()])).rows[0].id;
+      for (let i = 1; i <= term; i++) {
+        const due = addMonths(first, i - 1);
+        await c.query(`INSERT INTO credit_installments (request_id, company_id, number, total, amount, due_date, status, paid_at) VALUES ($1,$2,$3,$4,$5,$6,$7,$8)`,
+          [cr, cid, i, term, inst, due, due < d(0) ? 'paid' : 'scheduled', due < d(0) ? new Date(`${due}T15:00:00Z`).toISOString() : null]);
+      }
+    }
     await c.query(`INSERT INTO user_sessions (user_id, token_hash, ip, user_agent, mfa_passed, expires_at) VALUES ($1,$2,$3,'Demonstração do site',true,$4)`, [user, sec.sha256(token), ip, exp]);
     await c.query("INSERT INTO audit_logs (company_id, action, entity, entity_id, ip) VALUES ($1,'demo.created','companies',$2,$3)", [cid, String(cid), ip]);
     return { token, company_id: cid, expires_at: exp, hours };

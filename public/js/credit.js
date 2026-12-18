@@ -11,6 +11,28 @@ function crTimeline(r) {
   const ended = ['declined', 'rejected', 'cancelled'].includes(r.status);
   return html`<div class="cr-steps ${ended ? 'ended' : ''}">${CR_STEPS.map(([k, l], i) => html`<div class="cr-step ${pos != null && i <= pos ? 'done' : ''} ${pos != null && Math.ceil(pos) === i ? 'now' : ''}"><span>${pos != null && i < pos ? '✓' : i + 1}</span><small>${l}</small></div>`)}</div>`;
 }
+const crDue = (d) => { const n = pgDaysCr(d); return n < 0 ? `venceu há ${-n} dia(s)` : n === 0 ? 'vence hoje' : `vence em ${n} dia(s)`; };
+const pgDaysCr = (d) => Math.round((new Date(String(d).slice(0, 10) + 'T12:00:00') - new Date(today() + 'T12:00:00')) / 864e5);
+function crInstChip(i) {
+  if (i.status === 'paid') return html`<span class="cr-ic paid">✓ Paga${i.paid_at ? ` em ${fmt.date(i.paid_at)}` : ''}</span>`;
+  if (i.late) return html`<span class="cr-ic late">⚠ Em atraso${i.payment_id ? ` · fatura nº ${i.payment_id}` : ''}</span>`;
+  if (i.status === 'billed') return html`<span class="cr-ic billed">🧾 Na fatura nº ${i.payment_id}${i.invoice_status === 'split' ? ' (parcelada)' : ''}</span>`;
+  return html`<span class="cr-ic sched">📅 Vem na fatura de ${fmt.date(i.due_date).slice(0, 5)}</span>`;
+}
+function crLoan(l, owner) {
+  const pct = l.total ? Math.round(l.paid_count / l.total * 100) : 0;
+  const c = l.contract || {};
+  return html`<div class="card cr-loan"><div class="row space"><div><h3 style="margin:0">💰 Crédito nº ${l.id} ${l.settled ? html`<span class="badge green">Quitado</span>` : html`<span class="badge blue">Em pagamento</span>`}</h3>
+      <div class="small muted">${l.purpose_text}${l.partner_name ? ` · ${l.partner_name}` : ''}${c.contracted_at ? ` · contratado em ${fmt.date(c.contracted_at)}` : ''}</div></div>
+      ${owner && !l.settled ? html`<a class="btn ghost sm" href="#/loja/assinatura">🧾 Ver faturas</a>` : ''}</div>
+    <div class="cr-loan-top"><div class="cr-ring" style="--p:${pct}"><div><b>${l.paid_count}/${l.total}</b><small>pagas</small></div></div>
+      <div class="cr-loan-k"><div><small>Valor liberado</small><b>${fmt.money(c.amount || l.offer?.amount || 0)}</b></div><div><small>Parcela</small><b>${fmt.money(c.installment || 0)}</b></div>
+        <div><small>Já pago</small><b class="ptpos">${fmt.money(l.paid_amount)}</b></div><div><small>Falta pagar</small><b>${fmt.money(l.open_amount)}</b></div></div>
+      ${l.next ? html`<div class="cr-next ${l.next.late ? 'late' : ''}"><small>Próxima parcela</small><b>${fmt.money(l.next.amount)}</b><span>${l.next.number}/${l.next.total} · ${fmt.date(l.next.due_date)} · ${crDue(l.next.due_date)}</span></div>`
+        : html`<div class="cr-next ok"><small>Situação</small><b>Tudo pago 🎉</b><span>você já pode pedir um novo crédito</span></div>`}</div>
+    <div class="banner info small" style="margin:12px 0 6px">As parcelas são cobradas <b>junto com a fatura do sistema</b>: cada parcela entra na fatura com o mesmo vencimento. Pague a fatura em <b>Minha assinatura</b> por Pix, boleto ou cartão.</div>
+    <div class="cr-insts">${l.installments.map((i) => html`<div class="cr-inst ${i.status} ${i.late ? 'late' : ''}"><span class="n">${i.number}</span><div class="grow"><b>${fmt.money(i.amount)}</b><small>vencimento ${fmt.date(i.due_date)}</small></div>${crInstChip(i)}</div>`)}</div></div>`;
+}
 function crOffer(o, partner) {
   return html`<div class="cr-offer"><div class="cr-offer-h">🎉 Proposta${partner ? html` de <b>${partner}</b>` : ''}</div>
     <div class="cr-offer-g"><div><small>Valor liberado</small><b>${fmt.money(o.amount)}</b></div><div><small>Parcelas</small><b>${o.term_months}x de ${fmt.money(o.installment)}</b></div>
@@ -25,7 +47,9 @@ route('/loja/credito', async () => {
   const d = await GET('/store/credit');
   const s = d.settings, p = d.profile;
   const open = d.requests.find((r) => ['received', 'analyzing', 'sent_partner', 'offer', 'accepted'].includes(r.status));
-  const past = d.requests.filter((r) => r !== open);
+  const settledIds = (d.loans || []).filter((l) => !l.settled).map((l) => l.id);
+  const past = d.requests.filter((r) => r !== open && !settledIds.includes(r.id));
+  const elig = d.eligibility || { ok: true, reasons: [] };
   const demo = App.state.me.company?.is_demo;
   const terms = s.terms.map(Number).sort((a, b) => a - b);
   let amount = Math.min(s.max_amount, Math.max(s.min_amount, Math.round((p.avg_monthly_revenue || 10000) / 500) * 500 || s.min_amount));
@@ -42,6 +66,7 @@ route('/loja/credito', async () => {
         : html`<small>Faturamento do mês atual</small><b>${fmt.money(p.months.at(-1).revenue)}</b><small>mês em andamento · ainda sem meses fechados</small>`}
         <div class="cr-mini"><canvas id="crch"></canvas></div></div></section>
     ${!s.enabled ? html`<div class="banner warn">Os pedidos de crédito estão temporariamente indisponíveis. Você ainda pode usar o simulador.</div>` : ''}
+    ${(d.loans || []).filter((l) => !l.settled).map((l) => crLoan(l, d.can_request))}
     ${open ? html`<div class="card cr-track"><div class="row space"><h3 style="margin:0">Seu pedido nº ${open.id}</h3><span class="badge ${CR_BADGE[open.status]}">${open.status_text}</span></div>
       <p class="muted small">${open.purpose_text} · ${fmt.money(open.amount)} em ${open.term_months} meses · pedido em ${fmt.dt(open.created_at)}</p>${crTimeline(open)}
       ${open.status === 'offer' && open.offer ? html`${crOffer(open.offer, open.partner_name)}${d.can_request ? html`<div class="row" style="margin-top:12px;gap:8px"><button class="btn green" id="acc">Tenho interesse, quero contratar</button><button class="btn ghost" id="dec">Recusar proposta</button></div>
@@ -64,7 +89,8 @@ route('/loja/credito', async () => {
         <div class="row" style="gap:10px;align-items:center"><input type="range" id="rate" min="0.5" max="8" step="0.1" value="${rate}" style="flex:1"><input type="number" id="raten" min="0" max="30" step="0.1" value="${rate}" style="width:90px"></div>
         <label class="cr-lbl">Para que você vai usar?</label><div class="cr-purp" id="purp">${Object.entries(d.purposes).map(([k, l]) => html`<button data-p="${k}" class="${k === purpose ? 'on' : ''}">${{ capital_giro: '🔄', estoque: '📦', equipamentos: '🛠️', reforma: '🏗️', dividas: '🧩', outro: '✨' }[k]} ${l}</button>`)}</div></div>
       <div class="card cr-res"><div id="res"></div>
-        ${demo ? html`<div class="banner warn">Pedidos de crédito ficam disponíveis depois de criar sua conta.</div>` : d.can_request ? html`<button class="btn green lg cr-cta" id="req" ${!s.enabled || open ? raw('disabled') : ''}>${open ? 'Você já tem um pedido em andamento' : 'Pedir proposta sem compromisso →'}</button>`
+        ${demo ? html`<div class="banner warn">Pedidos de crédito ficam disponíveis depois de criar sua conta.</div>` : d.can_request ? html`<button class="btn green lg cr-cta" id="req" ${!s.enabled || !elig.ok ? raw('disabled') : ''}>${open ? 'Você já tem um pedido em andamento' : !elig.ok ? '🔒 Novo pedido bloqueado' : 'Pedir proposta sem compromisso →'}</button>
+          ${!elig.ok && !open ? html`<div class="cr-lock">${elig.reasons.map((r) => html`<div>• ${r.text}</div>`)}</div>` : ''}`
           : html`<p class="small muted">Somente o proprietário da empresa pode pedir crédito em nome da loja.</p>`}
         <p class="small muted">Simulação ilustrativa pela tabela Price. Não inclui IOF, tarifas e seguros. A taxa, o valor e o prazo reais dependem da análise de crédito da instituição financeira, que pode aprovar outro valor ou recusar o pedido.</p></div></div>
     ${past.length ? html`<div class="card"><h3>Pedidos anteriores</h3><div id="past"></div></div>` : ''}
@@ -73,6 +99,8 @@ route('/loja/credito', async () => {
       ['Pedir uma proposta tem custo ou compromisso?', 'Não. Você só contrata se aceitar a proposta e assinar o contrato com a instituição.'],
       ['Quais dados são enviados?', 'Os dados cadastrais da empresa e os indicadores que aparecem nesta página (faturamento, resultado, tempo de vendas, contas a pagar). O envio só acontece com a sua autorização no pedido, e fica registrado.'],
       ['Posso desistir?', 'Sim. Você pode cancelar o pedido enquanto ele está em análise, ou recusar a proposta quando ela chegar.'],
+      ['Como pago as parcelas?', 'Depois de contratado, cada parcela entra na fatura do sistema com o mesmo vencimento. Você paga tudo junto, por Pix, boleto ou cartão, em Minha assinatura. Se precisar, a fatura pode ser parcelada.'],
+      ['Quando posso pedir outro crédito?', 'Um novo pedido fica liberado depois que todas as parcelas do crédito atual forem pagas e não houver faturas em atraso.'],
       ['Como aumento minhas chances?', 'Registre todas as vendas no PDV, lance as despesas no financeiro e mantenha as contas em dia. A análise fica mais precisa com histórico completo.']]
       .map(([q, a]) => html`<details><summary>${q}<span>+</span></summary><p>${a}</p></details>`)}</div></div></div>`);
 
@@ -124,7 +152,7 @@ route('/loja/credito', async () => {
   const dec = $('#dec'); if (dec) dec.onclick = () => act('decline', 'Recusar esta proposta?');
   const cnc = $('#cnc'); if (cnc) cnc.onclick = () => act('cancel', 'Cancelar este pedido de crédito?');
   if (past.length) dataTable($('#past'), { rows: past, search: false, columns: [{ key: 'id', label: 'Nº' }, { key: 'created_at', label: 'Data', fmt: fmt.date }, { key: 'purpose_text', label: 'Finalidade' },
-    { key: 'amount', label: 'Valor pedido', num: true, fmt: fmt.money }, { key: 'term_months', label: 'Prazo', fmt: (v) => `${v}x` }, { key: 'status', label: 'Situação', fmt: (v, r) => html`<span class="badge ${CR_BADGE[v]}">${r.status_text}</span>` }] });
+    { key: 'amount', label: 'Valor pedido', num: true, fmt: fmt.money }, { key: 'term_months', label: 'Prazo', fmt: (v) => `${v}x` }, { key: 'status', label: 'Situação', fmt: (v, r) => (r.contract?.settled_at ? html`<span class="badge green">Quitado</span>` : html`<span class="badge ${CR_BADGE[v]}">${r.status_text}</span>`) }] });
 }, { ...S, roles: ['owner', 'manager', 'finance'] });
 
 // ---------------- ADMIN ----------------
@@ -143,7 +171,11 @@ async function adminCredit(id) {
     ${r.notes ? html`<p><b>Observação da loja:</b> ${r.notes}</p>` : ''}
     ${r.offer ? crOffer(r.offer, r.partner_name) : ''}
     ${(r.history || []).length ? html`<details style="margin-top:10px"><summary class="small">Histórico (${r.history.length})</summary>${r.history.map((h) => html`<div class="small">${fmt.dt(h.at)} · ${h.by} · ${h.status}${h.message ? ' — ' + h.message : ''}</div>`)}</details>` : ''}
-    ${r.admin_notes ? html`<p class="small"><b>Notas internas:</b> ${r.admin_notes}</p>` : ''}` });
+    ${r.admin_notes ? html`<p class="small"><b>Notas internas:</b> ${r.admin_notes}</p>` : ''}
+    ${r.installments?.length ? html`<h4 style="margin:14px 0 6px">Parcelas (${r.installments.filter((i) => i.status === 'paid').length}/${r.installments.length} pagas · falta ${fmt.money(r.installments.filter((i) => i.status !== 'paid').reduce((t, i) => t + Number(i.amount), 0))})</h4>
+      <div class="cr-insts">${r.installments.map((i) => html`<div class="cr-inst ${i.status}"><span class="n">${i.number}</span><div class="grow"><b>${fmt.money(i.amount)}</b><small>vencimento ${fmt.date(i.due_date)}</small></div>
+        <span class="cr-ic ${i.status === 'paid' ? 'paid' : i.status === 'billed' ? 'billed' : 'sched'}">${i.status === 'paid' ? 'Paga' : i.status === 'billed' ? `Fatura nº ${i.payment_id}` : 'Agendada'}</span></div>`)}</div>` : ''}
+    ${r.status === 'accepted' ? html`<div class="banner info small" style="margin-top:10px">Ao marcar como <b>contratado</b>, as parcelas são criadas e entram automaticamente nas faturas do sistema da loja. 1º vencimento sugerido: <b>${fmt.date(r.suggested_first_due)}</b> (junto com a fatura mensal).</div>` : ''}` });
   const closed = ['contracted', 'cancelled', 'declined', 'rejected'].includes(r.status);
   mount(m.footer, html`<button class="btn wa" id="cw">WhatsApp</button><a class="btn ghost" href="#/master/empresa?id=${r.company_id}">Ver empresa</a><div class="grow"></div>${closed ? '' : html`<button class="btn green" id="cu">Atualizar andamento</button>`}`);
   $('#cw', m.footer).onclick = () => waOpen(r.contact_phone, `Olá, ${r.contact_name.split(' ')[0]}! Aqui é da ARCA TROPICAL, sobre o seu pedido de crédito nº ${r.id}.`);
@@ -155,14 +187,20 @@ async function adminCredit(id) {
       { type: 'section', label: 'Proposta (preencha ao marcar "Proposta disponível")' },
       { name: 'o_amount', label: 'Valor liberado (R$)', type: 'money', col: 4 }, { name: 'o_term', label: 'Parcelas', type: 'number', step: '1', col: 2 }, { name: 'o_installment', label: 'Valor da parcela (R$)', type: 'money', col: 3 }, { name: 'o_rate', label: 'Juros % a.m.', type: 'number', step: '0.01', col: 3 },
       { name: 'o_cet', label: 'CET % ao ano', type: 'number', step: '0.01', col: 4 }, { name: 'o_valid', label: 'Válida até', type: 'date', col: 4 }, { name: 'o_cond', label: 'Condições (garantias, carência…)', type: 'textarea' },
+      ...(r.status === 'accepted' ? [{ type: 'section', label: 'Contrato (ao marcar "Crédito contratado"): parcelas cobradas na fatura do sistema' }, { name: 'c_first', label: '1º vencimento', type: 'date', col: 4 },
+        { name: 'c_term', label: 'Nº de parcelas', type: 'number', step: '1', col: 4 }, { name: 'c_inst', label: 'Valor da parcela (R$)', type: 'money', col: 4 }] : []),
       { name: 'notes', label: 'Notas internas (não aparecem para a loja)', type: 'textarea' }],
-    values: { status: r.status === 'accepted' ? 'contracted' : r.status === 'received' ? 'analyzing' : r.status, partner_name: r.partner_name || '', o_amount: r.offer?.amount || r.amount, o_term: r.offer?.term_months || r.term_months, o_rate: r.offer?.rate_month || '', o_installment: r.offer?.installment || '', o_cet: r.offer?.cet_year || '', o_valid: r.offer?.valid_until || '', o_cond: r.offer?.conditions || '' },
+    values: { status: r.status === 'accepted' ? 'contracted' : r.status === 'received' ? 'analyzing' : r.status, partner_name: r.partner_name || '', o_amount: r.offer?.amount || r.amount, o_term: r.offer?.term_months || r.term_months, o_rate: r.offer?.rate_month || '', o_installment: r.offer?.installment || '', o_cet: r.offer?.cet_year || '', o_valid: r.offer?.valid_until || '', o_cond: r.offer?.conditions || '', c_first: r.suggested_first_due, c_term: r.offer?.term_months || r.term_months, c_inst: r.offer?.installment || '' },
     submitLabel: 'Salvar e avisar a loja',
     onSubmit: async (v) => {
       const body = { status: v.status, partner_name: v.partner_name || null, message: v.message || null, notes: v.notes || null };
       if (v.status === 'offer') {
         if (!v.o_amount || !v.o_term || !v.o_installment || v.o_rate === '' || v.o_rate == null) throw new Error('Preencha valor, parcelas, valor da parcela e juros da proposta');
         body.offer = { amount: v.o_amount, term_months: v.o_term, installment: v.o_installment, rate_month: v.o_rate, cet_year: v.o_cet === '' ? null : v.o_cet, valid_until: v.o_valid || null, conditions: v.o_cond || null };
+      }
+      if (v.status === 'contracted') {
+        if (!v.c_first || !v.c_term || !v.c_inst) throw new Error('Informe o 1º vencimento, o nº de parcelas e o valor da parcela');
+        body.contract = { first_due: v.c_first, term_months: v.c_term, installment: v.c_inst, amount: v.o_amount || undefined };
       }
       await POST(`/master/credit/requests/${r.id}/status`, body); m.close(); toast('Pedido atualizado e loja avisada', 'ok'); renderRoute();
     } });

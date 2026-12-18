@@ -24,7 +24,7 @@ const fmt = {
 const STATUS = {
   active: ['Ativo', 'green'], pending: ['Pendente', 'amber'], overdue: ['Em atraso', 'red'], suspended: ['Suspenso', 'red'], blocked: ['Bloqueado', 'red'],
   cancelled: ['Cancelado', 'gray'], ended: ['Encerrada', 'gray'], trial: ['Teste grátis', 'amber'], expiring: ['Próx. vencimento', 'amber'],
-  confirmed: ['Confirmado', 'green'], refunded: ['Estornado', 'gray'], failed: ['Falhou', 'red'], fraud: ['Fraude', 'red'],
+  confirmed: ['Confirmado', 'green'], refunded: ['Estornado', 'gray'], failed: ['Falhou', 'red'], fraud: ['Fraude', 'red'], split: ['Parcelada', 'blue'],
   available: ['Disponível', 'green'], paid: ['Pago', 'green'], reversed: ['Revertida', 'gray'], requested: ['Solicitado', 'amber'], approved: ['Aprovado', 'green'], rejected: ['Recusado', 'red'],
   completed: ['Concluída', 'green'], returned: ['Devolvida', 'gray'], open: ['Aberto', 'amber'], closed: ['Fechado', 'gray'], received: ['Recebido', 'green'],
   requested: ['Solicitado', 'amber'], in_progress: ['Em andamento', ''], declined: ['Recusado', 'red'],
@@ -253,7 +253,7 @@ function menuFor(me) {
   const role = me.user.role;
   if (role === 'admin') return [
     ['/master', 'Dashboard', 'home'], ['/master/empresas', 'Empresas e clientes', 'building'], ['/master/usuarios', 'Usuários', 'users'], ['/master/revendedores', 'Revendedores', 'handshake'],
-    ['/master/planos', 'Planos e cupons', 'layers'], ['/master/assinaturas', 'Assinaturas', 'repeat'], ['/master/pagamentos', 'Pagamentos', 'card'], ['/master/comissoes', 'Comissões', 'percent'],
+    ['/master/planos', 'Planos e cupons', 'layers'], ['/master/assinaturas', 'Assinaturas', 'repeat'], ['/master/pagamentos', 'Faturas', 'card'], ['/master/comissoes', 'Comissões', 'percent'],
     ['/master/saques', 'Saques', 'wallet'], ['/master/relatorios', 'Relatórios', 'chart'], ['/master/backup', 'Central de Backup', 'db'], ['/master/configuracoes', 'Configurações', 'gear'],
     ['/master/aplicativos', 'Loja de aplicativos', 'apps'], ['/master/auditoria', 'Auditoria', 'shield'], ['/master/suporte', 'Suporte e chamados', 'help'],
     ['/master/metricas', 'Métricas do SaaS', 'trend'], ['/master/leads', 'Leads e funil', 'funnel'], ['/master/cobranca', 'Cobrança', 'bell'], ['/master/credito', 'Crédito para lojistas', 'coin'], ['/master/comunicados', 'Comunicados', 'megaphone'], ['/master/saude', 'Saúde do sistema', 'pulse'],
@@ -269,7 +269,7 @@ function menuFor(me) {
     hasModule('suppliers') && ['/loja/fornecedores', 'Fornecedores', 'truck'], hasModule('purchases') && ['/loja/compras', 'Compras', 'bag'],
     hasModule('finance') && can('finance.view') && ['/loja/financeiro', 'Financeiro', 'money'], ['/loja/relatorios', 'Relatórios', 'chart'],
     can('staff.manage') && ['/loja/funcionarios', 'Funcionários', 'user'], can('hr.manage') && ['/loja/dp', 'Departamento pessoal', 'idcard'], ['/loja/ponto', 'Meu ponto', 'clock'], ['owner', 'manager', 'finance'].includes(me.user.role) && ['/loja/fiscal', 'Nota fiscal', 'file'], ['owner', 'manager', 'finance'].includes(me.user.role) && ['/loja/credito', 'Crédito para o negócio', 'coin'], ['/loja/aplicativos', 'Loja de aplicativos', 'apps'], ['/loja/configuracoes', 'Configurações', 'gear'],
-    me.user.role === 'owner' && ['/loja/assinatura', 'Minha assinatura', 'card'], ['/loja/suporte', 'Suporte', 'help'],
+    me.user.role === 'owner' && ['/loja/assinatura', 'Assinatura e faturas', 'card'], ['/loja/suporte', 'Suporte', 'help'],
   ].filter(Boolean);
 }
 function layout(title, body) {

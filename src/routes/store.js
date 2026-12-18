@@ -1070,10 +1070,22 @@ router.post('/apps/requests/:id/cancel', async (req, res) => {
 // ================= MINHA ASSINATURA / NOTIFICACOES / EXPORTACAO =================
 router.get('/subscription', async (req, res) => {
   const sub = (await db.query(`SELECT s.*, p.name AS plan, p.max_users, p.max_branches, p.modules FROM subscriptions s JOIN plans p ON p.id=s.plan_id WHERE s.company_id=$1 ORDER BY s.id DESC LIMIT 1`, [cid(req)])).rows[0];
-  const payments = (await db.query('SELECT id, amount, due_date, paid_at, method, status, gateway_status FROM subscription_payments WHERE company_id=$1 ORDER BY id DESC', [cid(req)])).rows;
+  const payments = (await db.query(`SELECT sp.id, sp.amount, to_char(sp.due_date,'YYYY-MM-DD') AS due_date, sp.paid_at, sp.method, sp.status, sp.gateway_status, sp.kind, sp.parent_id,
+      sp.installment_no, sp.installment_count,
+      COALESCE((SELECT json_agg(json_build_object('kind', i.kind, 'description', i.description, 'amount', i.amount) ORDER BY i.id) FROM invoice_items i WHERE i.payment_id=sp.id), '[]') AS items
+    FROM subscription_payments sp WHERE sp.company_id=$1 ORDER BY sp.due_date DESC, sp.id DESC`, [cid(req)])).rows;
+  payments.forEach((p) => p.items.forEach((i) => { i.amount = Number(i.amount); }));
+  const inv = await require('../services/billing').invoiceSettings();
   const usage = (await db.query(`SELECT (SELECT count(*) FROM users WHERE company_id=$1 AND status IN ('active','suspended','blocked')) AS users,
     (SELECT count(*) FROM branches WHERE company_id=$1 AND active) AS branches`, [cid(req)])).rows[0];
-  res.json({ subscription: sub, payments, usage, writable: req.company.writable, gateway_enabled: require('../services/mercadopago').enabled() });
+  res.json({ subscription: sub, payments, usage, writable: req.company.writable, gateway_enabled: require('../services/mercadopago').enabled(),
+    split: { enabled: !!inv.split_enabled, max: Number(inv.split_max), fee_pct: Number(inv.split_fee_pct || 0), min_part: Number(inv.split_min_part || 0) } });
+});
+// Parcelar uma fatura em aberto
+router.post('/subscription/payments/:id/split', async (req, res) => {
+  if (req.user.role !== 'owner') throw new HttpError(403, 'Somente o proprietário pode parcelar a fatura');
+  const { parts } = parse(z.object({ parts: z.coerce.number().int() }), req.body);
+  res.json(await require('../services/billing').splitInvoice({ req, paymentId: Number(req.params.id), companyId: cid(req), parts }));
 });
 // Pagar cobranca da assinatura (Pix, boleto ou cartao) - disponivel inclusive com acesso suspenso
 router.post('/subscription/payments/:id/checkout', async (req, res) => {

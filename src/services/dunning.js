@@ -1,13 +1,13 @@
-// Cobranca automatica: lembretes por e-mail antes e depois do vencimento das mensalidades,
+// Cobranca automatica: lembretes por e-mail antes e depois do vencimento das faturas,
 // com link de pagamento (Mercado Pago quando configurado). Uma mensagem por etapa por cobranca.
 const db = require('../db');
 const { sendMail } = require('../lib/mailer');
 
 const STAGES = [
-  { key: 'before3', offset: -3, subject: 'Sua mensalidade vence em 3 dias' },
-  { key: 'due', offset: 0, subject: 'Sua mensalidade vence hoje' },
-  { key: 'late1', offset: 1, subject: 'Mensalidade em aberto' },
-  { key: 'late3', offset: 3, subject: 'Lembrete: mensalidade em atraso' },
+  { key: 'before3', offset: -3, subject: 'Sua fatura vence em 3 dias' },
+  { key: 'due', offset: 0, subject: 'Sua fatura vence hoje' },
+  { key: 'late1', offset: 1, subject: 'Fatura em aberto' },
+  { key: 'late3', offset: 3, subject: 'Lembrete: fatura em atraso' },
   { key: 'late7', offset: 7, subject: 'Evite a suspensão do seu acesso' },
 ];
 const appUrl = () => (process.env.APP_URL || 'https://arcasistemas.online').replace(/\/$/, '');
@@ -25,9 +25,9 @@ function message(p, stage, link) {
   const late = stage.offset > 0;
   return [
     `Olá, ${p.owner_name || p.trade_name}!`, '',
-    late ? `A mensalidade de ${p.trade_name} (plano ${p.plan}) no valor de ${brl(p.amount)} venceu em ${dt(p.due_date)} e ainda está em aberto.`
-      : `A mensalidade de ${p.trade_name} (plano ${p.plan}) no valor de ${brl(p.amount)} vence em ${dt(p.due_date)}.`,
-    '', `Pague com Pix, boleto ou cartão por este link: ${link}`, '',
+    late ? `A fatura nº ${p.id} de ${p.trade_name} (plano ${p.plan}) no valor de ${brl(p.amount)} venceu em ${dt(p.due_date)} e ainda está em aberto.`
+      : `A fatura nº ${p.id} de ${p.trade_name} (plano ${p.plan}) no valor de ${brl(p.amount)} vence em ${dt(p.due_date)}.`,
+    '', 'Veja o que está incluído na fatura em Minha assinatura → Faturas. Se precisar, você pode parcelar a fatura por lá.', '', `Pague com Pix, boleto ou cartão por este link: ${link}`, '',
     late ? `Após ${p.grace_days} dias de atraso o sistema passa para o modo somente leitura (seus dados continuam preservados). O acesso volta na hora após a confirmação do pagamento.` : 'A confirmação é automática.',
     '', 'Se você já pagou, desconsidere esta mensagem.', '', 'Equipe ARCA TROPICAL SISTEMAS PRO',
   ].join('\n');
@@ -74,7 +74,7 @@ async function sendNow(paymentId) {
 
 function whatsappText(p, link) {
   const late = daysBetween(p.due_date, require('../lib/day').localDay()) > 0;
-  return `Olá, ${(p.owner_name || p.trade_name).split(' ')[0]}! Aqui é da ARCA TROPICAL SISTEMAS PRO. ${late ? `A mensalidade de ${brl(p.amount)} que venceu em ${dt(p.due_date)} ainda está em aberto.` : `Sua mensalidade de ${brl(p.amount)} vence em ${dt(p.due_date)}.`} Você pode pagar com Pix, boleto ou cartão por aqui: ${link}\n\nSe já pagou, pode desconsiderar. Obrigado!`;
+  return `Olá, ${(p.owner_name || p.trade_name).split(' ')[0]}! Aqui é da ARCA TROPICAL SISTEMAS PRO. ${late ? `A fatura de ${brl(p.amount)} que venceu em ${dt(p.due_date)} ainda está em aberto.` : `Sua fatura de ${brl(p.amount)} vence em ${dt(p.due_date)}.`} Você pode pagar com Pix, boleto ou cartão por aqui: ${link}\n\nSe já pagou, pode desconsiderar. Obrigado!`;
 }
 
 module.exports = { run, sendNow, pending, payLink, whatsappText, STAGES, daysBetween };

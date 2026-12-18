@@ -57,6 +57,33 @@ async function profile(companyId) {
   };
 }
 
+/** Situacao das parcelas de um credito contratado. */
+function loanSummary(r, insts) {
+  const mine = insts.filter((i) => String(i.request_id) === String(r.id));
+  const paid = mine.filter((i) => i.status === 'paid');
+  const open = mine.filter((i) => i.status !== 'paid');
+  const t = require('../lib/day').localDay();
+  return {
+    id: r.id, partner_name: r.partner_name, contract: r.contract, offer: r.offer, purpose_text: PURPOSES[r.purpose],
+    installments: mine.map((i) => ({ ...i, late: i.status !== 'paid' && i.due_date < t })),
+    total: mine.length, paid_count: paid.length, paid_amount: round2(paid.reduce((a, i) => a + Number(i.amount), 0)),
+    open_amount: round2(open.reduce((a, i) => a + Number(i.amount), 0)), next: open[0] || null, settled: mine.length > 0 && open.length === 0,
+  };
+}
+
+/** Pode pedir novo credito? So sem pedido em andamento, sem credito em aberto e sem faturas em atraso. */
+async function eligibility(companyId) {
+  const reasons = [];
+  const open = (await db.query('SELECT id, status FROM credit_requests WHERE company_id=$1 AND status = ANY($2) ORDER BY id LIMIT 1', [companyId, OPEN])).rows[0];
+  if (open) reasons.push({ code: 'OPEN_REQUEST', text: `Você já tem um pedido em andamento (nº ${open.id}).` });
+  const debt = (await db.query(`SELECT count(*)::int AS n, COALESCE(sum(amount),0) AS v, min(request_id) AS req FROM credit_installments WHERE company_id=$1 AND status<>'paid'`, [companyId])).rows[0];
+  if (debt.n > 0) reasons.push({ code: 'LOAN_OPEN', text: `O crédito nº ${debt.req} ainda tem ${debt.n} parcela(s) a pagar (R$ ${round2(debt.v).toFixed(2).replace('.', ',')}). Um novo pedido fica liberado depois da quitação total.`, amount: round2(debt.v) });
+  const late = (await db.query(`SELECT count(*)::int AS n, COALESCE(sum(amount),0) AS v FROM subscription_payments WHERE company_id=$1 AND status IN ('pending','failed') AND due_date < $2`,
+    [companyId, require('../lib/day').localDay()])).rows[0];
+  if (late.n > 0) reasons.push({ code: 'LATE_INVOICE', text: `Há ${late.n} fatura(s) em atraso (R$ ${round2(late.v).toFixed(2).replace('.', ',')}). Regularize em Minha assinatura para liberar um novo pedido.`, amount: round2(late.v) });
+  return { ok: reasons.length === 0, reasons };
+}
+
 const publicReq = (r) => ({ ...r, status_text: STATUS_TXT[r.status], purpose_text: PURPOSES[r.purpose], snapshot: undefined, admin_notes: undefined, consent_ip: undefined });
 
 function storeRoutes(router, { cid }) {
@@ -64,9 +91,13 @@ function storeRoutes(router, { cid }) {
   router.get('/credit', async (req, res) => {
     if (!canSee(req)) throw new HttpError(403, 'Acesso restrito ao proprietário, gerente ou financeiro');
     const s = await settings();
-    const requests = (await db.query('SELECT * FROM credit_requests WHERE company_id=$1 ORDER BY id DESC', [cid(req)])).rows.map(publicReq);
+    const all = (await db.query('SELECT * FROM credit_requests WHERE company_id=$1 ORDER BY id DESC', [cid(req)])).rows;
+    const insts = (await db.query(`SELECT i.id, i.request_id, i.number, i.total, i.amount, to_char(i.due_date,'YYYY-MM-DD') AS due_date, i.status, i.payment_id, i.paid_at,
+        sp.status AS invoice_status, to_char(sp.due_date,'YYYY-MM-DD') AS invoice_due
+      FROM credit_installments i LEFT JOIN subscription_payments sp ON sp.id=i.payment_id WHERE i.company_id=$1 ORDER BY i.request_id DESC, i.number`, [cid(req)])).rows;
+    const loans = all.filter((r) => r.status === 'contracted').map((r) => loanSummary(r, insts)).filter((l) => l.total > 0);
     res.json({ settings: { enabled: s.enabled, partner_name: s.partner_name, partner_info: s.partner_info, min_amount: s.min_amount, max_amount: s.max_amount, terms: s.terms },
-      profile: await profile(cid(req)), requests, purposes: PURPOSES, can_request: req.user.role === 'owner' });
+      profile: await profile(cid(req)), requests: all.map(publicReq), loans, eligibility: await eligibility(cid(req)), purposes: PURPOSES, can_request: req.user.role === 'owner' });
   });
   router.post('/credit/requests', async (req, res) => {
     if (req.user.role !== 'owner') throw new HttpError(403, 'Somente o proprietário pode pedir crédito em nome da empresa');
@@ -79,8 +110,8 @@ function storeRoutes(router, { cid }) {
       contact_name: z.string().trim().min(3).max(120), contact_phone: z.string().trim().min(10).max(30), contact_email: z.string().email().optional().or(z.literal('')),
       consent: z.literal(true, { message: 'É preciso autorizar o compartilhamento dos dados para análise' }),
     }), req.body);
-    const open = (await db.query('SELECT id FROM credit_requests WHERE company_id=$1 AND status = ANY($2)', [cid(req), OPEN])).rows[0];
-    if (open) throw new HttpError(409, `Você já tem um pedido em andamento (nº ${open.id}). Acompanhe por aqui.`);
+    const el = await eligibility(cid(req));
+    if (!el.ok) throw new HttpError(409, el.reasons[0].text, { code: el.reasons[0].code, reasons: el.reasons });
     const co = (await db.query('SELECT trade_name, legal_name, cnpj, owner_cpf, city, state, created_at FROM companies WHERE id=$1', [cid(req)])).rows[0];
     const snapshot = { company: co, profile: await profile(cid(req)), generated_at: new Date().toISOString() };
     const r = (await db.query(`INSERT INTO credit_requests (company_id, requested_by, amount, term_months, purpose, notes, contact_name, contact_phone, contact_email, snapshot, consent_at, consent_ip, history)
@@ -110,6 +141,19 @@ function storeRoutes(router, { cid }) {
   storeAction('declined', ['offer'], 'decline');
 }
 
+/** 1o vencimento sugerido: o proximo vencimento da fatura mensal do sistema, para as parcelas virem juntas. */
+async function suggestedFirstDue(companyId) {
+  const { addMonths, addDays, today } = require('../services/billing');
+  const t = today();
+  const sub = (await db.query("SELECT to_char(current_period_end,'YYYY-MM-DD') AS end, billing_cycle FROM subscriptions WHERE company_id=$1 AND status NOT IN ('cancelled','ended') ORDER BY id DESC LIMIT 1", [companyId])).rows[0];
+  if (sub?.end && sub.billing_cycle === 'monthly') {
+    let d = sub.end;
+    while (d < addDays(t, 15)) d = addMonths(d, 1); // pelo menos ~15 dias para a loja receber o dinheiro
+    return d;
+  }
+  return addDays(t, 30);
+}
+
 function masterRoutes(router) {
   router.get('/credit/requests', async (req, res) => {
     const rows = (await db.query(`SELECT r.id, r.company_id, r.amount, r.term_months, r.purpose, r.status, r.partner_name, r.offer, r.created_at, r.updated_at, r.contact_name, r.contact_phone,
@@ -124,6 +168,9 @@ function masterRoutes(router) {
     if (!r) throw new HttpError(404, 'Pedido não encontrado');
     r.status_text = STATUS_TXT[r.status]; r.purpose_text = PURPOSES[r.purpose];
     r.current_profile = await profile(r.company_id);
+    r.installments = (await db.query(`SELECT i.*, to_char(i.due_date,'YYYY-MM-DD') AS due_date FROM credit_installments i WHERE request_id=$1 ORDER BY number`, [r.id])).rows;
+    r.suggested_first_due = await suggestedFirstDue(r.company_id);
+    r.eligibility = await eligibility(r.company_id);
     res.json(r);
   });
   router.post('/credit/requests/:id/status', async (req, res) => {
@@ -132,6 +179,8 @@ function masterRoutes(router) {
       notes: z.string().trim().max(2000).optional().nullable(), message: z.string().trim().max(1000).optional().nullable(),
       offer: z.object({ amount: z.coerce.number().positive(), term_months: z.coerce.number().int().min(1).max(120), rate_month: z.coerce.number().min(0).max(30),
         installment: z.coerce.number().positive(), cet_year: z.coerce.number().min(0).max(1000).optional().nullable(), valid_until: z.string().optional().nullable(), conditions: z.string().max(1000).optional().nullable() }).optional().nullable(),
+      contract: z.object({ first_due: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'Data do 1º vencimento inválida'), term_months: z.coerce.number().int().min(1).max(120).optional(),
+        installment: z.coerce.number().positive().optional(), amount: z.coerce.number().positive().optional() }).optional().nullable(),
     }), req.body);
     if (d.status === 'offer' && !d.offer) throw new HttpError(400, 'Informe os dados da proposta recebida da instituição');
     const r = (await db.query('SELECT r.*, u.email FROM credit_requests r LEFT JOIN users u ON u.id=r.requested_by WHERE r.id=$1', [req.params.id])).rows[0];
@@ -139,8 +188,28 @@ function masterRoutes(router) {
     if (['contracted', 'cancelled', 'declined', 'rejected'].includes(r.status)) throw new HttpError(400, 'Pedido já encerrado');
     if (d.status === 'contracted' && r.status !== 'accepted') throw new HttpError(400, 'Só é possível marcar como contratado depois que a loja aceitar a proposta');
     const hist = [...r.history, { at: new Date().toISOString(), status: d.status, by: 'ARCA', message: d.message || null }];
-    const u = (await db.query(`UPDATE credit_requests SET status=$2, partner_name=COALESCE($3, partner_name), admin_notes=COALESCE($4, admin_notes), offer=COALESCE($5, offer), history=$6, updated_at=now()
-      WHERE id=$1 RETURNING *`, [r.id, d.status, d.partner_name || null, d.notes || null, d.offer ? JSON.stringify(d.offer) : null, JSON.stringify(hist)])).rows[0];
+    const billing = require('../services/billing');
+    const u = await db.tx(async (c) => {
+      let contract = null;
+      if (d.status === 'contracted') {
+        const o = r.offer || {};
+        const term = d.contract?.term_months || o.term_months || r.term_months;
+        const inst = round2(d.contract?.installment || o.installment || 0);
+        if (!inst) throw new HttpError(400, 'Informe o valor da parcela do contrato');
+        const first = d.contract?.first_due || await suggestedFirstDue(r.company_id);
+        if (first < billing.today()) throw new HttpError(400, 'O 1º vencimento não pode estar no passado');
+        contract = { amount: round2(d.contract?.amount || o.amount || r.amount), term_months: term, installment: inst, first_due: first, total: round2(inst * term), contracted_at: new Date().toISOString() };
+        for (let i = 1; i <= term; i++) {
+          await c.query('INSERT INTO credit_installments (request_id, company_id, number, total, amount, due_date) VALUES ($1,$2,$3,$4,$5,$6)',
+            [r.id, r.company_id, i, term, inst, billing.addMonths(first, i - 1)]);
+        }
+      }
+      const row = (await c.query(`UPDATE credit_requests SET status=$2, partner_name=COALESCE($3, partner_name), admin_notes=COALESCE($4, admin_notes), offer=COALESCE($5, offer), history=$6,
+          contract=COALESCE($7, contract), updated_at=now() WHERE id=$1 RETURNING *`,
+      [r.id, d.status, d.partner_name || null, d.notes || null, d.offer ? JSON.stringify(d.offer) : null, JSON.stringify(hist), contract ? JSON.stringify(contract) : null])).rows[0];
+      if (contract) await billing.attachLoanInstallments(c, { companyId: r.company_id });
+      return row;
+    });
     await db.query("INSERT INTO notifications (company_id, user_id, kind, title, body) VALUES ($1,$2,'credit',$3,$4)",
       [r.company_id, r.requested_by, `Crédito nº ${r.id}: ${STATUS_TXT[d.status]}`, d.message || '']);
     if (r.email) await sendMail({ to: r.email, subject: `Seu pedido de crédito nº ${r.id}: ${STATUS_TXT[d.status]}`, text: `${STATUS_TXT[d.status]}.${d.message ? '\n\n' + d.message : ''}\n\nAcompanhe em Crédito para o negócio, no painel da sua loja.` });
@@ -149,4 +218,4 @@ function masterRoutes(router) {
   });
 }
 
-module.exports = { storeRoutes, masterRoutes, profile, settings, STATUS_TXT, PURPOSES };
+module.exports = { storeRoutes, masterRoutes, profile, settings, eligibility, STATUS_TXT, PURPOSES };

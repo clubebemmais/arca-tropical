@@ -51,11 +51,11 @@ async function check({ deep = false } = {}) {
   else add('smtp', 'E-mail de envio', 'ok', `configurado (${integ.get('smtp_host')})`);
 
   const mpOn = require('./mercadopago').enabled();
-  if (!mpOn) add('mp', 'Mercado Pago (mensalidades)', 'pending', 'não configurado: cobranças sem link de pagamento online');
-  else if (deep) { const t = await timed(() => require('./mercadopago').testToken(), 10000); add('mp', 'Mercado Pago (mensalidades)', t.ok ? 'ok' : 'error', t.ok ? `conta ${t.v.account} respondeu em ${t.ms} ms` : t.error); }
+  if (!mpOn) add('mp', 'Mercado Pago (faturas)', 'pending', 'não configurado: cobranças sem link de pagamento online');
+  else if (deep) { const t = await timed(() => require('./mercadopago').testToken(), 10000); add('mp', 'Mercado Pago (faturas)', t.ok ? 'ok' : 'error', t.ok ? `conta ${t.v.account} respondeu em ${t.ms} ms` : t.error); }
   else {
     const ev = (await db.query("SELECT count(*) FILTER (WHERE error IS NOT NULL) AS err, count(*) AS total FROM gateway_events WHERE created_at > now() - interval '24 hours'")).rows[0];
-    add('mp', 'Mercado Pago (mensalidades)', Number(ev.err) > 0 ? 'warn' : 'ok', `configurado · avisos nas últimas 24 h: ${ev.total}${Number(ev.err) ? ` (${ev.err} com erro)` : ''}`);
+    add('mp', 'Mercado Pago (faturas)', Number(ev.err) > 0 ? 'warn' : 'ok', `configurado · avisos nas últimas 24 h: ${ev.total}${Number(ev.err) ? ` (${ev.err} com erro)` : ''}`);
   }
 
   const tickAge = lastTick.at ? (Date.now() - lastTick.at) / 60000 : null;

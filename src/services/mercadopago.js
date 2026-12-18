@@ -45,8 +45,8 @@ async function checkoutFor(paymentId, { companyId } = {}) {
   const pref = await mp('POST', '/checkout/preferences', {
     items: [{
       id: `assinatura-${p.subscription_id}`,
-      title: `ARCA TROPICAL SISTEMAS PRO – Plano ${p.plan}`,
-      description: `Assinatura de ${p.trade_name} – vencimento ${p.due_date}`,
+      title: `Fatura nº ${p.id} – ARCA TROPICAL SISTEMAS PRO`,
+      description: `Fatura de ${p.trade_name} (plano ${p.plan}${p.kind === 'loan' ? ', crédito para o negócio' : ''}) – vencimento ${String(p.due_date).split('-').reverse().join('/')}`,
       quantity: 1, currency_id: 'BRL', unit_price: round2(p.amount),
     }],
     payer: { email: p.owner_email || p.company_email || undefined },

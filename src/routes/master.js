@@ -189,10 +189,16 @@ router.post('/companies/:id/renew', async (req, res) => {
   const { paid, method } = parse(z.object({ paid: z.boolean().optional(), method: opt }), req.body);
   const sub = (await db.query("SELECT * FROM subscriptions WHERE company_id=$1 AND status NOT IN ('cancelled','ended')", [req.params.id])).rows[0];
   if (!sub) throw new HttpError(400, 'Empresa sem assinatura ativa. Crie uma nova assinatura.');
-  let pay = (await db.query("SELECT * FROM subscription_payments WHERE subscription_id=$1 AND status='pending' ORDER BY id LIMIT 1", [sub.id])).rows[0];
+  let pay = (await db.query("SELECT * FROM subscription_payments WHERE subscription_id=$1 AND status='pending' AND kind='subscription' ORDER BY id LIMIT 1", [sub.id])).rows[0];
   if (!pay) {
-    pay = (await db.query(`INSERT INTO subscription_payments (subscription_id, company_id, amount, due_date, method)
-      VALUES ($1,$2,$3,COALESCE($4,CURRENT_DATE),$5) RETURNING *`, [sub.id, sub.company_id, round2(sub.price - sub.discount), sub.current_period_end, method || sub.payment_method])).rows[0];
+    pay = await db.tx(async (c) => {
+      const np = (await c.query(`INSERT INTO subscription_payments (subscription_id, company_id, amount, due_date, method)
+        VALUES ($1,$2,$3,COALESCE($4,CURRENT_DATE),$5) RETURNING *`, [sub.id, sub.company_id, round2(sub.price - sub.discount), sub.current_period_end, method || sub.payment_method])).rows[0];
+      const pl = (await c.query('SELECT name FROM plans WHERE id=$1', [sub.plan_id])).rows[0];
+      await billing.addItem(c, np.id, sub.company_id, 'plan', `Plano ${pl.name} – renovação`, np.amount);
+      await billing.attachLoanInstallments(c, { companyId: sub.company_id });
+      return (await c.query('SELECT * FROM subscription_payments WHERE id=$1', [np.id])).rows[0];
+    });
   }
   const out = paid ? await billing.confirmPayment({ req, paymentId: pay.id, method }) : { payment: pay };
   await audit({ req, companyId: sub.company_id, action: 'subscription.renew', entity: 'subscriptions', entityId: sub.id, data: { paid: !!paid } });
@@ -215,6 +221,7 @@ router.post('/companies/:id/subscriptions', async (req, res) => {
       VALUES ($1,$2,'pending',$3,$4,$5,$6,$7,$8) RETURNING *`, [co.id, plan.id, cycle, price, d.discount || 0, d.payment_method, co.reseller_id, d.notes])).rows[0];
     const pay = (await c.query(`INSERT INTO subscription_payments (subscription_id, company_id, amount, due_date, method, is_first)
       VALUES ($1,$2,$3,CURRENT_DATE,$4,false) RETURNING *`, [sub.id, co.id, round2(price - (d.discount || 0)), d.payment_method])).rows[0];
+    await billing.addItem(c, pay.id, co.id, 'plan', `Plano ${plan.name}`, pay.amount);
     await c.query("UPDATE companies SET status='pending' WHERE id=$1 AND status='cancelled'", [co.id]);
     await audit({ client: c, req, companyId: co.id, action: 'subscription.created', entity: 'subscriptions', entityId: sub.id });
     return { subscription: sub, payment: pay };
@@ -396,6 +403,13 @@ router.get('/payments', async (req, res) => {
   const { rows } = await db.query(`SELECT sp.*, c.trade_name AS company FROM subscription_payments sp JOIN companies c ON c.id=sp.company_id
     WHERE ($1::text IS NULL OR sp.status=$1) ORDER BY sp.id DESC LIMIT 500`, [req.query.status || null]);
   res.json(rows);
+});
+router.get('/payments/:id', async (req, res) => {
+  const p = (await db.query(`SELECT sp.*, c.trade_name AS company FROM subscription_payments sp JOIN companies c ON c.id=sp.company_id WHERE sp.id=$1`, [req.params.id])).rows[0];
+  if (!p) throw new HttpError(404, 'Fatura não encontrada');
+  p.items = (await db.query('SELECT kind, description, amount FROM invoice_items WHERE payment_id=$1 ORDER BY id', [p.id])).rows;
+  p.parts = (await db.query('SELECT id, amount, due_date, status, installment_no, installment_count FROM subscription_payments WHERE parent_id=$1 ORDER BY installment_no', [p.id])).rows;
+  res.json(p);
 });
 router.post('/payments/:id/confirm', async (req, res) => {
   const d = parse(z.object({ method: opt, gateway_ref: opt }), req.body);
@@ -619,8 +633,10 @@ router.get('/settings', async (_req, res) => {
   res.json(Object.fromEntries(rows.map((r) => [r.key, r.value])));
 });
 router.put('/settings/:key', async (req, res) => {
-  if (!['subscription', 'backup_retention', 'site', 'credit'].includes(req.params.key)) throw new HttpError(400, 'Chave não editável');
-  const value = req.params.key === 'credit'
+  if (!['subscription', 'backup_retention', 'site', 'credit', 'invoice'].includes(req.params.key)) throw new HttpError(400, 'Chave não editável');
+  const value = req.params.key === 'invoice'
+    ? parse(z.object({ split_enabled: z.boolean(), split_max: z.coerce.number().int().min(2).max(12), split_fee_pct: z.coerce.number().min(0).max(20), split_min_part: z.coerce.number().min(0).max(100000) }), req.body)
+    : req.params.key === 'credit'
     ? parse(z.object({ enabled: z.boolean(), partner_name: z.string().trim().max(120).optional(), partner_info: z.string().trim().max(1000).optional(),
       min_amount: z.coerce.number().positive(), max_amount: z.coerce.number().positive(), terms: z.array(z.coerce.number().int().min(1).max(120)).min(1).max(12) })
       .refine((v) => v.max_amount >= v.min_amount, 'Valor máximo deve ser maior que o mínimo'), req.body)

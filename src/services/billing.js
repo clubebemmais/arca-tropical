@@ -33,6 +33,118 @@ async function applyCoupon(c, code, price) {
   return { couponId: cp.id, discount };
 }
 
+async function addItem(c, paymentId, companyId, kind, description, amount, refId = null) {
+  await c.query('INSERT INTO invoice_items (payment_id, company_id, kind, description, amount, ref_id) VALUES ($1,$2,$3,$4,$5,$6)',
+    [paymentId, companyId, kind, description, round2(amount), refId]);
+}
+
+/** Fatura do proximo periodo da assinatura (uma por periodo). Retorna a fatura criada ou null. */
+async function ensureRenewalInvoice(c, sub) {
+  if (!sub.current_period_end) return null;
+  const charge = round2(Number(sub.price) - Number(sub.discount));
+  if (charge <= 0) return null;
+  const exists = await c.query(`SELECT 1 FROM subscription_payments WHERE subscription_id=$1 AND kind='subscription'
+      AND (status IN ('pending','failed') OR (status IN ('split','confirmed') AND due_date >= $2))`, [sub.id, sub.current_period_end]);
+  if (exists.rows.length) return null;
+  const plan = (await c.query('SELECT name FROM plans WHERE id=$1', [sub.plan_id])).rows[0];
+  const p = (await c.query(`INSERT INTO subscription_payments (subscription_id, company_id, amount, due_date, method) VALUES ($1,$2,$3,$4,$5) RETURNING *`,
+    [sub.id, sub.company_id, charge, sub.current_period_end, sub.payment_method])).rows[0];
+  await addItem(c, p.id, sub.company_id, 'plan', `Plano ${plan?.name || ''} – período a partir de ${sub.current_period_end.split('-').reverse().join('/')}`, charge);
+  await attachLoanInstallments(c, { companyId: sub.company_id });
+  return p;
+}
+
+const LOAN_WINDOW_DAYS = 10;
+/**
+ * Lanca nas faturas as parcelas do credito que vencem em breve. A parcela entra na fatura do sistema
+ * com vencimento proximo (ate 10 dias de diferenca); se nao houver, gera uma fatura so com a parcela.
+ */
+async function attachLoanInstallments(c, { companyId = null, refDate = today(), window = LOAN_WINDOW_DAYS } = {}) {
+  const insts = (await c.query(`SELECT i.*, r.id AS req_id FROM credit_installments i JOIN credit_requests r ON r.id=i.request_id
+      WHERE i.status='scheduled' AND i.due_date <= ($1::date + $2::int) AND ($3::bigint IS NULL OR i.company_id=$3) ORDER BY i.due_date, i.id FOR UPDATE OF i`,
+  [refDate, window, companyId])).rows;
+  let n = 0;
+  for (const it of insts) {
+    const desc = `Crédito para o negócio nº ${it.req_id} – parcela ${it.number}/${it.total}`;
+    let inv = (await c.query(`SELECT * FROM subscription_payments WHERE company_id=$1 AND status='pending' AND kind IN ('subscription','loan')
+        AND abs(due_date - $2::date) <= ${LOAN_WINDOW_DAYS} AND COALESCE(gateway_status,'') NOT IN ('in_process','pending','authorized')
+      ORDER BY abs(due_date - $2::date), id LIMIT 1 FOR UPDATE`, [it.company_id, it.due_date])).rows[0];
+    if (inv) {
+      await c.query(`UPDATE subscription_payments SET commission_base=COALESCE(commission_base, CASE WHEN kind='loan' THEN 0 ELSE amount END), amount=amount+$2,
+        checkout_url=NULL, mp_preference_id=NULL WHERE id=$1`, [inv.id, it.amount]);
+    } else {
+      const sub = (await c.query('SELECT id, payment_method FROM subscriptions WHERE company_id=$1 ORDER BY id DESC LIMIT 1', [it.company_id])).rows[0];
+      if (!sub) continue;
+      inv = (await c.query(`INSERT INTO subscription_payments (subscription_id, company_id, amount, due_date, method, kind, commission_base)
+        VALUES ($1,$2,$3,$4,$5,'loan',0) RETURNING *`, [sub.id, it.company_id, it.amount, it.due_date, sub.payment_method])).rows[0];
+    }
+    await addItem(c, inv.id, it.company_id, 'loan', desc, it.amount, it.id);
+    await c.query("UPDATE credit_installments SET status='billed', payment_id=$2 WHERE id=$1", [it.id, inv.id]);
+    n++;
+  }
+  return n;
+}
+
+/** Marca como pagas as parcelas de credito da fatura e encerra o contrato quando tudo foi quitado. */
+async function settleLoanInstallments(c, paymentId, req) {
+  const paid = (await c.query("UPDATE credit_installments SET status='paid', paid_at=now() WHERE payment_id=$1 AND status<>'paid' RETURNING request_id, company_id", [paymentId])).rows;
+  for (const reqId of [...new Set(paid.map((p) => p.request_id))]) {
+    const left = (await c.query("SELECT count(*)::int AS n FROM credit_installments WHERE request_id=$1 AND status<>'paid'", [reqId])).rows[0].n;
+    if (left === 0) {
+      const r = (await c.query('SELECT * FROM credit_requests WHERE id=$1 FOR UPDATE', [reqId])).rows[0];
+      const contract = { ...(r.contract || {}), settled_at: new Date().toISOString() };
+      const hist = [...r.history, { at: new Date().toISOString(), status: 'contracted', by: 'ARCA', message: 'Todas as parcelas foram pagas. Crédito quitado! 🎉' }];
+      await c.query('UPDATE credit_requests SET contract=$2, history=$3, updated_at=now() WHERE id=$1', [reqId, JSON.stringify(contract), JSON.stringify(hist)]);
+      await notify(c, r.company_id, 'credit', `Crédito nº ${reqId} quitado`, 'Todas as parcelas foram pagas. Você já pode pedir um novo crédito, se precisar.');
+      await audit({ client: c, req, companyId: r.company_id, action: 'credit.settled', entity: 'credit_requests', entityId: reqId });
+    }
+  }
+  return paid.length;
+}
+
+async function invoiceSettings(c = db) {
+  const v = (await c.query("SELECT value FROM system_settings WHERE key='invoice'")).rows[0]?.value || {};
+  return { split_enabled: true, split_max: 3, split_fee_pct: 0, split_min_part: 30, ...v };
+}
+
+/** Parcela uma fatura em aberto em 2 ou mais faturas mensais. A fatura original fica como "parcelada". */
+async function splitInvoice({ req, paymentId, companyId, parts }) {
+  const cfg = await invoiceSettings();
+  if (!cfg.split_enabled) throw new HttpError(400, 'O parcelamento de faturas não está disponível no momento');
+  parts = Number(parts);
+  if (!Number.isInteger(parts) || parts < 2 || parts > Number(cfg.split_max)) throw new HttpError(400, `Escolha de 2 a ${cfg.split_max} parcelas`);
+  return db.tx(async (c) => {
+    const p = (await c.query('SELECT * FROM subscription_payments WHERE id=$1 AND company_id=$2 FOR UPDATE', [paymentId, companyId])).rows[0];
+    if (!p) throw new HttpError(404, 'Fatura não encontrada');
+    if (!['pending', 'failed'].includes(p.status)) throw new HttpError(400, 'Só é possível parcelar uma fatura em aberto');
+    if (p.kind === 'split') throw new HttpError(400, 'Esta fatura já é uma parcela de outra fatura e não pode ser parcelada de novo');
+    if (['in_process', 'pending', 'authorized'].includes(p.gateway_status)) throw new HttpError(400, 'Há um pagamento desta fatura em processamento. Aguarde a compensação.');
+    const fee = round2(Number(p.amount) * Number(cfg.split_fee_pct || 0) / 100);
+    const total = round2(Number(p.amount) + fee);
+    const each = Math.floor(total / parts * 100) / 100;
+    if (each < Number(cfg.split_min_part || 0)) throw new HttpError(400, `Cada parcela precisa ter pelo menos R$ ${Number(cfg.split_min_part).toFixed(2).replace('.', ',')}`);
+    const base = p.commission_base != null ? Number(p.commission_base) : Number(p.amount);
+    const t = today();
+    const first = p.due_date > t ? p.due_date : t;
+    const created = [];
+    let acc = 0, accBase = 0;
+    for (let i = 1; i <= parts; i++) {
+      const amt = i === parts ? round2(total - acc) : each;
+      const cb = i === parts ? round2(base - accBase) : round2(base / parts);
+      acc = round2(acc + amt); accBase = round2(accBase + cb);
+      const due = i === 1 ? first : addMonths(first, i - 1);
+      const np = (await c.query(`INSERT INTO subscription_payments (subscription_id, company_id, amount, due_date, method, is_first, kind, parent_id, installment_no, installment_count, commission_base)
+        VALUES ($1,$2,$3,$4,$5,$6,'split',$7,$8,$9,$10) RETURNING *`, [p.subscription_id, p.company_id, amt, due, p.method, p.is_first, p.id, i, parts, cb])).rows[0];
+      await addItem(c, np.id, p.company_id, 'split_part', `Parcela ${i}/${parts} da fatura nº ${p.id} (vencimento original ${p.due_date.split('-').reverse().join('/')})`, round2(amt - (i === 1 ? fee : 0)));
+      if (i === 1 && fee > 0) await addItem(c, np.id, p.company_id, 'split_fee', `Taxa de parcelamento (${cfg.split_fee_pct}%)`, fee);
+      created.push(np);
+    }
+    await c.query("UPDATE subscription_payments SET status='split', checkout_url=NULL, mp_preference_id=NULL WHERE id=$1", [p.id]);
+    await audit({ client: c, req, companyId, action: 'invoice.split', entity: 'subscription_payments', entityId: p.id, data: { parts, fee, total } });
+    return { original: { ...p, status: 'split' }, parts: created, fee, total };
+  });
+}
+
 /**
  * Cria empresa + filial principal + proprietario + assinatura (+ primeira cobranca).
  * data: { company:{...}, owner:{name,email,password?,send_invite}, subscription:{plan_id,billing_cycle,payment_method,coupon,start_trial,notes, price?, discount?}, reseller_id }
@@ -107,10 +219,12 @@ async function createCompany({ req, data, actorUserId }) {
     )).rows[0];
 
     if (charge > 0) {
-      await c.query(
+      const fp = (await c.query(
         `INSERT INTO subscription_payments (subscription_id, company_id, amount, due_date, method, is_first)
-         VALUES ($1,$2,$3,$4,$5,true)`,
-        [sub.id, comp.id, round2(charge + Number(plan.setup_fee || 0)), trial ? addDays(start, plan.trial_days) : start, s.payment_method || null]);
+         VALUES ($1,$2,$3,$4,$5,true) RETURNING id`,
+        [sub.id, comp.id, round2(charge + Number(plan.setup_fee || 0)), trial ? addDays(start, plan.trial_days) : start, s.payment_method || null])).rows[0];
+      await addItem(c, fp.id, comp.id, 'plan', `Plano ${plan.name}${discount ? ' (com desconto)' : ''}`, charge);
+      if (Number(plan.setup_fee || 0) > 0) await addItem(c, fp.id, comp.id, 'setup', 'Taxa de implantação', plan.setup_fee);
     }
     if (status !== 'pending') await c.query("UPDATE companies SET status = 'active' WHERE id = $1", [comp.id]);
 
@@ -150,30 +264,49 @@ async function confirmPayment({ req, paymentId, gatewayRef, method }) {
       [pay.id, gatewayRef || null, method || null]);
 
     const sub = (await c.query('SELECT * FROM subscriptions WHERE id = $1 FOR UPDATE', [pay.subscription_id])).rows[0];
-    if (['cancelled', 'ended'].includes(sub.status)) throw new HttpError(400, 'Assinatura encerrada; crie uma nova assinatura');
     const t = today();
-    const base = sub.current_period_end && sub.current_period_end > t && sub.status !== 'pending' ? sub.current_period_end : t;
-    const newEnd = sub.status === 'trial' && sub.current_period_end
-      ? addMonths(sub.current_period_end, CYCLE_MONTHS[sub.billing_cycle])
-      : addMonths(base, CYCLE_MONTHS[sub.billing_cycle]);
-    await c.query(`UPDATE subscriptions SET status='active', activated_at=COALESCE(activated_at, CURRENT_DATE), current_period_end=$2, updated_at=now() WHERE id=$1`,
-      [sub.id, newEnd]);
-    await c.query(`UPDATE companies SET status='active', updated_at=now() WHERE id=$1 AND status <> 'blocked'`, [sub.company_id]);
+    // Renova o periodo: fatura do plano, ou a 1a parcela de uma fatura do plano que foi parcelada
+    let renews = pay.kind === 'subscription';
+    let parent = null;
+    if (pay.kind === 'split') {
+      parent = (await c.query('SELECT * FROM subscription_payments WHERE id=$1', [pay.parent_id])).rows[0];
+      renews = parent?.kind === 'subscription' && pay.installment_no === 1;
+    }
+    let newEnd = sub.current_period_end;
+    if (renews) {
+      if (['cancelled', 'ended'].includes(sub.status)) throw new HttpError(400, 'Assinatura encerrada; crie uma nova assinatura');
+      const base = sub.current_period_end && sub.current_period_end > t && sub.status !== 'pending' ? sub.current_period_end : t;
+      newEnd = sub.status === 'trial' && sub.current_period_end
+        ? addMonths(sub.current_period_end, CYCLE_MONTHS[sub.billing_cycle])
+        : addMonths(base, CYCLE_MONTHS[sub.billing_cycle]);
+      await c.query(`UPDATE subscriptions SET status='active', activated_at=COALESCE(activated_at, CURRENT_DATE), current_period_end=$2, updated_at=now() WHERE id=$1`,
+        [sub.id, newEnd]);
+      await c.query(`UPDATE companies SET status='active', updated_at=now() WHERE id=$1 AND status <> 'blocked'`, [sub.company_id]);
+    }
 
-    // Comissoes (somente sobre pagamento confirmado)
+    // Parcelas do credito incluidas na fatura (na fatura parcelada: quando a ultima parte e paga)
+    let loanPaid = await settleLoanInstallments(c, pay.id, req);
+    if (pay.kind === 'split') {
+      const open = (await c.query("SELECT count(*)::int AS n FROM subscription_payments WHERE parent_id=$1 AND status IN ('pending','failed')", [pay.parent_id])).rows[0].n;
+      if (open === 0) loanPaid += await settleLoanInstallments(c, pay.parent_id, req);
+    }
+
+    // Comissoes (somente sobre a parte do plano de um pagamento confirmado)
     const created = [];
     const resellerId = sub.reseller_id;
-    if (resellerId) {
+    const commBase = round2(pay.commission_base != null ? Number(pay.commission_base) : Number(pay.amount));
+    if (resellerId && commBase > 0) {
       const rule = await commissionRule(c);
       const r = (await c.query('SELECT * FROM resellers WHERE id = $1', [resellerId])).rows[0];
       const releaseAt = addDays(t, rule.release_days);
       const add = async (rid, kind, pct) => {
-        const amount = round2(pay.amount * pct / 100 + (kind === 'referral' ? 0 : Number(rule.fixed_amount || 0)));
+        const fixed = kind === 'referral' || (pay.kind === 'split' && pay.installment_no > 1) ? 0 : Number(rule.fixed_amount || 0);
+        const amount = round2(commBase * pct / 100 + fixed);
         if (amount <= 0) return;
         const row = (await c.query(
           `INSERT INTO commissions (reseller_id, company_id, subscription_payment_id, kind, base_amount, pct, amount, release_at)
            VALUES ($1,$2,$3,$4,$5,$6,$7,$8) ON CONFLICT DO NOTHING RETURNING *`,
-          [rid, sub.company_id, pay.id, kind, pay.amount, pct, amount, releaseAt])).rows[0];
+          [rid, sub.company_id, pay.id, kind, commBase, pct, amount, releaseAt])).rows[0];
         if (row) created.push(row);
       };
       if (r && r.status === 'active') {
@@ -185,8 +318,8 @@ async function confirmPayment({ req, paymentId, gatewayRef, method }) {
       }
     }
     await audit({ client: c, req, companyId: sub.company_id, action: 'subscription.payment_confirmed', entity: 'subscription_payments', entityId: pay.id,
-      data: { amount: pay.amount, new_period_end: newEnd, commissions: created.map((x) => x.amount) } });
-    return { payment: { ...pay, status: 'confirmed' }, period_end: newEnd, commissions: created };
+      data: { amount: pay.amount, kind: pay.kind, renews, new_period_end: newEnd, loan_installments_paid: loanPaid, commissions: created.map((x) => x.amount) } });
+    return { payment: { ...pay, status: 'confirmed' }, period_end: newEnd, renews, loan_installments_paid: loanPaid, commissions: created };
   });
 }
 
@@ -198,6 +331,7 @@ async function reversePayment({ req, paymentId, reason }) {
     if (!pay) throw new HttpError(404, 'Pagamento não encontrado');
     if (pay.status !== 'confirmed') throw new HttpError(400, 'Apenas pagamentos confirmados podem ser estornados');
     await c.query('UPDATE subscription_payments SET status=$2 WHERE id=$1', [pay.id, status]);
+    await c.query("UPDATE credit_installments SET status='billed', paid_at=NULL WHERE payment_id = ANY($1::bigint[]) AND status='paid'", [[pay.id, pay.parent_id].filter(Boolean)]);
     const comms = (await c.query("SELECT * FROM commissions WHERE subscription_payment_id=$1 AND kind <> 'chargeback' FOR UPDATE", [pay.id])).rows;
     for (const cm of comms) {
       if (cm.status === 'paid') {
@@ -236,6 +370,10 @@ async function runDailyJob(refDate = today()) {
         WHERE cm.subscription_payment_id = p.id AND cm.status='pending' AND cm.release_at <= $1 AND p.status='confirmed'`, [refDate]);
     summary.commissions_released = rel.rowCount;
 
+    // Fatura do proximo periodo gerada com antecedencia (para pagar antes do vencimento)
+    const up = await c.query(`SELECT * FROM subscriptions WHERE status IN ('active','expiring') AND current_period_end IS NOT NULL AND current_period_end <= ($1::date + $2::int)`, [refDate, warnDays]);
+    for (const s of up.rows) if (await ensureRenewalInvoice(c, s)) summary.invoices++;
+
     // Proximas do vencimento
     const exp = await c.query(
       `UPDATE subscriptions SET status='expiring', updated_at=now()
@@ -254,12 +392,7 @@ async function runDailyJob(refDate = today()) {
         WHERE status IN ('active','expiring') AND current_period_end < $1 RETURNING *`, [refDate]);
     for (const s of od.rows) {
       await c.query("UPDATE companies SET status='overdue' WHERE id=$1 AND status='active'", [s.company_id]);
-      const pend = await c.query("SELECT 1 FROM subscription_payments WHERE subscription_id=$1 AND status='pending'", [s.id]);
-      if (!pend.rows.length) {
-        await c.query(`INSERT INTO subscription_payments (subscription_id, company_id, amount, due_date, method) VALUES ($1,$2,$3,$4,$5)`,
-          [s.id, s.company_id, round2(s.price - s.discount), s.current_period_end, s.payment_method]);
-        summary.invoices++;
-      }
+      if (await ensureRenewalInvoice(c, s)) summary.invoices++;
       await notify(c, s.company_id, 'subscription_overdue', 'Pagamento em atraso', `Regularize em até ${s.grace_days} dias para evitar a suspensão.`);
       await audit({ client: c, companyId: s.company_id, action: 'subscription.overdue', entity: 'subscriptions', entityId: s.id });
     }
@@ -285,10 +418,13 @@ async function runDailyJob(refDate = today()) {
     }
     summary.trial_ended = tr.rowCount;
 
+    // Parcelas do credito para o negocio que vencem nos proximos dias entram na fatura
+    summary.loan_installments = await attachLoanInstallments(c, { refDate });
+
     await c.query(`INSERT INTO system_settings (key, value) VALUES ('last_daily_run', $1)
                    ON CONFLICT (key) DO UPDATE SET value = $1, updated_at = now()`, [JSON.stringify({ date: refDate, summary })]);
   });
   return summary;
 }
 
-module.exports = { createCompany, confirmPayment, reversePayment, runDailyJob, addMonths, addDays, today, CYCLE_MONTHS };
+module.exports = { createCompany, confirmPayment, reversePayment, runDailyJob, addMonths, addDays, today, CYCLE_MONTHS, addItem, ensureRenewalInvoice, attachLoanInstallments, splitInvoice, invoiceSettings };
