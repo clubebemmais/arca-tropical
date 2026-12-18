@@ -129,6 +129,7 @@ router.post('/withdrawals', async (req, res) => {
     const w = (await c.query('INSERT INTO withdrawals (reseller_id, amount) VALUES ($1,$2) RETURNING *', [rid(req), total])).rows[0];
     await c.query('UPDATE commissions SET withdrawal_id=$1 WHERE id = ANY($2)', [w.id, avail.map((x) => x.id)]);
     await audit({ client: c, req, action: 'withdrawal.requested', entity: 'withdrawals', entityId: w.id, data: { amount: total } });
+    await c.query("INSERT INTO notifications (kind, title, body) VALUES ('withdrawal', $1, $2)", [`Pedido de saque: R$ ${total.toFixed(2).replace('.', ',')}`, req.user.name]);
     return w;
   });
   res.status(201).json(out);

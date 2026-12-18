@@ -654,6 +654,20 @@ router.put('/settings/:key', async (req, res) => {
 router.get('/notifications', async (_req, res) => {
   res.json((await db.query('SELECT * FROM notifications WHERE company_id IS NULL ORDER BY id DESC LIMIT 200')).rows);
 });
+// Feed leve para o alerta sonoro do painel: novidades depois de um id + contagem de nao lidas por tipo
+router.get('/notifications/feed', async (req, res) => {
+  const after = Number(req.query.after) || 0;
+  const items = (await db.query(`SELECT id, kind, title, body, created_at FROM notifications WHERE company_id IS NULL AND read_at IS NULL AND id > $1 ORDER BY id DESC LIMIT 20`, [after])).rows;
+  const recent = (await db.query('SELECT id, kind, title, body, created_at, read_at FROM notifications WHERE company_id IS NULL ORDER BY id DESC LIMIT 15')).rows;
+  const counts = Object.fromEntries((await db.query('SELECT kind, count(*)::int AS n FROM notifications WHERE company_id IS NULL AND read_at IS NULL GROUP BY kind')).rows.map((r) => [r.kind, r.n]));
+  const latest = (await db.query('SELECT COALESCE(max(id),0)::bigint AS id FROM notifications WHERE company_id IS NULL')).rows[0].id;
+  res.json({ latest_id: Number(latest), items, recent, counts, unread: Object.values(counts).reduce((t, n) => t + n, 0) });
+});
+router.post('/notifications/read-all', async (req, res) => {
+  const kinds = Array.isArray(req.body?.kinds) && req.body.kinds.length ? req.body.kinds.map(String) : null;
+  const r = await db.query('UPDATE notifications SET read_at=now() WHERE company_id IS NULL AND read_at IS NULL AND ($1::text[] IS NULL OR kind = ANY($1))', [kinds]);
+  res.json({ ok: true, read: r.rowCount });
+});
 router.post('/notifications/:id/read', async (req, res) => {
   await db.query('UPDATE notifications SET read_at=now() WHERE id=$1 AND company_id IS NULL', [req.params.id]);
   res.json({ ok: true });

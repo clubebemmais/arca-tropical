@@ -109,6 +109,17 @@ test('sugestões (votos e resposta do admin) e progresso de treinamento', async 
   const mine = (await api(s.token, 'GET', '/api/store/suggestions')).data.mine[0];
   assert.equal(mine.admin_reply, 'Boa ideia! Entrou no planejamento.');
   assert.ok((await db.query("SELECT 1 FROM notifications WHERE company_id=$1 AND kind='suggestion'", [s.companyId])).rows.length);
+  // alerta do painel administrativo
+  const feed = (await api(admin, 'GET', '/api/master/notifications/feed?after=0')).data;
+  assert.ok(feed.counts.suggestion >= 1 && feed.unread >= 1 && feed.latest_id > 0);
+  const after = (await api(admin, 'GET', `/api/master/notifications/feed?after=${feed.latest_id}`)).data;
+  assert.equal(after.items.length, 0, 'nada novo depois do último id');
+  await api(s.token, 'POST', '/api/store/suggestions', { title: 'Outra ideia boa', body: 'Relatório de vendas por hora do dia.' });
+  const nw = (await api(admin, 'GET', `/api/master/notifications/feed?after=${feed.latest_id}`)).data;
+  assert.equal(nw.items.length, 1); assert.equal(nw.items[0].kind, 'suggestion');
+  assert.equal((await api(s.token, 'GET', '/api/master/notifications/feed')).status, 403, 'só admin');
+  await api(admin, 'POST', '/api/master/notifications/read-all', { kinds: ['suggestion'] });
+  assert.equal((await api(admin, 'GET', '/api/master/notifications/feed?after=0')).data.counts.suggestion, undefined);
 
   assert.equal((await api(s.token, 'POST', '/api/store/training/progress', { lesson: 'empresa', done: true })).status, 200);
   assert.equal((await api(s.token, 'POST', '/api/store/training/progress', { lesson: '../x', done: true })).status, 400);

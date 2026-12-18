@@ -62,6 +62,7 @@ router.post('/signup', signupLimiter, async (req, res) => {
   });
   await db.query("INSERT INTO audit_logs (company_id, action, entity, data, ip) VALUES ($1,'consent.terms_accepted','companies',$2,$3)",
     [out.company.id, JSON.stringify({ email: d.owner.email, at: new Date().toISOString() }), req.ip]);
+  await db.query("INSERT INTO notifications (kind, title, body) VALUES ('signup', $1, $2)", [`Nova loja cadastrada: ${d.company.trade_name || d.company.legal_name}`, [d.owner.name, d.owner.email, resellerId ? 'por indicação' : null].filter(Boolean).join(' · ')]);
   // Indicado por contador parceiro: o contador ja fica com acesso de consulta (a loja pode retirar em Contabilidade)
   if (refKind === 'accountant') {
     await db.query("INSERT INTO accountant_links (accountant_id, company_id, source, created_by) VALUES ($1,$2,'referral',$3) ON CONFLICT DO NOTHING", [resellerId, out.company.id, out.owner_user_id]);

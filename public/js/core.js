@@ -299,6 +299,7 @@ function layout(title, body) {
     <div class="scrim"></div>
     <div class="main"><div class="topbar"><button class="iconbtn" id="tg" aria-label="Menu">${icon('menu')}</button><div class="title">${title}</div>
       <span class="sync on hidden" id="netstate"></span>
+      ${me.user.role === 'admin' && !me.impersonation ? html`<button class="iconbtn nt-bell" id="ntbell" title="Avisos" aria-label="Avisos">${icon('bell')}<span class="nt-badge" hidden></span></button>` : ''}
       <button class="iconbtn" id="logout" title="Sair" aria-label="Sair">${icon('logout')}</button></div>
       <div class="content">${banner}<div id="page">${body || ''}</div></div></div></div>`);
   const shell = $('.shell');
@@ -308,10 +309,11 @@ function layout(title, body) {
   };
   $('.scrim').onclick = () => shell.classList.remove('mobile-open');
   $$('.sidebar nav a').forEach((a) => a.addEventListener('click', () => shell.classList.remove('mobile-open')));
-  $('#logout').onclick = async () => { const r = await guard(() => POST('/auth/logout')); App.state.me = null; if (r?.impersonation_ended) return go(sessionStorage.getItem('arca_imp_back') || '/master'); go('/login'); };
+  $('#logout').onclick = async () => { const r = await guard(() => POST('/auth/logout')); if (window.AdminAlerts) AdminAlerts.stop(); App.state.me = null; if (r?.impersonation_ended) return go(sessionStorage.getItem('arca_imp_back') || '/master'); go('/login'); };
   const ie = $('#impEnd'); if (ie) ie.onclick = () => guard(async () => { await POST('/auth/impersonation/end'); App.state.me = null; go(sessionStorage.getItem('arca_imp_back') || '/master/empresas'); });
   if (co && !co.is_demo && !me.impersonation) showAnnouncements();
   document.title = `${title} · ${brand}`;
+  if (window.AdminAlerts && me.user.role === 'admin') AdminAlerts.mount(path);
   return $('#page');
 }
 // Comunicados da plataforma para as lojas (fechados ficam ocultos neste aparelho)

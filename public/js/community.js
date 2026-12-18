@@ -36,15 +36,49 @@ route('/loja/sugestoes', async () => {
 
 route('/master/sugestoes', async (q) => {
   const page = layout('Sugestões dos clientes');
-  const d = await GET('/master/suggestions' + qs({ status: q.status || '' }));
-  mount(page, html`<div class="card"><div class="toolbar"><select id="sgst"><option value="">Todas</option>${Object.entries(d.statuses).map(([k, l]) => html`<option value="${k}" ${q.status === k ? raw('selected') : ''}>${l}</option>`)}</select>
-    <span class="small muted">As sugestões marcadas como Planejada, Em desenvolvimento ou Disponível aparecem para todos os clientes (sem o nome da loja) e recebem votos.</span></div><div id="sgt"></div></div>`);
-  $('#sgst').onchange = (e) => go('/master/sugestoes' + qs({ status: e.target.value }));
-  dataTable($('#sgt'), { rows: d.rows, columns: [{ key: 'created_at', label: 'Data', fmt: fmt.date }, { key: 'company', label: 'Loja' }, { key: 'area', label: 'Área', fmt: (v) => d.areas[v] || v },
-    { key: 'title', label: 'Sugestão', fmt: (v, r) => html`<b>${v}</b><div class="small muted" style="max-width:420px;white-space:normal">${r.body}</div>` }, { key: 'votes', label: 'Votos', num: true }, { key: 'status', label: 'Situação', fmt: sgBadge }],
-    actions: (r) => [{ label: 'Responder', cls: 'green', onClick: () => openForm({ title: r.title, size: 'sm', intro: html`<p class="small">${r.body}</p><p class="small muted">${r.company || ''} · ${r.author || ''} ${r.author_email ? `(${r.author_email})` : ''}</p>`,
-      fields: [{ name: 'status', label: 'Situação', type: 'select', empty: false, options: Object.entries(d.statuses) }, { name: 'admin_reply', label: 'Resposta para o cliente', type: 'textarea' }, { name: 'notify', label: 'Avisar o cliente (painel e e-mail)', type: 'checkbox' }],
-      values: { status: r.status, admin_reply: r.admin_reply || '', notify: true }, onSubmit: async (v) => { await PUT(`/master/suggestions/${r.id}`, { status: v.status, admin_reply: v.admin_reply || null, notify: !!v.notify }); toast('Sugestão atualizada', 'ok'); renderRoute(); } }) }] });
+  const d = await GET('/master/suggestions');
+  let st = q.status || 'inbox', area = '', term = '', sort = 'new';
+  const PUB = ['planned', 'doing', 'done'];
+  const QUICK = [['review', '🔎 Avaliar'], ['planned', '🗺️ Planejar'], ['doing', '🛠️ Desenvolver'], ['done', '✅ Disponível'], ['declined', '✕ Não planejar']];
+  const REPLY = { review: 'Obrigado pela sugestão! Nossa equipe está avaliando.', planned: 'Boa ideia! Entrou no nosso planejamento. Avisaremos quando estiver disponível.', doing: 'Estamos desenvolvendo este recurso agora.', done: 'Pronto! Esse recurso já está disponível no sistema. Obrigado pela ideia!', declined: 'Obrigado pela sugestão. Por enquanto ela não entrou no planejamento, mas vamos considerá-la nas próximas revisões.' };
+  const draw = () => {
+    const rows = d.rows;
+    const cnt = (f) => rows.filter(f).length;
+    const filt = { inbox: (r) => ['new', 'review'].includes(r.status), new: (r) => r.status === 'new', review: (r) => r.status === 'review', public: (r) => PUB.includes(r.status), declined: (r) => r.status === 'declined', all: () => true }[st];
+    let list = rows.filter((r) => filt(r) && (!area || r.area === area) && (!term || `${r.title} ${r.body} ${r.company || ''} ${r.author || ''}`.toLowerCase().includes(term)));
+    list = list.sort((a, b) => (sort === 'votes' ? b.votes - a.votes : new Date(b.created_at) - new Date(a.created_at)));
+    mount(page, html`<div class="pg">${pgHero({ pill: '💡 Sugestões dos clientes', title: 'O que as lojas estão pedindo', text: 'Responda, mude a situação e avise a loja no painel e por e-mail. As sugestões planejadas, em desenvolvimento ou disponíveis aparecem para todos os clientes (sem o nome da loja) e recebem votos.',
+        stats: [['Novas', cnt((r) => r.status === 'new'), 'aguardando leitura'], ['Em avaliação', cnt((r) => r.status === 'review'), ''], ['No planejamento público', cnt((r) => PUB.includes(r.status)), `${cnt((r) => r.status === 'done')} já disponíveis`], ['Votos', rows.reduce((t, r) => t + r.votes, 0), 'somando todas']] })}
+      <div class="card"><div class="row space" style="gap:10px;flex-wrap:wrap">${pgChips('sgs', [['inbox', 'Para responder', cnt((r) => ['new', 'review'].includes(r.status))], ['new', 'Novas', cnt((r) => r.status === 'new')], ['public', 'Planejamento público', cnt((r) => PUB.includes(r.status))], ['declined', 'Não planejadas', cnt((r) => r.status === 'declined')], ['all', 'Todas', rows.length]], st)}
+        <div class="row" style="gap:8px"><select id="sga"><option value="">Todas as áreas</option>${Object.entries(d.areas).map(([k, l]) => html`<option value="${k}" ${area === k ? raw('selected') : ''}>${l}</option>`)}</select>
+          <select id="sgo"><option value="new" ${sort === 'new' ? raw('selected') : ''}>Mais recentes</option><option value="votes" ${sort === 'votes' ? raw('selected') : ''}>Mais votadas</option></select>
+          <input type="search" id="sgq" placeholder="Buscar…" value="${term}" style="width:180px"></div></div>
+        <div class="sg-list" style="margin-top:12px">${list.length ? list.map((r) => html`<div class="sg-card sg-adm ${r.status}" data-id="${r.id}"><div class="sg-vote" title="Votos"><span>▲</span><b>${r.votes}</b></div>
+          <div class="grow"><div class="row space" style="gap:8px;flex-wrap:wrap"><b>${r.title}</b><span class="row" style="gap:6px">${PUB.includes(r.status) ? html`<span class="badge blue" title="Visível para todos os clientes">🌐 público</span>` : ''}${sgBadge(r.status)}</span></div>
+            <div class="small muted">${d.areas[r.area] || r.area} · ${r.company || 'loja removida'} · ${r.author || ''}${r.author_email ? ` (${r.author_email})` : ''} · ${fmt.dt(r.created_at)}</div>
+            <p>${r.body}</p>
+            <div class="sg-quick">${QUICK.map(([k, l]) => html`<button class="btn ${r.status === k ? 'green' : 'ghost'} sm" data-q="${k}">${l}</button>`)}</div>
+            <div class="sg-ans"><textarea rows="2" placeholder="Resposta para a loja (aparece no painel dela e vai por e-mail)">${r.admin_reply || ''}</textarea>
+              <div class="row" style="gap:8px;justify-content:space-between;flex-wrap:wrap"><label class="small"><input type="checkbox" class="sgn" checked> Avisar a loja (painel e e-mail)</label><button class="btn green sm" data-save>Salvar resposta</button></div></div></div></div>`)
+          : html`<div class="empty">${st === 'inbox' ? 'Nenhuma sugestão aguardando resposta. 🎉' : 'Nenhuma sugestão neste filtro.'}</div>`}</div></div></div>`);
+    pgBindChips('sgs', (k) => { st = k; draw(); });
+    $('#sga').onchange = (e) => { area = e.target.value; draw(); };
+    $('#sgo').onchange = (e) => { sort = e.target.value; draw(); };
+    $('#sgq').oninput = (e) => { term = e.target.value.toLowerCase(); const pos = e.target.selectionStart; draw(); const n = $('#sgq'); n.focus(); n.setSelectionRange(pos, pos); };
+    const save = async (card, status) => {
+      const r = d.rows.find((x) => String(x.id) === card.dataset.id);
+      const ta = $('textarea', card);
+      if (status && status !== r.status && (!ta.value.trim() || Object.values(REPLY).includes(ta.value.trim()))) ta.value = REPLY[status];
+      const out = await PUT(`/master/suggestions/${r.id}`, { status: status || r.status, admin_reply: ta.value.trim() || null, notify: $('.sgn', card).checked });
+      Object.assign(r, out);
+      toast(`Sugestão ${SG_ST[out.status][0].toLowerCase()}${$('.sgn', card).checked ? ' · loja avisada' : ''}`, 'ok'); draw();
+    };
+    $$('.sg-adm').forEach((card) => {
+      $$('[data-q]', card).forEach((b) => b.onclick = () => guard(() => save(card, b.dataset.q)));
+      $('[data-save]', card).onclick = () => guard(() => save(card));
+    });
+  };
+  draw();
 }, { roles: ['admin'], auth: true });
 
 // ---------------- TREINAMENTOS ----------------
