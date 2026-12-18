@@ -10,7 +10,7 @@ const dt = (s) => { const [y, m, d] = String(s).slice(0, 10).split('-'); return 
 async function collect(companyId, cfg) {
   const out = { low: [], expiring: [], payables: [] };
   if (cfg.alerts.low_stock) out.low = (await db.query(`SELECT p.name, p.unit, p.min_stock, COALESCE(sum(st.quantity),0) AS quantity FROM products p
-    LEFT JOIN stock st ON st.product_id=p.id WHERE p.company_id=$1 AND p.active AND p.min_stock > 0 GROUP BY p.id
+    LEFT JOIN stock st ON st.product_id=p.id WHERE p.company_id=$1 AND p.active AND p.kind='simple' AND p.min_stock > 0 GROUP BY p.id
     HAVING COALESCE(sum(st.quantity),0) <= p.min_stock ORDER BY quantity LIMIT 50`, [companyId])).rows;
   if (cfg.alerts.expiring) out.expiring = (await db.query(`SELECT p.name, m.lot, m.expires_on FROM stock_movements m JOIN products p ON p.id=m.product_id
     WHERE m.company_id=$1 AND m.expires_on IS NOT NULL AND m.expires_on BETWEEN CURRENT_DATE AND CURRENT_DATE + 7 AND m.quantity > 0

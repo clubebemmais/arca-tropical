@@ -7,6 +7,9 @@ const sec = require('../lib/security');
 const { HttpError, parse, round2 } = require('../lib/http');
 const { audit } = require('../lib/audit');
 const storeSettings = require('../lib/storeSettings');
+const { unitPrice } = require('../lib/pricing');
+const { localDay } = require('../lib/day');
+const round3 = (v) => Math.round(Number(v) * 1000) / 1000;
 const {
   requireAuth, companyContext, requireWritable, requirePermission, requireModule, hasPermission, ALL_PERMISSIONS,
 } = require('../middleware/auth');
@@ -95,7 +98,7 @@ router.get('/dashboard', async (req, res) => {
   const items = await one(`SELECT COALESCE(sum(si.quantity),0) AS sold FROM sale_items si JOIN sales s ON s.id=si.sale_id
     WHERE s.company_id=$1 AND s.status='completed' AND s.created_at >= date_trunc('month', now())`);
   const low = (await db.query(`SELECT p.id, p.name, p.min_stock, COALESCE(sum(st.quantity),0) AS quantity FROM products p
-    LEFT JOIN stock st ON st.product_id=p.id WHERE p.company_id=$1 AND p.active GROUP BY p.id
+    LEFT JOIN stock st ON st.product_id=p.id WHERE p.company_id=$1 AND p.active AND p.kind='simple' GROUP BY p.id
     HAVING COALESCE(sum(st.quantity),0) <= p.min_stock ORDER BY quantity LIMIT 10`, [id])).rows;
   const top = (await db.query(`SELECT p.name, sum(si.quantity) AS qty, sum(si.total) AS total FROM sale_items si
     JOIN sales s ON s.id=si.sale_id JOIN products p ON p.id=si.product_id
@@ -175,12 +178,32 @@ async function checkRefs(req, d) {
 const productCols = ['name', 'internal_code', 'barcode', 'sku', 'category_id', 'brand_id', 'description', 'photo_url', 'unit', 'cost', 'price', 'min_stock', 'max_stock', 'ncm', 'cest', 'fiscal_origin', 'active', 'cfop'];
 const productVals = (d) => [d.name, d.internal_code || null, d.barcode || null, d.sku || null, d.category_id || null, d.brand_id || null, d.description || null,
   d.photo_url || null, d.unit || 'UN', d.cost ?? 0, d.price, d.min_stock ?? 0, d.max_stock ?? null, d.ncm || null, d.cest || null, d.fiscal_origin || null, d.active !== false, d.cfop || null];
+// Campos extras (promocao, atacado, fornecedor): gravados a parte para a importacao do Excel nao apaga-los
+const productExtra = z.object({
+  supplier_id: z.coerce.number().int().optional().nullable(),
+  promo_price: z.coerce.number().nonnegative().optional().nullable(), promo_start: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional().nullable().or(z.literal('')),
+  promo_end: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional().nullable().or(z.literal('')),
+  wholesale_price: z.coerce.number().nonnegative().optional().nullable(), wholesale_min_qty: z.coerce.number().positive().optional().nullable(),
+});
+async function saveExtras(c, req, id, d) {
+  const promo = d.promo_price != null && d.promo_price !== '' ? round2(d.promo_price) : null;
+  const ps = promo != null && d.promo_start ? d.promo_start : null, pe = promo != null && d.promo_end ? d.promo_end : null;
+  if (ps && pe && pe < ps) throw new HttpError(400, 'O fim da promoção deve ser depois do início');
+  const wp = d.wholesale_price != null && d.wholesale_min_qty != null ? round2(d.wholesale_price) : null;
+  if ((d.wholesale_price != null) !== (d.wholesale_min_qty != null)) throw new HttpError(400, 'Para preço de atacado, informe o preço e a quantidade mínima');
+  if (d.supplier_id && !(await c.query('SELECT 1 FROM suppliers WHERE id=$1 AND company_id=$2', [d.supplier_id, cid(req)])).rows.length) throw new HttpError(400, 'Fornecedor inválido');
+  await c.query(`UPDATE products SET supplier_id=$3, promo_price=$4, promo_start=$5, promo_end=$6, wholesale_price=$7, wholesale_min_qty=$8 WHERE id=$1 AND company_id=$2`,
+    [id, cid(req), d.supplier_id || null, promo, ps, pe, wp, wp != null ? d.wholesale_min_qty : null]);
+}
+/** Identifica quem alterou preco/custo para o historico (vale so dentro da transacao). */
+const actor = (c, req, source) => c.query("SELECT set_config('arca.user_id', $1, true), set_config('arca.source', $2, true)", [String(req.user.id), source]);
 const uniqueErr = (e) => { if (e.code === '23505') throw new HttpError(409, 'Código de barras ou SKU já cadastrado nesta empresa'); throw e; };
 
+const { STOCK_EXPR, remainingLots } = require('./products');
 router.get('/products', async (req, res) => {
   const { q, low, barcode, inactive } = req.query;
   const { rows } = await db.query(
-    `SELECT p.*, c.name AS category, b.name AS brand, COALESCE((SELECT sum(quantity) FROM stock s WHERE s.product_id=p.id),0) AS stock,
+    `SELECT p.*, c.name AS category, b.name AS brand, ${STOCK_EXPR} AS stock,
             CASE WHEN p.price > 0 THEN round((p.price - p.cost) / p.price * 100, 2) ELSE 0 END AS margin_pct
        FROM products p LEFT JOIN categories c ON c.id=p.category_id LEFT JOIN brands b ON b.id=p.brand_id
       WHERE p.company_id=$1 AND ($2::text IS NULL OR p.name ILIKE '%'||$2||'%' OR p.sku ILIKE $2||'%' OR p.internal_code ILIKE $2||'%' OR p.barcode = $2)
@@ -195,32 +218,41 @@ router.get('/products/:id', async (req, res) => {
   res.json(p);
 });
 router.post('/products', requirePermission('products.edit'), async (req, res) => {
-  const d = parse(productSchema.extend({ initial_stock: z.coerce.number().min(0).optional(), branch_id: z.coerce.number().int().optional() }), req.body);
+  const d = parse(productSchema.merge(productExtra).extend({ initial_stock: z.coerce.number().min(0).optional(), branch_id: z.coerce.number().int().optional() }), req.body);
   await checkRefs(req, d);
   const out = await db.tx(async (c) => {
+    await actor(c, req, 'cadastro');
     const p = (await c.query(`INSERT INTO products (company_id, ${productCols.join(',')}) VALUES ($1,${productCols.map((_, i) => '$' + (i + 2)).join(',')}) RETURNING *`,
       [cid(req), ...productVals(d)]).catch(uniqueErr)).rows[0];
     if (d.initial_stock > 0) {
       const branch = await defaultBranch(c, cid(req), d.branch_id);
       await stockMove(c, { companyId: cid(req), branchId: branch, productId: p.id, kind: 'in', delta: d.initial_stock, userId: req.user.id, reference: 'Estoque inicial' });
     }
+    await saveExtras(c, req, p.id, d);
     await audit({ client: c, req, action: 'product.created', entity: 'products', entityId: p.id });
-    return p;
+    return (await c.query('SELECT * FROM products WHERE id=$1', [p.id])).rows[0];
   });
   res.status(201).json(out);
 });
 router.put('/products/:id', requirePermission('products.edit'), async (req, res) => {
-  const d = parse(productSchema, req.body);
+  const d = parse(productSchema.merge(productExtra), req.body);
   await checkRefs(req, d);
-  const { rows } = await db.query(`UPDATE products SET ${productCols.map((k, i) => `${k}=$${i + 3}`).join(',')}, updated_at=now() WHERE id=$1 AND company_id=$2 RETURNING *`,
-    [req.params.id, cid(req), ...productVals(d)]).catch(uniqueErr);
-  if (!rows[0]) throw new HttpError(404, 'Produto não encontrado');
-  await audit({ req, action: 'product.updated', entity: 'products', entityId: rows[0].id, data: { price: d.price, cost: d.cost } });
-  res.json(rows[0]);
+  const row = await db.tx(async (c) => {
+    await actor(c, req, 'edição do cadastro');
+    const { rows } = await c.query(`UPDATE products SET ${productCols.map((k, i) => `${k}=$${i + 3}`).join(',')}, updated_at=now() WHERE id=$1 AND company_id=$2 RETURNING *`,
+      [req.params.id, cid(req), ...productVals(d)]).catch(uniqueErr);
+    if (!rows[0]) throw new HttpError(404, 'Produto não encontrado');
+    if (rows[0].kind === 'kit') await c.query(`UPDATE products SET cost=COALESCE((SELECT sum(k.quantity*p.cost) FROM product_kit_items k JOIN products p ON p.id=k.product_id WHERE k.kit_id=$1),0) WHERE id=$1`, [rows[0].id]);
+    await saveExtras(c, req, rows[0].id, d);
+    await audit({ client: c, req, action: 'product.updated', entity: 'products', entityId: rows[0].id, data: { price: d.price, cost: d.cost } });
+    return (await c.query('SELECT * FROM products WHERE id=$1', [rows[0].id])).rows[0];
+  });
+  res.json(row);
 });
 router.delete('/products/:id', requirePermission('products.edit'), async (req, res) => {
   const { rows } = await db.query('UPDATE products SET active=false, updated_at=now() WHERE id=$1 AND company_id=$2 RETURNING id', [req.params.id, cid(req)]);
   if (!rows[0]) throw new HttpError(404, 'Produto não encontrado');
+  await db.query('UPDATE products SET active=false, updated_at=now() WHERE parent_id=$1 AND company_id=$2', [req.params.id, cid(req)]);
   await audit({ req, action: 'product.deactivated', entity: 'products', entityId: req.params.id });
   res.json({ ok: true });
 });
@@ -261,6 +293,7 @@ router.post('/products-import', requirePermission('products.edit'), express.raw(
     const d = r.data;
     try {
       await db.tx(async (c) => {
+        await actor(c, req, 'importação Excel');
         const ex = (await c.query('SELECT id FROM products WHERE company_id=$1 AND ((sku IS NOT NULL AND sku=$2) OR (barcode IS NOT NULL AND barcode=$3)) LIMIT 1', [cid(req), d.sku || null, d.barcode || null])).rows[0];
         let pid;
         if (ex) {
@@ -287,7 +320,7 @@ router.post('/products-import', requirePermission('products.edit'), express.raw(
 router.get('/stock', requirePermission('stock.view'), async (req, res) => {
   const { rows } = await db.query(`SELECT p.id AS product_id, p.name, p.sku, p.barcode, p.min_stock, p.max_stock, b.id AS branch_id, b.name AS branch, COALESCE(s.quantity,0) AS quantity
     FROM products p CROSS JOIN branches b LEFT JOIN stock s ON s.product_id=p.id AND s.branch_id=b.id
-    WHERE p.company_id=$1 AND b.company_id=$1 AND p.active AND b.active AND ($2::bigint IS NULL OR b.id=$2) ORDER BY p.name, b.id`, [cid(req), req.query.branch_id || null]);
+    WHERE p.company_id=$1 AND b.company_id=$1 AND p.active AND p.kind='simple' AND b.active AND ($2::bigint IS NULL OR b.id=$2) ORDER BY p.name, b.id`, [cid(req), req.query.branch_id || null]);
   res.json(rows);
 });
 router.get('/stock/movements', requirePermission('stock.view'), async (req, res) => {
@@ -302,8 +335,10 @@ router.post('/stock/movements', requirePermission('products.edit'), async (req, 
     quantity: z.coerce.number(), lot: opt, expires_on: opt, reference: opt, unit_cost: money.optional(),
   }), req.body);
   const out = await db.tx(async (c) => {
-    const p = (await c.query('SELECT id, cost FROM products WHERE id=$1 AND company_id=$2', [d.product_id, cid(req)])).rows[0];
+    const p = (await c.query('SELECT id, cost, kind FROM products WHERE id=$1 AND company_id=$2', [d.product_id, cid(req)])).rows[0];
     if (!p) throw new HttpError(404, 'Produto não encontrado');
+    if (p.kind !== 'simple') throw new HttpError(400, p.kind === 'kit' ? 'Kit não tem estoque próprio: movimente os produtos que o compõem' : 'Produto com variações: movimente o estoque de cada variação');
+    await actor(c, req, 'entrada de estoque');
     const branch = await defaultBranch(c, cid(req), d.branch_id);
     let delta = d.quantity;
     if (d.kind === 'in') { if (delta <= 0) throw new HttpError(400, 'Quantidade deve ser positiva'); }
@@ -324,8 +359,9 @@ router.post('/stock/transfer', requirePermission('products.edit'), async (req, r
   const d = parse(z.object({ product_id: z.coerce.number().int(), from_branch_id: z.coerce.number().int(), to_branch_id: z.coerce.number().int(), quantity: qty }), req.body);
   if (d.from_branch_id === d.to_branch_id) throw new HttpError(400, 'Lojas de origem e destino iguais');
   await db.tx(async (c) => {
-    const p = (await c.query('SELECT id FROM products WHERE id=$1 AND company_id=$2', [d.product_id, cid(req)])).rows[0];
+    const p = (await c.query('SELECT id, kind FROM products WHERE id=$1 AND company_id=$2', [d.product_id, cid(req)])).rows[0];
     if (!p) throw new HttpError(404, 'Produto não encontrado');
+    if (p.kind !== 'simple') throw new HttpError(400, 'Transfira os produtos do kit ou as variações individualmente');
     const from = await defaultBranch(c, cid(req), d.from_branch_id);
     const to = await defaultBranch(c, cid(req), d.to_branch_id);
     const ref = `Transferência ${from}→${to}`;
@@ -345,11 +381,14 @@ router.get('/stock/stale', requirePermission('stock.view'), async (req, res) => 
   res.json(rows);
 });
 router.get('/stock/expiring', requirePermission('stock.view'), async (req, res) => {
-  const { rows } = await db.query(`SELECT m.lot, m.expires_on, p.name, b.name AS branch, sum(m.quantity) AS quantity FROM stock_movements m
-    JOIN products p ON p.id=m.product_id JOIN branches b ON b.id=m.branch_id
-    WHERE m.company_id=$1 AND m.expires_on IS NOT NULL AND m.expires_on <= CURRENT_DATE + 30
-    GROUP BY m.lot, m.expires_on, p.name, b.name HAVING sum(m.quantity) > 0 ORDER BY m.expires_on`, [cid(req)]);
-  res.json(rows);
+  // Lotes que ainda estao em estoque (FIFO) e vencem em ate 30 dias (ou ja venceram)
+  const lots = await remainingLots(cid(req));
+  const limit = new Date(Date.now() + 30 * 864e5).toLocaleDateString('en-CA', { timeZone: 'America/Sao_Paulo' });
+  const ids = [...lots.keys()];
+  const names = new Map(ids.length ? (await db.query('SELECT id, name FROM products WHERE company_id=$1 AND id = ANY($2)', [cid(req), ids])).rows.map((r) => [Number(r.id), r.name]) : []);
+  const rows = [];
+  for (const [pid, l] of lots) for (const x of l) if (x.expires_on <= limit) rows.push({ product_id: pid, name: names.get(pid), lot: x.lot, expires_on: x.expires_on, branch: x.branch, quantity: x.quantity });
+  res.json(rows.sort((a, b) => a.expires_on.localeCompare(b.expires_on)));
 });
 
 // ================= CAIXA =================
@@ -460,6 +499,15 @@ router.post('/sales', requirePermission('sales.create'), async (req, res) => {
     const ids = [...new Set(d.items.filter((i) => i.product_id != null).map((i) => i.product_id))];
     const prods = ids.length ? (await c.query('SELECT * FROM products WHERE company_id=$1 AND id = ANY($2) AND active', [cid(req), ids])).rows : [];
     const pmap = new Map(prods.map((p) => [Number(p.id), p]));
+    const kitIds = prods.filter((p) => p.kind === 'kit').map((p) => p.id);
+    const kits = new Map();
+    if (kitIds.length) {
+      for (const k of (await c.query('SELECT k.kit_id, k.product_id, k.quantity, p.cost, p.name FROM product_kit_items k JOIN products p ON p.id=k.product_id WHERE k.kit_id = ANY($1) AND k.company_id=$2', [kitIds, cid(req)])).rows) {
+        if (!kits.has(Number(k.kit_id))) kits.set(Number(k.kit_id), []);
+        kits.get(Number(k.kit_id)).push({ product_id: Number(k.product_id), quantity: Number(k.quantity), cost: Number(k.cost), name: k.name });
+      }
+    }
+    const today = localDay();
     let subtotal = 0, itemDiscount = 0, costTotal = 0;
     const lines = d.items.map((i) => {
       if (i.description != null) {
@@ -469,13 +517,19 @@ router.post('/sales', requirePermission('sales.create'), async (req, res) => {
         subtotal += gross; itemDiscount += disc;
         return { p: { id: null, name: i.description, price: round2(i.unit_price), cost: 0 }, free: true, quantity: i.quantity, disc, total: round2(gross - disc) };
       }
-      const p = pmap.get(i.product_id);
-      if (!p) throw new HttpError(400, `Produto ${i.product_id} inválido ou inativo`);
-      const gross = round2(p.price * i.quantity);
+      const p0 = pmap.get(i.product_id);
+      if (!p0) throw new HttpError(400, `Produto ${i.product_id} inválido ou inativo`);
+      if (p0.kind === 'group') throw new HttpError(400, `Escolha a variação (tamanho, cor…) de ${p0.name}`);
+      const { price, rule } = unitPrice(p0, i.quantity, today);
+      const comps = p0.kind === 'kit' ? kits.get(Number(p0.id)) || [] : null;
+      if (comps && !comps.length) throw new HttpError(400, `O kit ${p0.name} não tem produtos cadastrados`);
+      const cost = comps ? round2(comps.reduce((t, k) => t + k.cost * k.quantity, 0)) : p0.cost;
+      const p = { ...p0, price, cost };
+      const gross = round2(price * i.quantity);
       const disc = round2(i.discount || 0);
       if (disc > gross) throw new HttpError(400, `Desconto maior que o valor do item ${p.name}`);
-      subtotal += gross; itemDiscount += disc; costTotal += p.cost * i.quantity;
-      return { p, quantity: i.quantity, disc, total: round2(gross - disc) };
+      subtotal += gross; itemDiscount += disc; costTotal += cost * i.quantity;
+      return { p, quantity: i.quantity, disc, total: round2(gross - disc), rule, comps };
     });
     subtotal = round2(subtotal);
     const discount = round2(itemDiscount + (d.discount || 0));
@@ -525,9 +579,10 @@ router.post('/sales', requirePermission('sales.create'), async (req, res) => {
     let feeTotal = 0;
 
     for (const l of lines) {
-      await c.query(`INSERT INTO sale_items (company_id, sale_id, product_id, description, quantity, unit_price, unit_cost, discount, total) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)`,
-        [cid(req), sale.id, l.p.id, l.free ? l.p.name : null, l.quantity, l.p.price, l.p.cost, l.disc, l.total]);
-      if (!l.free) await stockMove(c, { companyId: cid(req), branchId: branch, productId: l.p.id, kind: 'sale', delta: -l.quantity, userId: req.user.id, reference: `Venda #${sale.id}` });
+      await c.query(`INSERT INTO sale_items (company_id, sale_id, product_id, description, quantity, unit_price, unit_cost, discount, total, components) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)`,
+        [cid(req), sale.id, l.p.id, l.free ? l.p.name : null, l.quantity, l.p.price, l.p.cost, l.disc, l.total, l.comps ? JSON.stringify(l.comps.map((k) => ({ product_id: k.product_id, quantity: k.quantity }))) : null]);
+      if (l.comps) for (const k of l.comps) await stockMove(c, { companyId: cid(req), branchId: branch, productId: k.product_id, kind: 'sale', delta: -round3(k.quantity * l.quantity), userId: req.user.id, reference: `Venda #${sale.id} (kit ${l.p.name})` });
+      else if (!l.free) await stockMove(c, { companyId: cid(req), branchId: branch, productId: l.p.id, kind: 'sale', delta: -l.quantity, userId: req.user.id, reference: `Venda #${sale.id}` });
     }
     for (const p of d.payments) {
       const amount = p.method === 'cash' ? round2(p.amount - change) : p.amount;
@@ -607,7 +662,10 @@ async function reverseSale(req, id, mode, reason, refund = 'cash') {
     if (!cr) throw new HttpError(409, 'Abra o caixa para registrar o estorno');
     const items = (await c.query('SELECT * FROM sale_items WHERE sale_id=$1', [s.id])).rows;
     for (const i of items.filter((x) => x.product_id != null)) {
-      await stockMove(c, { companyId: cid(req), branchId: s.branch_id, productId: i.product_id, kind: mode === 'cancel' ? 'sale_cancel' : 'return', delta: i.quantity, userId: req.user.id, reference: `${mode === 'cancel' ? 'Cancelamento' : 'Devolução'} venda #${s.id}` });
+      const ref = `${mode === 'cancel' ? 'Cancelamento' : 'Devolução'} venda #${s.id}`;
+      const kind = mode === 'cancel' ? 'sale_cancel' : 'return';
+      if (Array.isArray(i.components)) for (const k of i.components) await stockMove(c, { companyId: cid(req), branchId: s.branch_id, productId: k.product_id, kind, delta: round3(k.quantity * i.quantity), userId: req.user.id, reference: ref });
+      else await stockMove(c, { companyId: cid(req), branchId: s.branch_id, productId: i.product_id, kind, delta: i.quantity, userId: req.user.id, reference: ref });
     }
     const pays = (await c.query("SELECT * FROM payments WHERE sale_id=$1 AND method NOT IN ('store_credit','balance')", [s.id])).rows;
     const usedBal = (await c.query("SELECT COALESCE(sum(amount),0) AS v FROM payments WHERE sale_id=$1 AND method='balance'", [s.id])).rows[0].v;
@@ -748,6 +806,7 @@ router.post('/purchases/:id/receive', requireModule('purchases'), requirePermiss
     if (!p) throw new HttpError(404, 'Compra não encontrada');
     if (!['ordered', 'quote'].includes(p.status)) throw new HttpError(400, 'Compra já recebida ou cancelada');
     const items = (await c.query('SELECT * FROM purchase_items WHERE purchase_id=$1', [p.id])).rows;
+    await actor(c, req, `compra #${p.id}`);
     for (const i of items) {
       await stockMove(c, { companyId: cid(req), branchId: p.branch_id, productId: i.product_id, kind: 'in', delta: i.quantity, userId: req.user.id, reference: `Compra #${p.id}` });
       await c.query('UPDATE products SET cost=$3, updated_at=now() WHERE id=$1 AND company_id=$2', [i.product_id, cid(req), i.unit_cost]);

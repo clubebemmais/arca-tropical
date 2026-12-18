@@ -332,3 +332,79 @@ function qrSvg(text, size = 4) {
   const q = qrcode(0, 'M'); q.addData(text); q.make();
   return raw(q.createSvgTag(size, 8));
 }
+
+// ---------- Preco efetivo (mesma regra do servidor: src/lib/pricing.js) ----------
+function promoActive(p, day = today()) {
+  if (p.promo_price == null || p.promo_price === '') return false;
+  if (p.promo_start && day < String(p.promo_start).slice(0, 10)) return false;
+  if (p.promo_end && day > String(p.promo_end).slice(0, 10)) return false;
+  return true;
+}
+function productUnitPrice(p, qty = 1) {
+  let price = Number(p.price), rule = 'normal';
+  if (promoActive(p)) { price = Number(p.promo_price); rule = 'promo'; }
+  if (p.wholesale_price != null && p.wholesale_min_qty != null && Number(qty) >= Number(p.wholesale_min_qty) && Number(p.wholesale_price) < price) { price = Number(p.wholesale_price); rule = 'wholesale'; }
+  return { price: Math.round(price * 100) / 100, rule };
+}
+
+// ---------- Leitor de codigo de barras pela camera ----------
+let zxingLoading = null;
+function loadZxing() {
+  if (window.ZXing) return Promise.resolve();
+  if (!zxingLoading) zxingLoading = new Promise((ok, ko) => { const sc = document.createElement('script'); sc.src = '/vendor/zxing.min.js'; sc.onload = ok; sc.onerror = () => { zxingLoading = null; ko(new Error('Não foi possível carregar o leitor')); }; document.head.appendChild(sc); });
+  return zxingLoading;
+}
+/** Abre a camera e devolve o codigo lido (ou null se a pessoa fechar). */
+function scanBarcode(title = 'Aponte a câmera para o código de barras') {
+  return new Promise((resolve) => {
+    if (!navigator.mediaDevices?.getUserMedia) { toast('Este aparelho ou navegador não libera a câmera para o site', 'err'); resolve(null); return; }
+    const m = modal({ title: '📷 Ler código de barras', size: 'sm', body: html`<div class="scan-box"><video playsinline muted></video><div class="scan-line"></div></div><p class="small muted" style="text-align:center;margin:10px 0 0">${title}</p>` });
+    const video = $('video', m.body);
+    let stream = null, done = false, reader = null, raf = 0;
+    const finish = (code) => {
+      if (done) return; done = true;
+      cancelAnimationFrame(raf);
+      try { reader?.reset(); } catch { /* ok */ }
+      stream?.getTracks().forEach((t) => t.stop());
+      if (document.body.contains(m.el)) m.close();
+      if (code) { try { navigator.vibrate?.(80); } catch { /* ok */ } }
+      resolve(code || null);
+    };
+    new MutationObserver((_, ob) => { if (!document.body.contains(m.el)) { ob.disconnect(); finish(null); } }).observe(document.body, { childList: true });
+    (async () => {
+      try {
+        if ('BarcodeDetector' in window) {
+          const formats = (await BarcodeDetector.getSupportedFormats?.()) || [];
+          if (formats.includes('ean_13')) {
+            stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'environment' }, audio: false });
+            video.srcObject = stream; await video.play();
+            const det = new BarcodeDetector({ formats: formats.filter((f) => ['ean_13', 'ean_8', 'upc_a', 'upc_e', 'code_128', 'code_39', 'itf'].includes(f)) });
+            const tick = async () => { if (done) return; try { const r = await det.detect(video); if (r[0]?.rawValue) return finish(r[0].rawValue); } catch { /* quadro sem codigo */ } raf = requestAnimationFrame(tick); };
+            tick(); return;
+          }
+        }
+        await loadZxing();
+        if (done) return;
+        reader = new ZXing.BrowserMultiFormatReader();
+        await reader.decodeFromConstraints({ video: { facingMode: 'environment' } }, video, (res) => { if (res) finish(res.getText()); });
+        stream = video.srcObject;
+      } catch (e) {
+        toast(e && e.name === 'NotAllowedError' ? 'Permissão da câmera negada. Libere a câmera nas configurações do navegador.' : 'Não foi possível abrir a câmera', 'err');
+        finish(null);
+      }
+    })();
+  });
+}
+
+// ---------- Foto: reduz no aparelho antes de enviar ----------
+async function resizeImage(file, max = 900, quality = 0.82) {
+  if (!file || !/^image\//.test(file.type)) throw new Error('Escolha um arquivo de imagem');
+  const url = URL.createObjectURL(file);
+  try {
+    const img = await new Promise((ok, ko) => { const i = new Image(); i.onload = () => ok(i); i.onerror = () => ko(new Error('Imagem inválida')); i.src = url; });
+    const k = Math.min(1, max / Math.max(img.naturalWidth, img.naturalHeight));
+    const cv = document.createElement('canvas'); cv.width = Math.round(img.naturalWidth * k); cv.height = Math.round(img.naturalHeight * k);
+    const cx = cv.getContext('2d'); cx.fillStyle = '#fff'; cx.fillRect(0, 0, cv.width, cv.height); cx.drawImage(img, 0, 0, cv.width, cv.height);
+    return await new Promise((ok) => cv.toBlob(ok, 'image/jpeg', quality));
+  } finally { URL.revokeObjectURL(url); }
+}

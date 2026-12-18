@@ -1,6 +1,7 @@
 // Loja de demonstracao: criada pelo botao "Testar agora" do site, com dados de exemplo
 // identificados como demonstracao, sem assinatura nem cobranca, e apagada automaticamente.
 const crypto = require('crypto');
+const { localDay } = require('../lib/day');
 const db = require('../db');
 const sec = require('../lib/security');
 const { round2 } = require('../lib/http');
@@ -56,7 +57,7 @@ async function createDemo({ ip, hours = 24 }) {
 
     // vendas dos ultimos 14 dias (um caixa fechado por dia) + caixa de hoje aberto
     for (let day = 13; day >= 0; day--) {
-      const base = new Date(); base.setUTCDate(base.getUTCDate() - day); base.setUTCHours(11, 0, 0, 0); // 8h em Brasilia (UTC-3)
+      const base = new Date(`${localDay()}T11:00:00Z`); base.setUTCDate(base.getUTCDate() - day); // 8h em Brasilia (UTC-3)
       const cr = (await c.query(`INSERT INTO cash_registers (company_id, branch_id, opened_by, opening_amount, status, opened_at) VALUES ($1,$2,$3,100,'open',$4) RETURNING id`,
         [cid, branch, user, base])).rows[0].id;
       let cashIn = 0;
@@ -96,7 +97,7 @@ async function createDemo({ ip, hours = 24 }) {
     }
     // historico resumido dos 5 meses anteriores (para relatorios e credito): vendas sem movimentar o estoque atual
     for (let day = 150; day >= 14; day--) {
-      const base = new Date(); base.setUTCDate(base.getUTCDate() - day); base.setUTCHours(11, 0, 0, 0);
+      const base = new Date(`${localDay()}T11:00:00Z`); base.setUTCDate(base.getUTCDate() - day);
       const n = 7 + Math.floor(rand() * 6) + Math.floor((150 - day) / 40); // movimento cresce aos poucos
       for (let k = 0; k < n; k++) {
         const at = new Date(base.getTime() + rand() * 11 * 3600 * 1000);
@@ -119,7 +120,32 @@ async function createDemo({ ip, hours = 24 }) {
       await c.query('INSERT INTO stock (company_id, branch_id, product_id, quantity) VALUES ($1,$2,$3,$4)', [cid, branch, p.id, p.stock]);
     }
     const today = new Date();
-    const d = (n) => { const x = new Date(today); x.setDate(x.getDate() + n); return x.toISOString().slice(0, 10); };
+    const d = (n) => { const x = new Date(`${localDay()}T12:00:00Z`); x.setUTCDate(x.getUTCDate() + n); return x.toISOString().slice(0, 10); };
+    // recursos de produtos: fornecedor, promocao, atacado, lotes com validade, kit e grade
+    const byName = (n) => prods.find((p) => p.name === n);
+    const sup = (await c.query("INSERT INTO suppliers (company_id, name, phone) VALUES ($1,'Distribuidora Exemplo (fictícia)','(11) 0000-0000') RETURNING id", [cid])).rows[0].id;
+    await c.query("UPDATE products SET supplier_id=$2 WHERE company_id=$1 AND category_id = ANY($3)", [cid, sup, [cats.Mercearia, cats['Laticínios'], cats.Bebidas]]);
+    await c.query('UPDATE products SET promo_price=8.99, promo_start=$2, promo_end=$3 WHERE id=$1', [byName('Refrigerante cola 2L').id, d(-2), d(5)]);
+    await c.query('UPDATE products SET wholesale_price=2.10, wholesale_min_qty=12 WHERE id=$1', [byName('Água mineral 500ml').id]);
+    const lot = async (name, qty, exp, code) => c.query(`INSERT INTO stock_movements (company_id, branch_id, product_id, kind, quantity, balance_after, lot, expires_on, reference, user_id, created_at)
+      VALUES ($1,$2,$3,'in',$4,$4,$5,$6,'Entrada (exemplo)',$7, now() - interval '20 days')`, [cid, branch, byName(name).id, qty, code, exp, user]);
+    await lot('Iogurte morango 170g', 25, d(6), 'L-2611'); await lot('Iogurte morango 170g', 15, d(40), 'L-2712');
+    await lot('Queijo muçarela 200g', 30, d(18), 'Q-881'); await lot('Leite integral 1L', 120, d(45), 'LT-77');
+    await lot('Pão de forma 500g', 35, d(-1), 'P-12');
+    const kitItems = [['Arroz tipo 1 5kg', 1], ['Feijão carioca 1kg', 2], ['Açúcar refinado 1kg', 1], ['Óleo de soja 900ml', 1], ['Macarrão espaguete 500g', 2], ['Café torrado 500g', 1]];
+    const kitCost = round2(kitItems.reduce((t, [n, q]) => t + byName(n).cost * q, 0));
+    const kit = (await c.query(`INSERT INTO products (company_id, name, internal_code, category_id, unit, cost, price, kind, description) VALUES ($1,'Cesta básica (kit)','K001',$2,'UN',$3,79.9,'kit','Kit de exemplo: ao vender, o estoque sai de cada item') RETURNING id`, [cid, cats.Mercearia, kitCost])).rows[0].id;
+    for (const [n, q] of kitItems) await c.query('INSERT INTO product_kit_items (company_id, kit_id, product_id, quantity) VALUES ($1,$2,$3,$4)', [cid, kit, byName(n).id, q]);
+    const util = (await c.query("INSERT INTO categories (company_id, name) VALUES ($1,'Utilidades') RETURNING id", [cid])).rows[0].id;
+    const grp = (await c.query(`INSERT INTO products (company_id, name, internal_code, category_id, unit, cost, price, kind) VALUES ($1,'Chinelo de dedo','G001',$2,'PAR',11.5,24.9,'group') RETURNING id`, [cid, util])).rows[0].id;
+    let vi = 0;
+    for (const size of ['35/36', '37/38', '39/40', '41/42']) for (const color of ['Preto', 'Azul']) {
+      const code = '201' + String(cid % 100000).padStart(5, '0') + String(vi++).padStart(4, '0');
+      const ean = code + ((10 - (code.split('').reduce((t, dd, k) => t + Number(dd) * (k % 2 ? 3 : 1), 0) % 10)) % 10);
+      const v = (await c.query(`INSERT INTO products (company_id, name, barcode, category_id, unit, cost, price, min_stock, parent_id, variant_attrs) VALUES ($1,$2,$3,$4,'PAR',11.5,24.9,2,$5,$6) RETURNING id`,
+        [cid, `Chinelo de dedo ${size} / ${color}`, ean, util, grp, JSON.stringify({ Tamanho: size, Cor: color })])).rows[0].id;
+      await c.query('INSERT INTO stock (company_id, branch_id, product_id, quantity) VALUES ($1,$2,$3,$4)', [cid, branch, v, size === '41/42' && color === 'Azul' ? 1 : 3 + Math.floor(rand() * 6)]);
+    }
     for (const [desc, amt, due] of [['Aluguel da loja (exemplo)', 2500, d(5)], ['Conta de energia (exemplo)', 480.35, d(2)], ['Fornecedor de bebidas (exemplo)', 1320, d(-1)]])
       await c.query('INSERT INTO accounts_payable (company_id, description, amount, due_date) VALUES ($1,$2,$3,$4)', [cid, desc, amt, due]);
     await c.query(`INSERT INTO accounts_receivable (company_id, customer_id, description, amount, due_date) VALUES ($1,$2,'Credário (exemplo) - parcela 1/2',85.4,$3), ($1,$2,'Credário (exemplo) - parcela 2/2',85.4,$4)`,

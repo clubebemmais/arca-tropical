@@ -123,36 +123,7 @@ route('/loja', async () => {
 }, S);
 
 // ---------------- PRODUTOS ----------------
-async function productForm(p) {
-  const [cats, brands] = await Promise.all([GET('/store/categories'), GET('/store/brands')]);
-  const fields = [
-    { name: 'name', label: 'Nome', required: true, col: 8 }, { name: 'unit', label: 'Unidade', type: 'select', options: [['UN', 'UN'], ['KG', 'KG'], ['G', 'G'], ['L', 'L'], ['ML', 'ML'], ['CX', 'CX'], ['PC', 'PC'], ['M', 'M']], empty: false, col: 4 },
-    { name: 'internal_code', label: 'Código interno', col: 4 }, { name: 'barcode', label: 'Código de barras', col: 4 }, { name: 'sku', label: 'SKU', col: 4 },
-    { name: 'category_id', label: 'Categoria', type: 'select', options: opts(cats), col: 4 }, { name: 'new_category', label: 'ou nova categoria', col: 4 },
-    { name: 'brand_id', label: 'Marca', type: 'select', options: opts(brands), col: 4 }, { name: 'new_brand', label: 'ou nova marca', col: 4 },
-    { name: 'photo_url', label: 'Foto (URL)', col: 8 }, { name: 'description', label: 'Descrição', type: 'textarea' },
-    { type: 'section', label: 'Preço e estoque' },
-    { name: 'cost', label: 'Custo (R$)', type: 'money', col: 3 }, { name: 'price', label: 'Preço de venda (R$)', type: 'money', required: true, col: 3 }, { name: 'margin', label: 'Margem de lucro (%)', readonly: true, col: 3 },
-    ...(p ? [] : [{ name: 'initial_stock', label: 'Estoque inicial', type: 'number', col: 3 }]),
-    { name: 'min_stock', label: 'Estoque mínimo', type: 'number', col: 3 }, { name: 'max_stock', label: 'Estoque máximo', type: 'number', col: 3 },
-    { type: 'section', label: 'Fiscal' },
-    { name: 'ncm', label: 'NCM (8 dígitos)', col: 3 }, { name: 'cest', label: 'CEST (quando aplicável)', col: 3 }, { name: 'cfop', label: 'CFOP', col: 2, placeholder: '5102' },
-    { name: 'fiscal_origin', label: 'Origem fiscal', type: 'select', options: [['0', '0 – Nacional'], ['1', '1 – Estrangeira (importação direta)'], ['2', '2 – Estrangeira (mercado interno)']], col: 4 },
-    { name: 'active', label: 'Produto ativo', type: 'checkbox' },
-  ];
-  const promise = openForm({ title: p ? 'Editar produto' : 'Novo produto', fields, values: p || { active: true, unit: 'UN', fiscal_origin: '0' }, onSubmit: async (v) => {
-    if (v.new_category) v.category_id = (await POST('/store/categories', { name: v.new_category })).id;
-    if (v.new_brand) v.brand_id = (await POST('/store/brands', { name: v.new_brand })).id;
-    delete v.new_category; delete v.new_brand; delete v.margin;
-    v.category_id = v.category_id ? Number(v.category_id) : null; v.brand_id = v.brand_id ? Number(v.brand_id) : null;
-    if (p) await PUT('/store/products/' + p.id, v); else await POST('/store/products', v);
-    toast('Produto salvo', 'ok'); renderRoute();
-  } });
-  const f = $('.modal form');
-  const upd = () => { const c = Number(f.cost.value), pr = Number(f.price.value); f.margin.value = pr > 0 ? ((pr - c) / pr * 100).toFixed(2) : ''; };
-  f.cost.oninput = upd; f.price.oninput = upd; upd();
-  return promise;
-}
+// O cadastro de produto (productForm) fica em products.js
 // A tela de Produtos fica em products.js
 
 // ---------------- ESTOQUE ----------------
@@ -250,7 +221,7 @@ route('/loja/compras', async () => {
   const rows = await GET('/store/purchases');
   const w = writable() && can('products.edit');
   dataTable(card(page), {
-    rows, toolbar: w ? html`<button class="btn green" id="new">${icon('plus')} Cotação / ordem de compra</button>` : '',
+    rows, toolbar: w ? html`<a class="btn ghost" href="#/loja/sugestao-compra">🛒 Sugestão de compra</a><button class="btn green" id="new">${icon('plus')} Cotação / ordem de compra</button>` : '',
     columns: [{ key: 'id', label: '#' }, { key: 'created_at', label: 'Data', fmt: fmt.date }, { key: 'supplier', label: 'Fornecedor' }, { key: 'branch', label: 'Loja' }, { key: 'total', label: 'Total', num: true, fmt: fmt.money }, { key: 'status', label: 'Status', fmt: badge }, { key: 'received_at', label: 'Recebida em', fmt: fmt.date }],
     actions: w ? (p) => [
       { label: 'Receber mercadoria', cls: 'green', show: ['ordered', 'quote'].includes(p.status), onClick: () => openForm({ title: `Entrada da compra #${p.id}`, size: 'sm', intro: html`<p class="muted small">Lança o estoque, atualiza o custo dos produtos e gera as contas a pagar.</p>`, fields: [{ name: 'due_date', label: '1º vencimento', type: 'date', required: true }, { name: 'installments', label: 'Parcelas', type: 'number', min: 1 }], values: { due_date: today(), installments: 1 }, onSubmit: async (v) => { await POST(`/store/purchases/${p.id}/receive`, v); toast('Mercadoria recebida', 'ok'); renderRoute(); } }) },

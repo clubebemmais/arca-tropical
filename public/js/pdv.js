@@ -58,7 +58,10 @@ route('/loja/pdv', async (rq) => {
   let products = [];
   try { products = await GET('/store/products'); localStorage.setItem(PDV.prodKey(), JSON.stringify(products)); }
   catch (e) { if (!e.network) throw e; products = JSON.parse(localStorage.getItem(PDV.prodKey()) || '[]'); toast('Sem conexão: usando catálogo salvo neste aparelho', 'err'); }
-  products = products.filter((p) => p.active);
+  products = products.filter((p) => p.active && p.kind !== 'group');
+  const pById = (id) => products.find((x) => Number(x.id) === Number(id));
+  // preco efetivo (promocao / atacado) recalculado conforme a quantidade
+  const reprice = () => { for (const i of cart) { if (i.free) continue; const p = pById(i.product_id); if (p) { const r = productUnitPrice(p, i.quantity); i.price = r.price; i.rule = r.rule; } } };
   let cash = null, customers = [], staff = [];
   try { cash = await GET('/store/cash/current'); customers = await GET('/store/customers'); staff = can('staff.manage') ? await GET('/store/staff') : []; } catch (e) { if (!e.network) throw e; }
   const cats = [...new Set(products.map((p) => p.category).filter(Boolean))].sort();
@@ -94,6 +97,7 @@ route('/loja/pdv', async (rq) => {
     <div class="pos">
       <section class="pos-left">
         <div class="pos-scan"><span class="ic">${icon('cart')}</span><input id="scan" placeholder="Leia o código de barras ou digite o nome / SKU" autocomplete="off" ${!writable() ? raw('disabled') : ''}><kbd>Enter</kbd>
+          <button class="btn ghost pos-cam" id="cam" title="Ler código de barras com a câmera" ${!writable() ? raw('disabled') : ''}>📷</button>
           <button class="btn ghost pos-free" id="free" title="Vender produto não cadastrado com valor livre" ${!writable() ? raw('disabled') : ''}>✍️ Item avulso <kbd>F6</kbd></button></div>
         <div class="pos-cats" id="cats"><button data-c="" class="on">Todos</button>${cats.map((c) => html`<button data-c="${c}">${c}</button>`)}</div>
         <div class="pos-tiles" id="tiles"></div>
@@ -117,17 +121,18 @@ route('/loja/pdv', async (rq) => {
     const n = term.trim().toLowerCase();
     const list = products.filter((p) => (!cat || p.category === cat) && (!n || p.name.toLowerCase().includes(n) || (p.barcode || '').includes(n) || (p.sku || '').toLowerCase().includes(n) || (p.internal_code || '').toLowerCase().includes(n))).slice(0, 40);
     mount($('#tiles'), list.length ? list.map((p, i) => html`<button class="pos-tile ${Number(p.stock) <= 0 ? 'out' : Number(p.stock) <= Number(p.min_stock) ? 'low' : ''} ${i === 0 && n ? 'first' : ''}" data-p="${p.id}">
-        <span class="av" style="background:${appColor(p.name)}">${p.name.split(/\s+/).slice(0, 2).map((w) => w[0]).join('').toUpperCase()}</span>
-        <span class="nm">${p.name}</span><span class="pr">${fmt.money(p.price)}</span><span class="st">${Number(p.stock) <= 0 ? 'sem estoque' : `${fmt.num(p.stock)} ${p.unit}`}</span></button>`)
+        <span class="av" style="background:${appColor(p.name)}">${p.name.split(/\s+/).slice(0, 2).map((w) => w[0]).join('').toUpperCase()}${/^(https:\/\/|\/api\/)/.test(p.photo_url || '') ? html`<img src="${p.photo_url}" alt="" loading="lazy">` : ''}</span>
+        <span class="nm">${p.name}</span><span class="pr">${promoActive(p) ? html`<s>${fmt.money(p.price)}</s> ${fmt.money(p.promo_price)}` : fmt.money(p.price)}${p.kind === 'kit' ? html` <em class="pos-tag">kit</em>` : ''}</span><span class="st">${Number(p.stock) <= 0 ? 'sem estoque' : `${fmt.num(p.stock)} ${p.unit}`}</span></button>`)
       : html`<div class="empty">Nenhum produto encontrado.</div>`);
     $$('.pos-tile').forEach((b) => b.onclick = () => add(products.find((p) => String(p.id) === b.dataset.p)));
+    $$('.pos-tile .av img').forEach((i) => { if (i.complete && !i.naturalWidth) i.remove(); else i.onerror = () => i.remove(); });
   };
   const drawCart = () => {
     $('#cnt').textContent = cart.reduce((t, i) => t + i.quantity, 0).toLocaleString('pt-BR');
     mount($('#cart'), cart.length ? cart.map((i, k) => html`<div class="pos-item ${lastAdded === (i.free ? i.key : i.product_id) ? 'flash' : ''} ${i.free ? 'free' : ''}">
         <span class="av" style="background:${i.free ? '#c98a0b' : appColor(i.name)}">${i.free ? '✍' : i.name[0]}</span>
         <div class="grow"><b>${i.name}</b> ${i.free ? html`<span class="badge amber">avulso</span>` : ''}
-          ${i.free ? html`<div class="small muted">R$ <input class="pos-price" type="number" step="0.01" min="0.01" value="${i.price.toFixed(2)}" data-pp="${k}" title="Valor livre"> / un</div>` : html`<div class="small muted">${fmt.money(i.price)} / ${i.unit}</div>`}</div>
+          ${i.free ? html`<div class="small muted">R$ <input class="pos-price" type="number" step="0.01" min="0.01" value="${i.price.toFixed(2)}" data-pp="${k}" title="Valor livre"> / un</div>` : html`<div class="small muted">${fmt.money(i.price)} / ${i.unit}${i.rule === 'promo' ? html` <span class="badge green">promoção</span>` : i.rule === 'wholesale' ? html` <span class="badge">preço de atacado</span>` : ''}</div>`}</div>
         <div class="qty"><button data-dec="${k}">−</button><input type="number" step="any" min="0" value="${i.quantity}" data-q="${k}"><button data-inc="${k}">+</button></div>
         <b class="lt">${fmt.money(i.price * i.quantity)}</b><button class="iconbtn rm" data-rm="${k}" title="Remover">${icon('x')}</button></div>`)
       : html`<div class="pos-empty"><div class="big">🛒</div>Carrinho vazio<div class="small muted">Leia um código de barras ou toque num produto acima.</div></div>`);
@@ -170,7 +175,7 @@ route('/loja/pdv', async (rq) => {
       : html`<div class="ok"><span>Troco</span><b>${fmt.money(cashChange)}</b></div>`);
     const fb = $('#fin'); if (fb) fb.disabled = !cart.length || !writable() || !pays.length || t.missing > 0;
   };
-  const refresh = () => { drawCart(); drawPay(); };
+  const refresh = () => { reprice(); drawCart(); drawPay(); };
 
   const add = (p) => {
     if (!p || !writable()) return;
@@ -178,7 +183,7 @@ route('/loja/pdv', async (rq) => {
     const it = cart.find((x) => !x.free && x.product_id === p.id);
     const qtyAfter = (it ? it.quantity : 0) + 1;
     if (Number(p.stock) < qtyAfter && !quoteMode) { beep(false); toast(`Estoque insuficiente: ${p.name} (${fmt.num(p.stock)} disponível)`, 'err'); return; }
-    if (it) it.quantity += 1; else cart.unshift({ product_id: p.id, name: p.name, price: Number(p.price), unit: p.unit, quantity: 1 });
+    if (it) it.quantity += 1; else cart.unshift({ product_id: p.id, name: p.name, price: productUnitPrice(p, 1).price, unit: p.unit, quantity: 1 });
     lastAdded = p.id; beep(true);
     if (pays.length === 1) pays[0].amount = '';
     refresh();
@@ -215,6 +220,7 @@ route('/loja/pdv', async (rq) => {
     if (first) add(first);
     else { beep(false); confirmBox(`"${t}" não foi encontrado no cadastro. Deseja vender como item avulso, com valor livre?`, { okLabel: 'Vender como avulso', danger: false }).then((ok) => { if (ok) addFree(/^\d{6,}$/.test(t) ? '' : t); scan.value = ''; term = ''; drawTiles(); }); }
   };
+  $('#cam').onclick = async () => { const code = await scanBarcode(); if (code) { scan.value = code; term = code; scan.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter' })); } };
   $$('#cats button').forEach((b) => b.onclick = () => { cat = b.dataset.c; $$('#cats button').forEach((x) => x.classList.toggle('on', x === b)); drawTiles(); });
   $$('#methods button').forEach((b) => b.onclick = () => {
     if (quoteMode) return toast('No modo orçamento não há pagamento', 'err');
@@ -326,12 +332,12 @@ route('/loja/pdv', async (rq) => {
   if (toLoad?.items?.length) {
     const miss = [];
     for (const it of toLoad.items) {
-      if (it.product_id) { const p = products.find((x) => Number(x.id) === Number(it.product_id)); if (p) cart.push({ product_id: p.id, name: p.name, price: Number(p.price), unit: p.unit, quantity: Number(it.quantity) }); else miss.push(it.name); }
+      if (it.product_id) { const p = products.find((x) => Number(x.id) === Number(it.product_id)); if (p) cart.push({ product_id: p.id, name: p.name, price: productUnitPrice(p, Number(it.quantity)).price, unit: p.unit, quantity: Number(it.quantity) }); else miss.push(it.name); }
       else cart.push({ key: 'a' + Math.random(), product_id: null, free: true, name: it.name, price: Number(it.unit_price), unit: 'UN', quantity: Number(it.quantity) });
     }
     discount = Number(toLoad.discount || 0); quoteId = toLoad.quote_id;
     if (toLoad.customer_id) { customerId = String(toLoad.customer_id); $('#cust').value = customerId; }
-    const changed = toLoad.items.some((it) => it.product_id && products.find((x) => Number(x.id) === Number(it.product_id) && Number(x.price) !== Number(it.unit_price)));
+    const changed = toLoad.items.some((it) => it.product_id && products.find((x) => Number(x.id) === Number(it.product_id) && productUnitPrice(x, Number(it.quantity)).price !== Number(it.unit_price)));
     const b = document.createElement('div'); b.className = 'banner ok'; b.id = 'qbanner';
     mount(b, html`Convertendo o <b>orçamento nº ${quoteId}</b> em venda.${changed ? ' Alguns preços mudaram desde o orçamento: valem os preços atuais.' : ''}${miss.length ? ` Itens indisponíveis: ${miss.join(', ')}.` : ''}`);
     $('.pos-bar').before(b);
@@ -363,7 +369,7 @@ route('/loja/pdv', async (rq) => {
       const sale = await api('POST', '/store/sales', payload);
       done(); successScreen(sale, t);
       cash = await GET('/store/cash/current').catch(() => cash);
-      products = (await GET('/store/products').catch(() => products)).filter((p) => p.active);
+      products = (await GET('/store/products').catch(() => products)).filter((p) => p.active && p.kind !== 'group');
       customers = await GET('/store/customers').catch(() => customers); drawTiles();
     } catch (e) {
       if (!e.network) throw e;
