@@ -153,37 +153,7 @@ async function productForm(p) {
   f.cost.oninput = upd; f.price.oninput = upd; upd();
   return promise;
 }
-route('/loja/produtos', async (q) => {
-  const page = layout('Produtos');
-  const rows = await GET('/store/products' + qs({ low: q.low, inactive: q.inactive }));
-  const edit = can('products.edit') && writable();
-  dataTable(card(page), {
-    rows, toolbar: html`<label class="small" style="display:flex;gap:6px;align-items:center"><input type="checkbox" id="low" ${q.low ? raw('checked') : ''}> Só estoque baixo</label>
-      <label class="small" style="display:flex;gap:6px;align-items:center"><input type="checkbox" id="ina" ${q.inactive ? raw('checked') : ''}> Incluir inativos</label>
-      <button class="btn ghost" id="lbl">${icon('tag')} Etiquetas</button><button class="btn ghost" id="exp">${icon('download')} Exportar Excel</button>${edit ? html`<button class="btn ghost" id="imp">${icon('upload')} Importar Excel</button><button class="btn green" id="new">${icon('plus')} Novo produto</button>` : ''}`,
-    columns: [{ key: 'name', label: 'Produto', fmt: (v, r) => html`${v}${r.active ? '' : html` <span class="badge gray">inativo</span>`}<div class="small muted">${[r.internal_code, r.barcode, r.sku].filter(Boolean).join(' · ')}</div>` },
-      { key: 'category', label: 'Categoria' }, { key: 'brand', label: 'Marca' }, { key: 'cost', label: 'Custo', num: true, fmt: fmt.money }, { key: 'price', label: 'Preço', num: true, fmt: fmt.money },
-      { key: 'margin_pct', label: 'Margem', num: true, fmt: fmt.pct }, { key: 'stock', label: 'Estoque', num: true, fmt: (v, r) => html`<span style="${Number(v) <= Number(r.min_stock) ? 'color:var(--red);font-weight:700' : ''}">${fmt.num(v)} ${r.unit}</span>` }],
-    actions: edit ? (p) => [{ label: '🏷️', onClick: () => guard(() => labelsDialog([p.id])) }, { label: 'Editar', onClick: () => guard(() => productForm(p)) }, { label: 'Desativar', cls: 'danger', show: p.active, onClick: () => guard(async () => { if (await confirmBox(`Desativar ${p.name}? O histórico é mantido.`)) { await DEL('/store/products/' + p.id); renderRoute(); } }) }] : null,
-  });
-  $('#low').onchange = (e) => go('/loja/produtos' + qs({ low: e.target.checked ? 'true' : '', inactive: q.inactive }));
-  $('#ina').onchange = (e) => go('/loja/produtos' + qs({ inactive: e.target.checked ? 'true' : '', low: q.low }));
-  $('#exp').onclick = () => download('/store/products-export.xlsx');
-  $('#lbl').onclick = () => guard(() => labelsDialog());
-  if (edit) {
-    $('#new').onclick = () => guard(() => productForm());
-    $('#imp').onclick = () => {
-      const i = document.createElement('input'); i.type = 'file'; i.accept = '.xlsx';
-      i.onchange = () => guard(async () => {
-        const r = await api('POST', '/store/products-import', await i.files[0].arrayBuffer(), { raw: true });
-        toast(`Importação: ${r.created} criados, ${r.updated} atualizados, ${r.errors.length} erros`, r.errors.length ? 'err' : 'ok');
-        if (r.errors.length) modal({ title: 'Linhas com erro', body: html`<ul>${r.errors.map((e) => html`<li>Linha ${e.line}: ${e.error}</li>`)}</ul>` });
-        renderRoute();
-      });
-      i.click();
-    };
-  }
-}, S);
+// A tela de Produtos fica em products.js
 
 // ---------------- ESTOQUE ----------------
 route('/loja/estoque', async () => {

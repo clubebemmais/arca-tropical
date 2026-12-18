@@ -1037,5 +1037,6 @@ router.get('/export', async (req, res) => {
 require('./store-growth')(router, { cid, authorize, authzSchema, balanceMove, defaultBranch });
 require('./store-support')(router, { cid });
 require('./credit').storeRoutes(router, { cid });
+require('./products').storeRoutes(router, { cid });
 
 module.exports = router;
