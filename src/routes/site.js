@@ -216,32 +216,61 @@ async function segmentPage(slug) {
 
 async function resellerPage() {
   const rules = (await db.query('SELECT * FROM commission_rules WHERE active ORDER BY id DESC LIMIT 1').catch(() => ({ rows: [] }))).rows[0] || {};
+  const plans = (await db.query('SELECT name, price_monthly FROM plans WHERE active AND NOT is_custom AND price_monthly > 0 ORDER BY price_monthly').catch(() => ({ rows: [] }))).rows;
   const pct = (v) => (v != null && Number(v) > 0 ? `${Number(v).toLocaleString('pt-BR')}%` : null);
   const items = [
-    pct(rules.first_sale_pct) && ['Primeira venda', `${pct(rules.first_sale_pct)} da primeira mensalidade de cada cliente que você trouxer.`],
-    pct(rules.recurring_pct) && ['Comissão recorrente', `${pct(rules.recurring_pct)} de cada mensalidade paga, enquanto o cliente continuar ativo.`],
-    pct(rules.referral_pct) && ['Indicação de revendedores', `${pct(rules.referral_pct)} sobre as vendas dos revendedores que você indicar.`],
-    rules.min_withdrawal != null && ['Saque', `Saque a partir de ${brl(rules.min_withdrawal)}, por Pix, direto pelo seu painel.`],
+    pct(rules.first_sale_pct) && ['💰', 'Primeira fatura', `${pct(rules.first_sale_pct)} da primeira fatura de cada cliente que você trouxer.`],
+    pct(rules.recurring_pct) && ['🔁', 'Comissão recorrente', `${pct(rules.recurring_pct)} de cada fatura paga do plano, todo mês, enquanto o cliente continuar ativo.`],
+    pct(rules.referral_pct) && ['🤝', 'Indicação de revendedores', `${pct(rules.referral_pct)} sobre as vendas dos revendedores que você indicar.`],
+    rules.min_withdrawal != null && ['⚡', 'Saque por Pix', `Saque a partir de ${brl(rules.min_withdrawal)}, pedido direto pelo seu painel.`],
   ].filter(Boolean);
+  const avg = plans.length ? plans.reduce((t, p) => t + Number(p.price_monthly), 0) / plans.length : 0;
   const url = `${appUrl()}/seja-revendedor`;
-  const body = `<header class="site-hero"><div class="lp-wrap site-hero-in"><div>
-      <span class="lp-pill"><span class="dot"></span> Programa de revendedores</span><h1>Ganhe uma renda recorrente indicando o ARCA para lojistas.</h1>
-      <p>Você apresenta o sistema para as lojas da sua região, acompanha seus clientes pelo seu painel e recebe comissão todo mês enquanto eles continuarem usando.</p>
-      <div class="lp-checks"><span>✓ Sem custo para participar</span><span>✓ Painel com clientes e comissões</span><span>✓ Material de apresentação pronto</span></div></div>
-      <form class="site-form" data-reseller><h3>Quero ser revendedor</h3>
+  const faq = [
+    ['Preciso pagar alguma coisa para ser revendedor?', 'Não. O cadastro é gratuito e você não precisa comprar licenças nem ter estoque.'],
+    ['Preciso ter CNPJ?', 'Não. Você pode se cadastrar com CPF. Se tiver CNPJ, pode usar.'],
+    ['Como o cliente fica ligado a mim?', 'Pelo seu link ou código de indicação. Quando a loja se cadastra por ele, fica ligada a você automaticamente e as comissões aparecem no seu painel.'],
+    ['Quando recebo?', 'A comissão é gerada quando a fatura do cliente é paga e fica disponível para saque depois do prazo de liberação. Você pede o saque por Pix no painel.'],
+    ['Quem dá suporte ao cliente?', 'A equipe ARCA atende o lojista. Você acompanha tudo pelo painel e pode ajudar no relacionamento.'],
+    ['Posso vender com a minha marca?', 'Revendedores aprovados para White Label podem oferecer o sistema com marca própria. Fale com a gente depois da aprovação.'],
+    ['Quanto tempo leva a análise?', 'Analisamos cada cadastro e respondemos por e-mail. Enquanto isso, se tentar entrar, a tela de login mostra que o cadastro está em análise.'],
+  ];
+  const body = `<header class="site-hero rs-hero"><div class="lp-wrap site-hero-in"><div>
+      <span class="lp-pill"><span class="dot"></span> Programa de revendedores</span><h1>Ganhe uma renda recorrente levando o ARCA para os lojistas da sua região.</h1>
+      <p>Você apresenta o sistema, o lojista testa de graça e assina. Você recebe comissão na primeira fatura e todo mês enquanto ele continuar cliente. Tudo acompanhado pelo seu painel.</p>
+      <div class="lp-checks"><span>✓ Cadastro gratuito</span><span>✓ Sem estoque e sem meta mínima</span><span>✓ Painel com clientes, comissões e saques</span><span>✓ Demonstração pronta para mostrar</span></div>
+      ${plans.length ? `<div class="rs-plans">${plans.map((p) => `<span><b>${esc(p.name)}</b>${brl(p.price_monthly)}/mês</span>`).join('')}</div>` : ''}</div>
+      <form class="site-form" data-reseller id="cadastro"><h3>Quero ser revendedor</h3>
         <input name="full_name" placeholder="Nome completo" required maxlength="120"><input name="document" placeholder="CPF ou CNPJ" required maxlength="20">
-        <input name="email" type="email" placeholder="E-mail" required><input name="whatsapp" placeholder="WhatsApp com DDD" required maxlength="30" inputmode="tel">
-        <input name="city" placeholder="Cidade / UF" required maxlength="80"><textarea name="notes" placeholder="Conte um pouco sobre você e os lojistas que você conhece (opcional)" rows="3" maxlength="1000"></textarea>
+        <input name="email" type="email" placeholder="E-mail (será o seu login)" required autocomplete="email"><input name="whatsapp" placeholder="WhatsApp com DDD" required maxlength="30" inputmode="tel">
+        <input name="city" placeholder="Cidade / UF" required maxlength="80">
+        <select name="experience"><option value="">Experiência com vendas (opcional)</option><option>Nunca vendi</option><option>Já vendo produtos ou serviços</option><option>Já vendo sistemas ou tecnologia</option><option>Sou consultor / contador</option></select>
+        <select name="contacts"><option value="">Quantos lojistas você conhece? (opcional)</option><option>Até 10</option><option>De 10 a 50</option><option>Mais de 50</option></select>
+        <input name="password" type="password" placeholder="Crie uma senha" required autocomplete="new-password" minlength="10"><input name="password2" type="password" placeholder="Repita a senha" required autocomplete="new-password">
+        <small class="rs-pwh">Mínimo de 10 caracteres, com letras maiúsculas, minúsculas e número.</small>
+        <textarea name="notes" placeholder="Conte um pouco sobre você (opcional)" rows="2" maxlength="1000"></textarea>
         <label class="small"><input type="checkbox" name="accept" required> Li e aceito a <a href="/#/privacidade">política de privacidade</a>.</label>
-        <button class="btn green">Enviar candidatura</button><p class="small muted">Analisamos cada candidatura e respondemos por e-mail. Após a aprovação você recebe o acesso ao painel e o seu código de indicação.</p></form></div></header>
-    <section class="lp-wrap lp-sec"><div class="lp-head"><span class="lp-kicker">Como funciona</span><h2>Simples para você, bom para o lojista</h2></div>
-      <div class="lp-feats">${[['1. Candidate-se', 'Preencha o formulário. Nossa equipe analisa e aprova o seu cadastro.'], ['2. Receba seu código', 'Seu link e seu código de indicação ligam cada cliente a você automaticamente.'],
-        ['3. Apresente o sistema', 'Use a demonstração e o material pronto para mostrar o ARCA aos lojistas.'], ['4. Acompanhe e receba', 'Veja clientes, mensalidades e comissões no painel e solicite o saque.']].map(([t, d]) => `<div class="lp-feat"><h3>${esc(t)}</h3><p>${esc(d)}</p></div>`).join('')}</div></section>
+        <button class="btn green">Enviar cadastro</button><p class="small muted">Analisamos cada cadastro. Depois da aprovação, você entra com este e-mail e a senha que criou.</p></form></div></header>
+    ${avg && pct(rules.recurring_pct) ? `<section class="lp-wrap lp-sec"><div class="lp-head"><span class="lp-kicker">Simulador</span><h2>Quanto você pode ganhar</h2><p>Arraste para simular. Valores estimados com o preço médio dos planos (${brl(avg)}/mês) e as regras atuais do programa.</p></div>
+      <div class="rs-sim" data-sim data-avg="${avg}" data-first="${Number(rules.first_sale_pct || 0)}" data-rec="${Number(rules.recurring_pct || 0)}">
+        <div><label>Clientes novos por mês <b data-o="n">3</b></label><input type="range" min="1" max="30" value="3" data-i="n"><label>Meses vendendo <b data-o="m">12</b></label><input type="range" min="1" max="36" value="12" data-i="m"></div>
+        <div class="rs-out"><div><small>Comissão no mês <span data-o="m2">12</span></small><b data-o="month">—</b></div><div><small>Total acumulado</small><b data-o="total">—</b></div><div><small>Clientes na carteira</small><b data-o="clients">—</b></div></div>
+        <p class="small muted">Simulação ilustrativa: considera que todos os clientes continuam ativos e pagam em dia. Não é promessa de ganho.</p></div></section>` : ''}
+    <section class="lp-wrap lp-sec"><div class="lp-head"><span class="lp-kicker">Como funciona</span><h2>Do cadastro à primeira comissão</h2></div>
+      <div class="rs-steps">${[['1', 'Cadastre-se', 'Preencha o formulário e crie a sua senha. Nossa equipe analisa e aprova o seu cadastro.'], ['2', 'Receba seu link', 'Seu link e seu código ligam cada loja a você automaticamente.'],
+        ['3', 'Apresente o ARCA', 'Mostre a demonstração no celular: PDV, estoque, crediário, Pix e relatórios em minutos.'], ['4', 'Receba todo mês', 'Acompanhe clientes, faturas e comissões no painel e peça o saque por Pix.']].map(([n, t, d]) => `<div><span>${n}</span><h3>${esc(t)}</h3><p>${esc(d)}</p></div>`).join('')}</div></section>
     ${items.length ? `<section class="lp-band"><div class="lp-wrap"><div class="lp-head light"><span class="lp-kicker">Comissões</span><h2>Regras atuais do programa</h2></div>
-      <div class="lp-feats">${items.map(([t, d]) => `<div class="lp-feat"><h3>${esc(t)}</h3><p>${esc(d)}</p></div>`).join('')}</div>
-      <p class="small" style="color:#cfd9e8;margin-top:16px">As regras podem ser atualizadas; os valores vigentes ficam sempre visíveis no seu painel de revendedor.</p></div></section>` : ''}`;
-  return page({ title: `Seja revendedor | ${BRAND}`, desc: 'Programa de revendedores do ARCA TROPICAL SISTEMAS PRO: indique o sistema para lojistas e receba comissão recorrente. Candidate-se gratuitamente.', url, body,
-    ld: [{ '@context': 'https://schema.org', '@type': 'WebPage', name: 'Seja revendedor', url }] });
+      <div class="lp-feats">${items.map(([i, t, d]) => `<div class="lp-feat"><h3>${i} ${esc(t)}</h3><p>${esc(d)}</p></div>`).join('')}</div>
+      <p class="small" style="color:#cfd9e8;margin-top:16px">As regras podem ser atualizadas; os valores vigentes ficam sempre visíveis no seu painel de revendedor.</p></div></section>` : ''}
+    <section class="lp-wrap lp-sec"><div class="lp-head"><span class="lp-kicker">Por que o lojista compra</span><h2>Um sistema fácil de vender</h2></div>
+      <div class="lp-feats">${[['🧾 PDV rápido', 'Leitor de código de barras, Pix com QR Code e funciona mesmo sem internet.'], ['📦 Estoque sob controle', 'Validade por lote, alerta de mínimo, importação de nota fiscal e sugestão de compra.'],
+        ['💳 Crediário e cobrança', 'Fiado com limite, parcelas e cobrança pelo WhatsApp.'], ['📊 Relatórios e DRE', 'O dono vê quanto vendeu, quanto lucrou e o que falta pagar, até no celular.'],
+        ['🧮 Contador conectado', 'Fechamento do mês e documentos direto para o contador.'], ['🆓 Teste grátis', 'O lojista experimenta antes de pagar. Você só apresenta.']].map(([t, d]) => `<div class="lp-feat"><h3>${esc(t)}</h3><p>${esc(d)}</p></div>`).join('')}</div></section>
+    <section class="lp-wrap lp-sec"><div class="lp-head"><span class="lp-kicker">Dúvidas</span><h2>Perguntas frequentes</h2></div>
+      <div class="lp-faq">${faq.map(([q, a]) => `<details><summary>${esc(q)}<span>+</span></summary><p>${esc(a)}</p></details>`).join('')}</div>
+      <p style="text-align:center;margin-top:24px"><a class="btn green" href="#cadastro">Quero me cadastrar</a></p></section>`;
+  return page({ title: `Seja revendedor | ${BRAND}`, desc: 'Programa de revendedores do ARCA TROPICAL SISTEMAS PRO: indique o sistema para lojistas e receba comissão recorrente. Cadastro gratuito.', url, body,
+    ld: [{ '@context': 'https://schema.org', '@type': 'WebPage', name: 'Seja revendedor', url }, { '@context': 'https://schema.org', '@type': 'FAQPage', mainEntity: faq.map(([q, a]) => ({ '@type': 'Question', name: q, acceptedAnswer: { '@type': 'Answer', text: a } })) }] });
 }
 
 async function accountantPage() {
@@ -257,8 +286,10 @@ async function accountantPage() {
         <input name="crc" placeholder="CRC (ex.: SP-123456/O-0)" required maxlength="30"><input name="document" placeholder="CPF ou CNPJ" required maxlength="20">
         <input name="email" type="email" placeholder="E-mail" required><input name="whatsapp" placeholder="WhatsApp com DDD" required maxlength="30" inputmode="tel">
         <input name="city" placeholder="Cidade / UF" required maxlength="80"><input name="clients" placeholder="Quantas empresas você atende? (opcional)" maxlength="40">
+        <input name="password" type="password" placeholder="Crie uma senha" required autocomplete="new-password" minlength="10"><input name="password2" type="password" placeholder="Repita a senha" required autocomplete="new-password">
+        <small class="rs-pwh">Mínimo de 10 caracteres, com letras maiúsculas, minúsculas e número.</small>
         <label class="small"><input type="checkbox" name="accept" required> Li e aceito a <a href="/#/privacidade">política de privacidade</a>.</label>
-        <button class="btn green">Enviar cadastro</button><p class="small muted">Conferimos cada cadastro e respondemos por e-mail.</p></form></div></header>
+        <button class="btn green">Enviar cadastro</button><p class="small muted">Conferimos cada cadastro (inclusive o CRC). Depois da aprovação, você entra com este e-mail e a senha que criou.</p></form></div></header>
     <section class="lp-wrap lp-sec"><div class="lp-head"><span class="lp-kicker">O que você recebe</span><h2>Tudo que você pede ao cliente, organizado por competência</h2></div>
       <div class="lp-feats">${[['📊 Fechamento do mês', 'Vendas, formas de pagamento, vendas por NCM, compras, contas pagas e recebidas e DRE gerencial, com download em Excel.'],
         ['📁 Troca de documentos', 'Envie guias (DAS, FGTS, INSS), holerites e balanços. O cliente envia notas, extratos e comprovantes. Tudo separado por cliente e competência.'],

@@ -258,28 +258,69 @@ function invoiceModal(d, p, pay) {
     ${parts.length ? html`<h4 style="margin:4px 0 6px">Parcelamento</h4><div class="cr-insts">${parts.map((x) => html`<div class="cr-inst ${x.status === 'confirmed' ? 'paid' : ''}"><span class="n">${x.installment_no}</span><div class="grow"><b>${fmt.money(x.amount)}</b><small>vencimento ${fmt.date(x.due_date)}</small></div>${badge(x.status)}</div>`)}</div>` : ''}
     ${p.paid_at ? html`<p class="small muted">Paga em ${fmt.dt(p.paid_at)}${p.method ? ` · ${PAY_NAMES[p.method] || p.method}` : ''}</p>` : ''}
     <div id="splitbox"></div>` });
-  mount(m.footer, html`<button class="btn ghost" id="ivp">🖨️ Imprimir</button><div class="grow"></div>${canSplit ? html`<button class="btn ghost" id="ivs">➗ Parcelar fatura</button>` : ''}${open && d.gateway_enabled ? html`<button class="btn green" id="ivg">💳 Pagar</button>` : ''}`);
+  mount(m.footer, html`<button class="btn ghost" id="ivp">🖨️ Imprimir</button><div class="grow"></div>${canSplit ? html`<button class="btn ghost" id="ivs">➗ Parcelar fatura</button>` : ''}${open && d.gateway_enabled ? html`<button class="btn ghost" id="ivg">💳 Cartão</button><button class="btn green" id="ivx">⚡ Pagar com Pix</button>` : ''}`);
   $('#ivp', m.footer).onclick = () => printHtml(raw(`<h2>Fatura nº ${p.id}</h2><p>${esc(App.state.me.company?.trade_name || '')}<br>Vencimento: ${fmt.date(p.due_date)} · Situação: ${(STATUS[p.status] || [p.status])[0]}</p>
     <table style="width:100%;border-collapse:collapse">${p.items.map((i) => `<tr><td style="padding:6px;border-bottom:1px solid #ddd">${esc(i.description)}</td><td style="padding:6px;border-bottom:1px solid #ddd;text-align:right">${fmt.money(i.amount)}</td></tr>`).join('')}
     <tr><td style="padding:6px"><b>Total</b></td><td style="padding:6px;text-align:right"><b>${fmt.money(p.amount)}</b></td></tr></table><p style="font-size:12px">ARCA TROPICAL SISTEMAS PRO</p>`), 'a4');
   const g = $('#ivg', m.footer); if (g) g.onclick = () => { m.close(); pay(p); };
+  const gx = $('#ivx', m.footer); if (gx) gx.onclick = () => guard(async () => { m.close(); await invoicePix(p); });
   const sb = $('#ivs', m.footer); if (sb) sb.onclick = () => {
     const sp = d.split; let n = 2;
     const opts = []; for (let k = 2; k <= sp.max; k++) opts.push(k);
+    const fee = Math.round(p.amount * sp.fee_pct) / 100;
     const render = () => {
-      const fee = Math.round(p.amount * sp.fee_pct) / 100, total = Math.round((p.amount + fee) * 100) / 100, each = Math.floor(total / n * 100) / 100;
+      const pl = invSplitPlan(Number(p.amount), n, sp.interest_month, fee);
       const first = p.due_date > today() ? p.due_date : today();
       const dates = Array.from({ length: n }, (_, i) => { const [y, mo, da] = first.split('-').map(Number); const x = new Date(y, mo - 1 + i, 1); const last = new Date(x.getFullYear(), x.getMonth() + 1, 0).getDate(); x.setDate(Math.min(da, last)); return localISO(x); });
       mount($('#splitbox', m.body), html`<h4 style="margin:10px 0 4px">Em quantas vezes?</h4>
-        <div class="inv-split">${opts.map((k) => { const fe = Math.round(p.amount * sp.fee_pct) / 100; const t = Math.round((p.amount + fe) * 100) / 100; const ok = Math.floor(t / k * 100) / 100 >= sp.min_part; return html`<button data-n="${k}" class="${k === n ? 'on' : ''}" ${ok ? '' : raw('disabled')}><small>${k}x de</small><b>${fmt.money(Math.floor(t / k * 100) / 100)}</b>${ok ? '' : html`<small>abaixo do mínimo</small>`}</button>`; })}</div>
-        <div class="small">${dates.map((x, i) => html`<div>Parcela ${i + 1}: <b>${fmt.money(i === n - 1 ? Math.round((total - each * (n - 1)) * 100) / 100 : each)}</b> em ${fmt.date(x)}</div>`)}</div>
-        <p class="small muted">${sp.fee_pct > 0 ? `Taxa de parcelamento de ${fmt.pct(sp.fee_pct)} (${fmt.money(fee)}), cobrada na 1ª parcela. ` : 'Sem taxa de parcelamento. '}Ao pagar a 1ª parcela o plano ${p.kind === 'subscription' ? 'é renovado normalmente' : 'continua em dia'}. A fatura original fica como "parcelada"${p.items.some((i) => i.kind === 'loan') ? ' e as parcelas do crédito incluídas nela são dadas como pagas quando a última parte for paga' : ''}.</p>
+        <div class="inv-split">${opts.map((k) => { const q = invSplitPlan(Number(p.amount), k, sp.interest_month, fee); const ok = Math.min(...q.parts.map((x) => x.amount)) >= sp.min_part; return html`<button data-n="${k}" class="${k === n ? 'on' : ''}" ${ok ? '' : raw('disabled')}><small>${k}x de</small><b>${fmt.money(q.parts[1].amount)}</b><small>${ok ? `total ${fmt.money(q.total)}` : `mínimo ${fmt.money(sp.min_part)} por parcela`}</small></button>`; })}</div>
+        <div class="inv-plan">${pl.parts.map((x, i) => html`<div><span>${i + 1}ª</span><b>${fmt.money(x.amount)}</b><small>${fmt.date(dates[i])}${x.interest ? ` · juros ${fmt.money(x.interest)}` : ' · sem juros'}</small></div>`)}</div>
+        <div class="cr-lines"><div><span>Valor da fatura</span><b>${fmt.money(p.amount)}</b></div><div><span>Juros (${String(sp.interest_month).replace('.', ',')}% ao mês)</span><b>${fmt.money(pl.interest)}</b></div>${fee ? html`<div><span>Taxa</span><b>${fmt.money(fee)}</b></div>` : ''}<div><span>Total parcelado</span><b>${fmt.money(pl.total)}</b></div></div>
+        <p class="small muted">A 1ª parcela vence ${first === today() ? 'hoje' : `em ${fmt.date(first)}`} e não tem juros; as demais vencem todo mês. Ao pagar a 1ª, o plano ${p.kind === 'subscription' ? 'é renovado normalmente' : 'continua em dia'}. A fatura original fica como "parcelada"${p.items.some((i) => i.kind === 'loan') ? ' e as parcelas do crédito incluídas nela são dadas como pagas quando a última parte for paga' : ''}.</p>
         <button class="btn green" id="ivsc">Confirmar parcelamento em ${n}x</button>`);
       $$('[data-n]', m.body).forEach((b) => b.onclick = () => { n = Number(b.dataset.n); render(); });
       $('#ivsc', m.body).onclick = () => guard(async () => { await POST(`/store/subscription/payments/${p.id}/split`, { parts: n }); m.close(); toast(`Fatura parcelada em ${n}x`, 'ok'); renderRoute(); });
     };
+    const firstOk = opts.find((k) => Math.min(...invSplitPlan(Number(p.amount), k, sp.interest_month, fee).parts.map((x) => x.amount)) >= sp.min_part);
+    if (!firstOk) { mount($('#splitbox', m.body), html`<div class="banner warn small">O valor desta fatura é pequeno demais para parcelar (cada parcela precisa ter pelo menos ${fmt.money(sp.min_part)}).</div>`); sb.remove(); return; }
+    n = firstOk;
     sb.remove(); render();
   };
+}
+/** Mesma conta do servidor: parcelas iguais (Price), 1a parcela na hora e sem juros. */
+function invSplitPlan(amount, n, ratePct, fee = 0) {
+  const r2 = (v) => Math.round(v * 100) / 100, i = ratePct / 100;
+  const each = r2(i > 0 ? amount * i / ((1 - Math.pow(1 + i, -n)) * (1 + i)) : amount / n);
+  const parts = []; let bal = amount, accP = 0;
+  for (let k = 1; k <= n; k++) {
+    const interest = k === 1 ? 0 : r2(bal * i);
+    const principal = k === n ? r2(amount - accP) : r2(each - interest);
+    const value = k === n ? r2(principal + interest) : each;
+    accP = r2(accP + principal); bal = r2(bal - principal);
+    parts.push({ principal, interest, amount: r2(value + (k === 1 ? fee : 0)) });
+  }
+  return { parts, total: r2(parts.reduce((t, x) => t + x.amount, 0)), interest: r2(parts.reduce((t, x) => t + x.interest, 0)) };
+}
+/** Pix da fatura: QR Code e copia-e-cola, com baixa automatica (acompanha a confirmacao). */
+async function invoicePix(p) {
+  const r = await POST(`/store/subscription/payments/${p.id}/pix`);
+  const m = modal({ title: `Pix · fatura nº ${p.id}`, size: 'sm', body: html`<div class="pix-box">
+    <div class="pix-amt">${fmt.money(r.amount)}</div>${r.qr_code_base64 ? html`<img alt="QR Code Pix" src="data:image/png;base64,${r.qr_code_base64}">` : ''}
+    <p class="small">Abra o app do seu banco, escolha <b>Pix → Pagar com QR Code</b> ou use o <b>Pix copia e cola</b>:</p>
+    <textarea readonly rows="3" id="pixc">${r.qr_code}</textarea><button class="btn green" id="pixcp">📋 Copiar código Pix</button>
+    <div class="pix-wait" id="pixw"><span class="spin"></span> Aguardando o pagamento… a confirmação é automática.</div>
+    <p class="small muted">Código válido até ${fmt.dt(r.expires_at)}.</p></div>` });
+  $('#pixcp', m.body).onclick = () => navigator.clipboard.writeText(r.qr_code).then(() => toast('Código Pix copiado', 'ok'));
+  let alive = true; const close = m.close; m.close = () => { alive = false; close(); };
+  const poll = async () => {
+    if (!alive || !document.body.contains(m.body)) return;
+    try {
+      const st = await GET(`/store/subscription/payments/${p.id}/status`);
+      if (st.status === 'confirmed') { mount($('#pixw', m.body), html`<b class="ptpos">✓ Pagamento confirmado! Obrigado.</b>`); toast('Fatura paga ✓', 'ok'); setTimeout(() => { m.close(); renderRoute(); }, 1800); return; }
+    } catch { /* tenta de novo */ }
+    setTimeout(poll, 5000);
+  };
+  setTimeout(poll, 5000);
 }
 
 route('/loja/assinatura', async () => {
@@ -294,11 +335,11 @@ route('/loja/assinatura', async () => {
   const owner0 = App.state.me.user.role === 'owner';
   mount(page, html`<div class="pg">
     ${s ? pgHero({ pill: '⭐ Minha assinatura', title: `Plano ${s.plan}`, text: html`${badge(s.status)} ${CYCLES[s.billing_cycle] || ''} · <b>${fmt.money(s.price - s.discount)}</b>${s.discount ? html` <span class="small">(desconto de ${fmt.money(s.discount)})</span>` : ''}`,
-      actions: html`${next && d.gateway_enabled ? html`<button class="btn lg lp-white" id="paynow">💳 Pagar fatura de ${fmt.money(next.amount)}</button>` : ''}<a class="btn pd-glass" href="#/loja/suporte">💬 Mudar de plano ou tirar dúvidas</a>`,
+      actions: html`${next && d.gateway_enabled ? html`<button class="btn lg lp-white" id="paynow">⚡ Pagar ${fmt.money(next.amount)} com Pix</button><button class="btn pd-glass" id="paycard">💳 Pagar com cartão</button>` : ''}<a class="btn pd-glass" href="#/loja/suporte">💬 Mudar de plano ou tirar dúvidas</a>`,
       stats: [['Próximo vencimento', fmt.date(s.current_period_end), due == null ? '' : due < 0 ? `vencido há ${-due} dia(s)` : due === 0 ? 'vence hoje' : `em ${due} dia(s)`], ['Usuários', `${d.usage.users} de ${s.max_users}`], ['Lojas', `${d.usage.branches} de ${s.max_branches}`], ['Faturas em aberto', pending.length, pending.length ? fmt.money(pending.reduce((t, p) => t + Number(p.amount), 0)) : 'tudo em dia ✓']] })
       : App.state.me.company?.is_demo ? pgHero({ pill: '⭐ Minha assinatura', title: 'Loja de demonstração', text: 'Aqui você acompanha o plano, o uso e as faturas. Crie sua conta grátis para escolher um plano e testar 7 dias sem pagar nada.', actions: html`<a class="btn lg lp-white" href="#/cadastro">Criar minha conta grátis</a><a class="btn pd-glass" href="#/planos">Ver planos</a>` })
       : pgHero({ pill: '⭐ Minha assinatura', title: 'Nenhuma assinatura ativa', text: 'Fale com o suporte para escolher ou reativar um plano. Seus dados continuam guardados.', actions: html`<a class="btn lg lp-white" href="#/loja/suporte">Falar com o suporte</a>` })}
-    ${d.gateway_enabled ? html`<div class="banner ok">Pague por <b>Pix, boleto ou cartão</b> pelo Mercado Pago. A confirmação é automática e reativa o acesso na hora (boleto pode levar até 2 dias úteis).</div>`
+    ${d.gateway_enabled ? html`<div class="banner ok">Pague por <b>Pix</b> (QR Code aqui mesmo) ou <b>cartão de crédito</b> pelo Mercado Pago. A baixa é automática: a fatura fica paga e o acesso é liberado na hora.</div>`
       : html`<div class="banner warn">Pagamento online indisponível no momento. Pague pelos canais informados pelo suporte; a confirmação reativa o acesso automaticamente.</div>`}
     ${s ? html`<div class="grid2"><div class="card"><h3>Uso do plano</h3>
         <div class="pg-use"><div class="row space"><span>👤 Usuários</span><b>${d.usage.users} de ${s.max_users}</b></div>${pgMeter(d.usage.users, s.max_users, d.usage.users >= s.max_users ? 'amber' : 'green')}</div>
@@ -310,9 +351,11 @@ route('/loja/assinatura', async () => {
         <div class="pg-bd"><b>${fmt.date(p.due_date).slice(0, 5)}</b><small>${String(p.due_date).slice(0, 4)}</small></div>
         <div class="grow"><b>Fatura nº ${p.id} · ${fmt.money(p.amount)}</b><div class="small muted">${p.status === 'split' ? `parcelada em ${d.payments.filter((x) => x.parent_id === p.id).length}x` : p.paid_at ? `paga em ${fmt.dt(p.paid_at)}` : st === 'overdue' ? `vencida há ${-dd} dia(s)` : `vence em ${fmt.date(p.due_date)}`}${p.method ? ` · ${PAY_NAMES[p.method] || p.method}` : ''}${['in_process', 'pending'].includes(p.gateway_status) ? ' · aguardando compensação' : ''}</div>
           <div class="pg-tags">${p.kind === 'split' ? html`<span class="part">Parcela ${p.installment_no}/${p.installment_count} da fatura nº ${p.parent_id}</span>` : ''}${p.items.some((i) => i.kind === 'plan') ? html`<span>Plano</span>` : ''}${loan.length ? html`<span class="loan">💰 Crédito ${fmt.money(loan.reduce((t, i) => t + i.amount, 0))}</span>` : ''}</div></div>
-        ${badge(st === 'overdue' ? 'overdue' : p.status)}${d.gateway_enabled && ['pending', 'failed'].includes(p.status) ? html`<button class="btn green sm" data-pay="${p.id}">Pagar</button>` : ''}</div>`; })}</div>` : html`<p class="muted">Nenhuma fatura ainda.</p>`}</div></div>`);
-  const pn = $('#paynow'); if (pn) pn.onclick = () => pay(next);
+        ${badge(st === 'overdue' ? 'overdue' : p.status)}${d.gateway_enabled && ['pending', 'failed'].includes(p.status) ? html`<button class="btn green sm" data-pix="${p.id}">⚡ Pix</button><button class="btn ghost sm" data-pay="${p.id}">💳 Cartão</button>` : ''}</div>`; })}</div>` : html`<p class="muted">Nenhuma fatura ainda.</p>`}</div></div>`);
+  const pn = $('#paynow'); if (pn) pn.onclick = () => guard(() => invoicePix(next));
+  const pc = $('#paycard'); if (pc) pc.onclick = () => pay(next);
   $$('[data-pay]').forEach((b) => b.onclick = (e) => { e.stopPropagation(); pay(d.payments.find((p) => String(p.id) === b.dataset.pay)); });
+  $$('[data-pix]').forEach((b) => b.onclick = (e) => { e.stopPropagation(); guard(() => invoicePix(d.payments.find((p) => String(p.id) === b.dataset.pix))); });
   $$('[data-inv]').forEach((b) => b.onclick = () => invoiceModal(d, d.payments.find((p) => String(p.id) === b.dataset.inv), pay));
 }, { ...S, roles: ['owner'] });
 

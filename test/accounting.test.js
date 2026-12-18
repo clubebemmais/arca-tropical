@@ -113,16 +113,14 @@ test('contador: convite, fechamento, documentos, pendências, permissões, isola
 
 test('contador parceiro: cadastro pelo site, aprovação, indicação liga a loja e gera comissão', async () => {
   const email = `cand_${Date.now()}@contab.com`;
-  const ap = await api(null, 'POST', '/api/public/accountant-apply', { full_name: 'Carlos Contador', firm_name: 'CC Contabilidade', crc: 'MG-99999/O-1', document: '98765432100', email, whatsapp: '31999990000', city: 'BH/MG', accept_terms: true });
+  const ap = await api(null, 'POST', '/api/public/accountant-apply', { full_name: 'Carlos Contador', firm_name: 'CC Contabilidade', crc: 'MG-99999/O-1', document: '98765432100', email, whatsapp: '31999990000', city: 'BH/MG', password: 'ContadorCria2026x', accept_terms: true });
   assert.equal(ap.status, 201, JSON.stringify(ap.data));
   const r = (await db.query('SELECT * FROM resellers WHERE email=$1', [email])).rows[0];
   assert.equal(r.kind, 'accountant'); assert.equal(r.status, 'pending');
   const ok = await api(admin, 'POST', `/api/master/resellers/${r.id}/approve`);
   assert.equal(ok.status, 200);
   assert.equal((await db.query('SELECT role FROM users WHERE email=$1', [email])).rows[0].role, 'accountant');
-  const t = await h.login(email, ok.data.temporary_password);
-  await api(t, 'POST', '/api/auth/change-password', { current_password: ok.data.temporary_password, new_password: 'ContadorNova2026x' });
-  const tok = await h.login(email, 'ContadorNova2026x');
+  const tok = await h.login(email, 'ContadorCria2026x');
   assert.equal((await api(tok, 'GET', '/api/accountant/me')).data.accountant.code, r.code);
   assert.equal((await api(tok, 'GET', '/api/reseller/dashboard')).status, 200, 'usa o painel de comissões');
   assert.equal((await api(null, 'GET', `/api/public/ref/${r.code}`)).data.kind, 'accountant');

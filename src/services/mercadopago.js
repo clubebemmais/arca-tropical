@@ -64,6 +64,44 @@ async function checkoutFor(paymentId, { companyId } = {}) {
   return { url, preference_id: pref.id };
 }
 
+/** Pix direto (QR Code e copia-e-cola) para uma fatura. A baixa e automatica pelo webhook ou pela consulta de status. */
+async function pixFor(paymentId, { companyId } = {}) {
+  await integ.load();
+  if (!enabled()) throw new HttpError(503, 'Pagamento online ainda não configurado. Contate o suporte.');
+  const p = (await db.query(`SELECT sp.*, c.trade_name, c.owner_email, c.email AS company_email, c.cnpj FROM subscription_payments sp JOIN companies c ON c.id=sp.company_id
+    WHERE sp.id=$1 AND ($2::bigint IS NULL OR sp.company_id=$2)`, [paymentId, companyId || null])).rows[0];
+  if (!p) throw new HttpError(404, 'Fatura não encontrada');
+  if (!['pending', 'failed'].includes(p.status)) throw new HttpError(400, 'Esta fatura não está em aberto');
+  if (p.pix_qr && p.pix_expires_at && new Date(p.pix_expires_at) > new Date(Date.now() + 5 * 60000)) return { qr_code: p.pix_qr, qr_code_base64: p.pix_qr_base64, expires_at: p.pix_expires_at, amount: p.amount };
+  const exp = new Date(Date.now() + 24 * 3600 * 1000);
+  const pay = await mp('POST', '/v1/payments', {
+    transaction_amount: round2(p.amount), description: `Fatura nº ${p.id} – ARCA TROPICAL SISTEMAS PRO`, payment_method_id: 'pix',
+    payer: { email: p.owner_email || p.company_email || `fatura${p.id}@arcasistemas.online` },
+    external_reference: `sp:${p.id}`, notification_url: `${appUrl()}/api/webhooks/mercadopago`,
+    date_of_expiration: exp.toISOString().replace('Z', '-00:00'), metadata: { subscription_payment_id: p.id, company_id: p.company_id },
+  }, `arca-pix-${p.id}-${Math.round(p.amount * 100)}-${exp.toISOString().slice(0, 13)}`);
+  const td = pay.point_of_interaction?.transaction_data || {};
+  if (!td.qr_code) throw new HttpError(502, 'O Mercado Pago não devolveu o QR Code do Pix');
+  await db.query('UPDATE subscription_payments SET pix_qr=$2, pix_qr_base64=$3, pix_expires_at=$4, gateway_status=$5 WHERE id=$1', [p.id, td.qr_code, td.qr_code_base64 || null, exp, pay.status]);
+  return { qr_code: td.qr_code, qr_code_base64: td.qr_code_base64 || null, expires_at: exp, amount: p.amount };
+}
+
+const lastCheck = new Map();
+/** Situacao da fatura; se ainda pendente, consulta o Mercado Pago (no maximo a cada 8s por fatura). */
+async function statusFor(paymentId, { companyId }) {
+  const p = (await db.query('SELECT id, status, gateway_status, pix_qr FROM subscription_payments WHERE id=$1 AND company_id=$2', [paymentId, companyId])).rows[0];
+  if (!p) throw new HttpError(404, 'Fatura não encontrada');
+  if (['pending', 'failed'].includes(p.status) && enabled() && Date.now() - (lastCheck.get(p.id) || 0) > 8000) {
+    lastCheck.set(p.id, Date.now());
+    try {
+      const r = await mp('GET', `/v1/payments/search?external_reference=${encodeURIComponent('sp:' + p.id)}&sort=date_created&criteria=desc`);
+      for (const pay of r.results || []) { const out = await applyMpPayment(pay); if (out.confirmed || out.already) break; }
+    } catch (e) { if (process.env.NODE_ENV !== 'test') console.error('[mercadopago] status:', e.message); }
+    return (await db.query('SELECT id, status, gateway_status, paid_at FROM subscription_payments WHERE id=$1', [p.id])).rows[0];
+  }
+  return p;
+}
+
 /** Aplica no sistema o status de um pagamento do Mercado Pago. Idempotente. */
 async function applyMpPayment(mpPayment, req) {
   const ref = String(mpPayment.external_reference || '');
@@ -150,4 +188,4 @@ async function testToken() {
   return { ok: true, account: me.nickname || me.email || me.id, site: me.site_id };
 }
 
-module.exports = { testToken, enabled, checkoutFor, webhookHandler, applyMpPayment, reconcilePending, validSignature };
+module.exports = { pixFor, statusFor, testToken, enabled, checkoutFor, webhookHandler, applyMpPayment, reconcilePending, validSignature };

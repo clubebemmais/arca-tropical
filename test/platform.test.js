@@ -443,6 +443,25 @@ test('Mercado Pago: link de pagamento, webhook assinado, confirmação automáti
     const mp = require('../src/services/mercadopago');
     const r = await mp.applyMpPayment({ id: 9002, status: 'approved', external_reference: `sp:${p2.id}`, transaction_amount: 1, currency_id: 'BRL' });
     assert.ok(r.ignored);
+
+    // Pix direto na fatura: QR Code, consulta de status e baixa automatica
+    const pixCalls = [];
+    const prevFetch = global.fetch;
+    global.fetch = async (url, opts = {}) => {
+      const u = String(url);
+      if (u === 'https://mp.simulado/v1/payments' && opts.method === 'POST') { pixCalls.push(JSON.parse(opts.body)); return new Response(JSON.stringify({ id: 9100, status: 'pending', point_of_interaction: { transaction_data: { qr_code: '00020126PIXCOPIAECOLA', qr_code_base64: 'iVBORw0KGgo=' } } }), { status: 201, headers: { 'content-type': 'application/json' } }); }
+      if (u.startsWith('https://mp.simulado/v1/payments/search')) return new Response(JSON.stringify({ results: pixCalls.length ? [{ id: 9100, status: 'approved', external_reference: `sp:${p2.id}`, transaction_amount: p2.amount, currency_id: 'BRL', payment_type_id: 'bank_transfer' }] : [] }), { status: 200, headers: { 'content-type': 'application/json' } });
+      return prevFetch(url, opts);
+    };
+    const px = await api(s.token, 'POST', `/api/store/subscription/payments/${p2.id}/pix`);
+    assert.equal(px.status, 200, JSON.stringify(px.data));
+    assert.equal(px.data.qr_code, '00020126PIXCOPIAECOLA');
+    assert.equal(pixCalls[0].payment_method_id, 'pix'); assert.equal(pixCalls[0].external_reference, `sp:${p2.id}`); assert.equal(pixCalls[0].transaction_amount, p2.amount);
+    assert.equal((await api(s.token, 'POST', `/api/store/subscription/payments/${p2.id}/pix`)).data.qr_code, '00020126PIXCOPIAECOLA');
+    assert.equal(pixCalls.length, 1, 'reaproveita o QR válido');
+    assert.equal((await api(other.token, 'POST', `/api/store/subscription/payments/${p2.id}/pix`)).status, 404, 'isolamento');
+    const stt = await api(s.token, 'GET', `/api/store/subscription/payments/${p2.id}/status`);
+    assert.equal(stt.data.status, 'confirmed', 'baixa automática ao consultar o status');
   } finally {
     global.fetch = realFetch;
     delete process.env.MP_ACCESS_TOKEN; delete process.env.MP_WEBHOOK_SECRET;

@@ -183,13 +183,14 @@ route('/loja/compras', async () => {
   const rows = await GET('/store/purchases');
   const w = writable() && can('products.edit');
   dataTable(card(page), {
-    rows, toolbar: w ? html`<a class="btn ghost" href="#/loja/sugestao-compra">🛒 Sugestão de compra</a><button class="btn green" id="new">${icon('plus')} Cotação / ordem de compra</button>` : '',
-    columns: [{ key: 'id', label: '#' }, { key: 'created_at', label: 'Data', fmt: fmt.date }, { key: 'supplier', label: 'Fornecedor' }, { key: 'branch', label: 'Loja' }, { key: 'total', label: 'Total', num: true, fmt: fmt.money }, { key: 'status', label: 'Status', fmt: badge }, { key: 'received_at', label: 'Recebida em', fmt: fmt.date }],
+    rows, toolbar: w ? html`<button class="btn ghost" id="nfe">📄 Importar nota fiscal (XML)</button><a class="btn ghost" href="#/loja/sugestao-compra">🛒 Sugestão de compra</a><button class="btn green" id="new">${icon('plus')} Cotação / ordem de compra</button>` : '',
+    columns: [{ key: 'id', label: '#' }, { key: 'created_at', label: 'Data', fmt: fmt.date }, { key: 'supplier', label: 'Fornecedor' }, { key: 'nfe_number', label: 'NF-e', fmt: (v) => (v ? `nº ${v}` : '') }, { key: 'branch', label: 'Loja' }, { key: 'total', label: 'Total', num: true, fmt: fmt.money }, { key: 'status', label: 'Status', fmt: badge }, { key: 'received_at', label: 'Recebida em', fmt: fmt.date }],
     actions: w ? (p) => [
       { label: 'Receber mercadoria', cls: 'green', show: ['ordered', 'quote'].includes(p.status), onClick: () => openForm({ title: `Entrada da compra #${p.id}`, size: 'sm', intro: html`<p class="muted small">Lança o estoque, atualiza o custo dos produtos e gera as contas a pagar.</p>`, fields: [{ name: 'due_date', label: '1º vencimento', type: 'date', required: true }, { name: 'installments', label: 'Parcelas', type: 'number', min: 1 }], values: { due_date: today(), installments: 1 }, onSubmit: async (v) => { await POST(`/store/purchases/${p.id}/receive`, v); toast('Mercadoria recebida', 'ok'); renderRoute(); } }) },
       { label: 'Cancelar', cls: 'danger', show: ['ordered', 'quote'].includes(p.status), onClick: () => guard(async () => { if (await confirmBox('Cancelar esta compra?')) { await POST(`/store/purchases/${p.id}/cancel`); renderRoute(); } }) },
     ] : null,
   });
+  if (w) $('#nfe').onclick = () => guard(nfeImport);
   if (w) $('#new').onclick = () => guard(async () => {
     const [sups, prods, branches] = await Promise.all([GET('/store/suppliers'), GET('/store/products'), GET('/store/branches')]);
     if (!sups.length) return toast('Cadastre um fornecedor primeiro', 'err');
@@ -221,6 +222,7 @@ route('/loja/financeiro', async () => {
       chart($('#cf', body), 'bar', d.months.map((m) => m.month), [{ label: 'Receitas', data: d.months.map((m) => m.income) }, { label: 'Despesas', data: d.months.map((m) => m.expense), backgroundColor: '#d64545' }], { money: true });
       dataTable($('#cft', body), { rows: d.months, search: false, columns: [{ key: 'month', label: 'Mês' }, { key: 'income', label: 'Receitas', num: true, fmt: fmt.money }, { key: 'expense', label: 'Despesas', num: true, fmt: fmt.money }, { key: 'balance', label: 'Saldo', num: true, fmt: fmt.money }] });
     }
+    if (i === 1 || i === 2) { mount(body, html`<div class="banner info">As contas agora têm uma tela própria, com parcelamento, contas que se repetem todo mês, baixa em lote e cobrança pelo WhatsApp.</div><a class="btn green" href="#/loja/contas?t=${i === 1 ? 'payable' : 'receivable'}">Abrir Contas a ${i === 1 ? 'pagar' : 'receber'} →</a>`); return; }
     if (i === 1) {
       dataTable(body, { rows: await GET('/store/finance/payables'), toolbar: w ? html`<button class="btn green" id="np">${icon('plus')} Nova conta a pagar</button>` : '',
         columns: [{ key: 'description', label: 'Descrição' }, { key: 'supplier', label: 'Fornecedor' }, { key: 'cost_center', label: 'Centro de custo' }, { key: 'due_date', label: 'Vencimento', fmt: (v, r) => html`<span style="${r.status === 'open' && v < today() ? 'color:var(--red);font-weight:700' : ''}">${fmt.date(v)}</span>` }, { key: 'amount', label: 'Valor', num: true, fmt: fmt.money }, { key: 'status', label: 'Status', fmt: badge }, { key: 'paid_at', label: 'Pago em', fmt: fmt.date }],

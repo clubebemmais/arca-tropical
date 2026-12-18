@@ -203,21 +203,30 @@ module.exports = function register(router) {
       const r = (await c.query("SELECT * FROM resellers WHERE id=$1 AND status='pending' FOR UPDATE", [req.params.id])).rows[0];
       if (!r) throw new HttpError(400, 'Candidatura não encontrada ou já analisada');
       if ((await c.query('SELECT 1 FROM users WHERE email=$1', [r.email])).rows.length) throw new HttpError(409, 'Já existe um usuário com este e-mail');
-      await c.query("UPDATE resellers SET status='active' WHERE id=$1", [r.id]);
-      await c.query(`INSERT INTO users (reseller_id, role, name, email, password_hash, must_change_password) VALUES ($1,$5,$2,$3,$4,true)`, [r.id, r.full_name, r.email, await sec.hashPassword(temp), r.kind === 'accountant' ? 'accountant' : 'reseller']);
+      await c.query("UPDATE resellers SET status='active', reviewed_at=now(), pending_password_hash=NULL WHERE id=$1", [r.id]);
+      // o candidato ja criou a propria senha no cadastro; so cadastros antigos recebem senha temporaria
+      const own = Boolean(r.pending_password_hash);
+      await c.query(`INSERT INTO users (reseller_id, role, name, email, password_hash, must_change_password) VALUES ($1,$5,$2,$3,$4,$6)`,
+        [r.id, r.full_name, r.email, own ? r.pending_password_hash : await sec.hashPassword(temp), r.kind === 'accountant' ? 'accountant' : 'reseller', !own]);
+      r.own = own;
       await c.query("UPDATE leads SET status='won', updated_at=now() WHERE source='reseller' AND lower(email)=lower($1)", [r.email]);
       await audit({ client: c, req, action: 'reseller.approved', entity: 'resellers', entityId: r.id });
       return r;
     });
     const url = (process.env.APP_URL || 'https://arcasistemas.online').replace(/\/$/, '');
     const who = r.kind === 'accountant' ? 'contador parceiro' : 'revendedor';
-    await sendMail({ to: r.email, subject: `Sua candidatura de ${who} foi aprovada`, text: `Olá, ${r.full_name}!\n\nSeu cadastro de ${who} ARCA TROPICAL foi aprovado.\nCódigo de indicação: ${r.code}\nAcesse: ${url}/#/login\nE-mail: ${r.email}\nSenha temporária: ${temp}\n\nNo primeiro acesso você vai definir uma nova senha.` });
-    res.json({ ok: true, code: r.code, temporary_password: temp });
+    await sendMail({ to: r.email, subject: `Sua candidatura de ${who} foi aprovada`, text: r.own
+      ? `Olá, ${r.full_name}!\n\nSeu cadastro de ${who} ARCA TROPICAL foi aprovado. 🎉\nCódigo de indicação: ${r.code}\nAcesse: ${url}/#/login\nEntre com o e-mail ${r.email} e a senha que você criou no cadastro.`
+      : `Olá, ${r.full_name}!\n\nSeu cadastro de ${who} ARCA TROPICAL foi aprovado.\nCódigo de indicação: ${r.code}\nAcesse: ${url}/#/login\nE-mail: ${r.email}\nSenha temporária: ${temp}\n\nNo primeiro acesso você vai definir uma nova senha.` });
+    res.json({ ok: true, code: r.code, temporary_password: r.own ? null : temp, own_password: r.own });
   });
   router.post('/resellers/:id/reject', async (req, res) => {
-    const r = await db.query("UPDATE resellers SET status='rejected' WHERE id=$1 AND status='pending' RETURNING id", [req.params.id]);
+    const reason = String(req.body?.reason || '').trim().slice(0, 500) || null;
+    const r = await db.query("UPDATE resellers SET status='rejected', rejected_reason=$2, reviewed_at=now() WHERE id=$1 AND status='pending' RETURNING id, full_name, email, kind", [req.params.id, reason]);
     if (!r.rowCount) throw new HttpError(400, 'Candidatura não encontrada ou já analisada');
-    await audit({ req, action: 'reseller.rejected', entity: 'resellers', entityId: req.params.id });
+    await audit({ req, action: 'reseller.rejected', entity: 'resellers', entityId: req.params.id, data: { reason } });
+    const x = r.rows[0], who = x.kind === 'accountant' ? 'contador parceiro' : 'revendedor';
+    await sendMail({ to: x.email, subject: `Sobre o seu cadastro de ${who} ARCA TROPICAL`, text: `Olá, ${x.full_name}.\n\nAnalisamos o seu cadastro de ${who} e, por enquanto, ele não foi aprovado.${reason ? `\nMotivo: ${reason}` : ''}\n\nSe quiser conversar, responda este e-mail ou fale com a gente pelo site.\n\nEquipe ARCA TROPICAL SISTEMAS PRO` });
     res.json({ ok: true });
   });
 };

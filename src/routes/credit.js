@@ -84,6 +84,23 @@ async function eligibility(companyId) {
   return { ok: reasons.length === 0, reasons };
 }
 
+// Dados extras para a analise de credito (informados pelo proprietario)
+const DOC_KINDS = { cpf: 'CPF', rg: 'RG (frente e verso)', cnh: 'CNH', address: 'Comprovante de endereço', selfie: 'Foto do rosto (selfie)', cnpj_card: 'Cartão CNPJ / contrato social', income: 'Comprovante de renda / extrato', other: 'Outro documento' };
+const DOC_MIMES = { 'image/jpeg': 'jpg', 'image/png': 'png', 'image/webp': 'webp', 'application/pdf': 'pdf' };
+const num = z.coerce.number().min(0).max(1e9);
+const analysisSchema = z.object({
+  owner_cpf: z.string().transform((v) => v.replace(/\D/g, '')).refine((v) => v.length === 11, 'CPF do responsável deve ter 11 dígitos'),
+  birth_date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'Data de nascimento inválida'),
+  marital_status: z.enum(['solteiro', 'casado', 'uniao_estavel', 'divorciado', 'viuvo']).optional().nullable(),
+  personal_income: num.optional().nullable(), home: z.enum(['propria', 'alugada', 'familia', 'outro']).optional().nullable(), residence_years: num.max(100).optional().nullable(),
+  zip: z.string().max(12).optional().nullable(), address: z.string().max(300).optional().nullable(),
+  company_years: num.max(200), employees: z.coerce.number().int().min(0).max(100000).optional().nullable(), declared_revenue: num,
+  monthly_debts: num, has_restrictions: z.enum(['nao', 'sim', 'nao_sei']), main_bank: z.string().max(80).optional().nullable(),
+  premises: z.enum(['proprio', 'alugado', 'online']).optional().nullable(), rent_value: num.optional().nullable(),
+  guarantee: z.enum(['nenhuma', 'recebiveis', 'veiculo', 'imovel', 'avalista']).optional().nullable(),
+});
+const sniff = (buf) => (buf.slice(0, 4).toString() === '%PDF' ? 'application/pdf' : buf[0] === 0xff && buf[1] === 0xd8 ? 'image/jpeg' : buf.slice(1, 4).toString() === 'PNG' ? 'image/png' : buf.slice(8, 12).toString() === 'WEBP' ? 'image/webp' : null);
+
 const publicReq = (r) => ({ ...r, status_text: STATUS_TXT[r.status], purpose_text: PURPOSES[r.purpose], snapshot: undefined, admin_notes: undefined, consent_ip: undefined });
 
 function storeRoutes(router, { cid }) {
@@ -92,12 +109,14 @@ function storeRoutes(router, { cid }) {
     if (!canSee(req)) throw new HttpError(403, 'Acesso restrito ao proprietário, gerente ou financeiro');
     const s = await settings();
     const all = (await db.query('SELECT * FROM credit_requests WHERE company_id=$1 ORDER BY id DESC', [cid(req)])).rows;
-    const insts = (await db.query(`SELECT i.id, i.request_id, i.number, i.total, i.amount, to_char(i.due_date,'YYYY-MM-DD') AS due_date, i.status, i.payment_id, i.paid_at,
+    const insts = (await db.query(`SELECT i.id, i.request_id, i.number, i.total, i.amount, to_char(i.due_date,'YYYY-MM-DD') AS due_date, i.status, i.payment_id, i.paid_at, i.anticipated, to_char(i.original_due_date,'YYYY-MM-DD') AS original_due_date,
         sp.status AS invoice_status, to_char(sp.due_date,'YYYY-MM-DD') AS invoice_due
       FROM credit_installments i LEFT JOIN subscription_payments sp ON sp.id=i.payment_id WHERE i.company_id=$1 ORDER BY i.request_id DESC, i.number`, [cid(req)])).rows;
     const loans = all.filter((r) => r.status === 'contracted').map((r) => loanSummary(r, insts)).filter((l) => l.total > 0);
+    const docs = (await db.query('SELECT id, request_id, kind, file_name, mime, size, created_at FROM credit_documents WHERE company_id=$1 ORDER BY id', [cid(req)])).rows;
+    all.forEach((r) => { r.documents = docs.filter((x) => String(x.request_id) === String(r.id)); });
     res.json({ settings: { enabled: s.enabled, partner_name: s.partner_name, partner_info: s.partner_info, min_amount: s.min_amount, max_amount: s.max_amount, terms: s.terms },
-      profile: await profile(cid(req)), requests: all.map(publicReq), loans, eligibility: await eligibility(cid(req)), purposes: PURPOSES, can_request: req.user.role === 'owner' });
+      profile: await profile(cid(req)), requests: all.map(publicReq), loans, eligibility: await eligibility(cid(req)), purposes: PURPOSES, doc_kinds: DOC_KINDS, can_request: req.user.role === 'owner' });
   });
   router.post('/credit/requests', async (req, res) => {
     if (req.user.role !== 'owner') throw new HttpError(403, 'Somente o proprietário pode pedir crédito em nome da empresa');
@@ -109,15 +128,16 @@ function storeRoutes(router, { cid }) {
       purpose: z.enum(Object.keys(PURPOSES)), notes: z.string().trim().max(1000).optional().nullable(),
       contact_name: z.string().trim().min(3).max(120), contact_phone: z.string().trim().min(10).max(30), contact_email: z.string().email().optional().or(z.literal('')),
       consent: z.literal(true, { message: 'É preciso autorizar o compartilhamento dos dados para análise' }),
+      analysis: analysisSchema,
     }), req.body);
     const el = await eligibility(cid(req));
     if (!el.ok) throw new HttpError(409, el.reasons[0].text, { code: el.reasons[0].code, reasons: el.reasons });
     const co = (await db.query('SELECT trade_name, legal_name, cnpj, owner_cpf, city, state, created_at FROM companies WHERE id=$1', [cid(req)])).rows[0];
     const snapshot = { company: co, profile: await profile(cid(req)), generated_at: new Date().toISOString() };
-    const r = (await db.query(`INSERT INTO credit_requests (company_id, requested_by, amount, term_months, purpose, notes, contact_name, contact_phone, contact_email, snapshot, consent_at, consent_ip, history)
-      VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10, now(), $11, $12) RETURNING *`,
+    const r = (await db.query(`INSERT INTO credit_requests (company_id, requested_by, amount, term_months, purpose, notes, contact_name, contact_phone, contact_email, snapshot, consent_at, consent_ip, history, analysis)
+      VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10, now(), $11, $12, $13) RETURNING *`,
     [cid(req), req.user.id, round2(d.amount), d.term_months, d.purpose, d.notes || null, d.contact_name, d.contact_phone, d.contact_email || null, JSON.stringify(snapshot), req.ip,
-      JSON.stringify([{ at: new Date().toISOString(), status: 'received', by: 'loja' }])])).rows[0];
+      JSON.stringify([{ at: new Date().toISOString(), status: 'received', by: 'loja' }]), JSON.stringify(d.analysis)])).rows[0];
     await db.query("INSERT INTO notifications (kind, title, body) VALUES ('credit', $1, $2)",
       [`Pedido de crédito nº ${r.id} – ${co.trade_name}`, `${PURPOSES[d.purpose]}: R$ ${round2(d.amount).toFixed(2)} em ${d.term_months}x · ${d.contact_name} ${d.contact_phone}`]);
     await audit({ req, action: 'credit.requested', entity: 'credit_requests', entityId: r.id, data: { amount: d.amount, term: d.term_months, consent: true } });
@@ -139,6 +159,68 @@ function storeRoutes(router, { cid }) {
   storeAction('cancelled', ['received', 'analyzing', 'sent_partner'], 'cancel');
   storeAction('accepted', ['offer'], 'accept');
   storeAction('declined', ['offer'], 'decline');
+}
+
+function storeDocRoutes(router, { cid }) {
+  const canSee = (req) => req.user.role === 'owner' || ['manager', 'finance'].includes(req.user.role) || hasPermission(req.user, 'finance.view');
+  const own = async (req, statuses) => {
+    if (req.user.role !== 'owner') throw new HttpError(403, 'Somente o proprietário');
+    const r = (await db.query('SELECT * FROM credit_requests WHERE id=$1 AND company_id=$2', [req.params.id, cid(req)])).rows[0];
+    if (!r) throw new HttpError(404, 'Pedido não encontrado');
+    if (statuses && !statuses.includes(r.status)) throw new HttpError(400, 'Este pedido não aceita mais alterações');
+    return r;
+  };
+  // Atualizar os dados de analise (para pedidos em andamento)
+  router.put('/credit/requests/:id/analysis', async (req, res) => {
+    const r = await own(req, OPEN);
+    const a = parse(analysisSchema, req.body);
+    await db.query('UPDATE credit_requests SET analysis=$2, updated_at=now() WHERE id=$1', [r.id, JSON.stringify(a)]);
+    await audit({ req, action: 'credit.analysis_updated', entity: 'credit_requests', entityId: r.id });
+    res.json({ ok: true });
+  });
+  // Documentos: CPF, RG, CNH, comprovante de endereco, selfie...
+  router.post('/credit/requests/:id/documents', require('express').raw({ type: '*/*', limit: '8mb' }), async (req, res) => {
+    const r = await own(req, OPEN);
+    const kind = String(req.query.kind || '');
+    if (!DOC_KINDS[kind]) throw new HttpError(400, 'Tipo de documento inválido');
+    const buf = req.body;
+    if (!Buffer.isBuffer(buf) || !buf.length) throw new HttpError(400, 'Envie o arquivo');
+    if (buf.length > 8 * 1024 * 1024) throw new HttpError(413, 'Arquivo maior que 8 MB');
+    const mime = sniff(buf);
+    if (!mime) throw new HttpError(415, 'Envie uma foto (JPG, PNG, WEBP) ou um PDF');
+    if (kind === 'selfie' && mime === 'application/pdf') throw new HttpError(400, 'A selfie precisa ser uma foto');
+    const count = (await db.query('SELECT count(*)::int AS n FROM credit_documents WHERE request_id=$1', [r.id])).rows[0].n;
+    if (count >= 20) throw new HttpError(400, 'Limite de 20 arquivos por pedido');
+    const name = `${kind}-${Date.now()}.${DOC_MIMES[mime]}`;
+    const d = await db.tx(async (c) => {
+      if (kind === 'selfie') await c.query("DELETE FROM credit_documents WHERE request_id=$1 AND kind='selfie'", [r.id]);
+      return (await c.query(`INSERT INTO credit_documents (request_id, company_id, kind, file_name, mime, size, sha256, data, uploaded_by) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)
+        RETURNING id, request_id, kind, file_name, mime, size, created_at`, [r.id, cid(req), kind, name, mime, buf.length, require('crypto').createHash('sha256').update(buf).digest('hex'), buf, req.user.id])).rows[0];
+    });
+    await audit({ req, action: 'credit.document_added', entity: 'credit_documents', entityId: d.id, data: { request: r.id, kind, size: buf.length } });
+    res.status(201).json(d);
+  });
+  router.delete('/credit/requests/:id/documents/:docId', async (req, res) => {
+    const r = await own(req, ['received', 'analyzing']);
+    const x = await db.query('DELETE FROM credit_documents WHERE id=$1 AND request_id=$2 RETURNING id, kind', [req.params.docId, r.id]);
+    if (!x.rowCount) throw new HttpError(404, 'Documento não encontrado');
+    await audit({ req, action: 'credit.document_removed', entity: 'credit_documents', entityId: req.params.docId, data: { kind: x.rows[0].kind } });
+    res.json({ ok: true });
+  });
+  router.get('/credit/requests/:id/documents/:docId/file', async (req, res) => {
+    if (!canSee(req)) throw new HttpError(403, 'Sem permissão');
+    const d = (await db.query('SELECT * FROM credit_documents WHERE id=$1 AND request_id=$2 AND company_id=$3', [req.params.docId, req.params.id, cid(req)])).rows[0];
+    if (!d) throw new HttpError(404, 'Documento não encontrado');
+    res.setHeader('Content-Type', d.mime); res.setHeader('Content-Disposition', `inline; filename="${d.file_name}"`); res.setHeader('Cache-Control', 'private, no-store');
+    res.end(d.data);
+  });
+  // Antecipar parcelas do credito contratado: gera uma fatura hoje com as proximas parcelas
+  router.post('/credit/loans/:id/anticipate', async (req, res) => {
+    const r = await own(req, ['contracted']);
+    const { count } = parse(z.object({ count: z.coerce.number().int().min(1).max(120) }), req.body);
+    const out = await require('../services/billing').anticipateLoanInstallments({ req, companyId: cid(req), requestId: r.id, count });
+    res.status(201).json(out);
+  });
 }
 
 /** 1o vencimento sugerido: o proximo vencimento da fatura mensal do sistema, para as parcelas virem juntas. */
@@ -171,7 +253,16 @@ function masterRoutes(router) {
     r.installments = (await db.query(`SELECT i.*, to_char(i.due_date,'YYYY-MM-DD') AS due_date FROM credit_installments i WHERE request_id=$1 ORDER BY number`, [r.id])).rows;
     r.suggested_first_due = await suggestedFirstDue(r.company_id);
     r.eligibility = await eligibility(r.company_id);
+    r.documents = (await db.query('SELECT id, kind, file_name, mime, size, created_at FROM credit_documents WHERE request_id=$1 ORDER BY id', [r.id])).rows;
+    r.doc_kinds = DOC_KINDS;
     res.json(r);
+  });
+  router.get('/credit/requests/:id/documents/:docId/file', async (req, res) => {
+    const d = (await db.query('SELECT * FROM credit_documents WHERE id=$1 AND request_id=$2', [req.params.docId, req.params.id])).rows[0];
+    if (!d) throw new HttpError(404, 'Documento não encontrado');
+    await audit({ req, companyId: d.company_id, action: 'credit.document_viewed', entity: 'credit_documents', entityId: d.id });
+    res.setHeader('Content-Type', d.mime); res.setHeader('Content-Disposition', `inline; filename="${d.file_name}"`); res.setHeader('Cache-Control', 'private, no-store');
+    res.end(d.data);
   });
   router.post('/credit/requests/:id/status', async (req, res) => {
     const d = parse(z.object({
@@ -218,4 +309,4 @@ function masterRoutes(router) {
   });
 }
 
-module.exports = { storeRoutes, masterRoutes, profile, settings, eligibility, STATUS_TXT, PURPOSES };
+module.exports = { storeDocRoutes, DOC_KINDS, storeRoutes, masterRoutes, profile, settings, eligibility, STATUS_TXT, PURPOSES };

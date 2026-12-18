@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<nfeProc xmlns="http://www.portalfiscal.inf.br/nfe" versao="4.00"><NFe xmlns="http://www.portalfiscal.inf.br/nfe"><infNFe Id="NFe35261212345678000195550010000123451000123456" versao="4.00">
+<ide><cUF>35</cUF><natOp>VENDA DE MERCADORIA</natOp><mod>55</mod><serie>1</serie><nNF>12345</nNF><dhEmi>2026-12-10T10:30:00-03:00</dhEmi><tpNF>1</tpNF></ide>
+<emit><CNPJ>12345678000195</CNPJ><xNome>DISTRIBUIDORA EXEMPLO LTDA</xNome><xFant>Distribuidora Exemplo</xFant><enderEmit><xLgr>Rua das Flores</xLgr><nro>100</nro><xBairro>Centro</xBairro><xMun>Campinas</xMun><UF>SP</UF><CEP>13010000</CEP><fone>1932321000</fone></enderEmit><IE>123456789110</IE></emit>
+<dest><CNPJ>98765432000110</CNPJ><xNome>LOJA DESTINO LTDA</xNome></dest>
+<det nItem="1"><prod><cProd>A-001</cProd><cEAN>7891000100103</cEAN><xProd>ARROZ TIPO 1 5KG</xProd><NCM>10063021</NCM><CFOP>5102</CFOP><uCom>FD</uCom><qCom>2.0000</qCom><vUnCom>120.0000</vUnCom><vProd>240.00</vProd><vDesc>10.00</vDesc><vFrete>5.00</vFrete></prod>
+<imposto><ICMS><ICMS10><vICMSST>3.00</vICMSST></ICMS10></ICMS><IPI><IPITrib><vIPI>2.00</vIPI></IPITrib></IPI></imposto></det>
+<det nItem="2"><prod><cProd>B-777</cProd><cEAN>SEM GTIN</cEAN><xProd>FEIJAO CARIOCA 1KG &amp; CIA</xProd><NCM>07133319</NCM><CFOP>5102</CFOP><uCom>UN</uCom><qCom>10</qCom><vUnCom>7.50</vUnCom><vProd>75.00</vProd>
+<rastro><nLote>L2026-11</nLote><qLote>10</qLote><dFab>2026-11-01</dFab><dVal>2027-06-30</dVal></rastro></prod><imposto></imposto></det>
+<total><ICMSTot><vProd>315.00</vProd><vFrete>5.00</vFrete><vSeg>0</vSeg><vDesc>10.00</vDesc><vIPI>2.00</vIPI><vST>3.00</vST><vOutro>0</vOutro><vNF>315.00</vNF></ICMSTot></total>
+<cobr><dup><nDup>001</nDup><dVenc>2027-01-10</dVenc><vDup>157.50</vDup></dup><dup><nDup>002</nDup><dVenc>2027-02-10</dVenc><vDup>157.50</vDup></dup></cobr>
+</infNFe></NFe><protNFe><infProt><chNFe>35261212345678000195550010000123451000123456</chNFe><nProt>135260000000001</nProt><cStat>100</cStat></infProt></protNFe></nfeProc>

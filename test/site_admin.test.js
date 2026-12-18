@@ -66,16 +66,29 @@ test('leads do site, candidatura de revendedor e aprovação', async () => {
 
   const email = `rev${Date.now()}@ex.com`;
   assert.equal((await raw('POST', '/api/public/reseller-apply', { body: { full_name: 'Revendedor Novo', document: '123', email, whatsapp: '11999990000', city: 'Campinas', accept_terms: true } })).status, 400);
-  const ap = await raw('POST', '/api/public/reseller-apply', { body: { full_name: 'Revendedor Novo', document: '529.982.247-25', email, whatsapp: '11999990000', city: 'Campinas/SP', accept_terms: true } });
+  assert.equal((await raw('POST', '/api/public/reseller-apply', { body: { full_name: 'Revendedor Novo', document: '529.982.247-25', email, whatsapp: '11999990000', city: 'Campinas/SP', password: 'fraca', accept_terms: true } })).status, 400, 'senha fraca');
+  const ap = await raw('POST', '/api/public/reseller-apply', { body: { full_name: 'Revendedor Novo', document: '529.982.247-25', email, whatsapp: '11999990000', city: 'Campinas/SP', password: 'MinhaSenhaRev2026', experience: 'Nunca vendi', accept_terms: true } });
   assert.equal(ap.status, 201, JSON.stringify(ap.data));
-  assert.equal((await raw('POST', '/api/public/reseller-apply', { body: { full_name: 'Outro', document: '52998224725', email, whatsapp: '11999990000', city: 'Rio', accept_terms: true } })).status, 409);
+  assert.equal((await raw('POST', '/api/public/reseller-apply', { body: { full_name: 'Outro', document: '52998224725', email, whatsapp: '11999990000', city: 'Rio', password: 'MinhaSenhaRev2026', accept_terms: true } })).status, 409);
   const rs = (await api(admin, 'GET', '/api/master/resellers')).data.find((r) => r.email === email);
   assert.equal(rs.status, 'pending');
-  assert.equal((await h.login(email, 'qualquer').catch(() => 'sem acesso')), 'sem acesso', 'pendente não entra');
+  const pend = await raw('POST', '/api/auth/login', { body: { email, password: 'MinhaSenhaRev2026' } });
+  assert.equal(pend.status, 403); assert.match(pend.data.error, /em análise/);
+  assert.equal((await raw('POST', '/api/auth/login', { body: { email, password: 'SenhaErrada2026x' } })).status, 401, 'senha errada não revela a candidatura');
   const ok = await api(admin, 'POST', `/api/master/resellers/${rs.id}/approve`);
   assert.equal(ok.status, 200, JSON.stringify(ok.data));
-  const t = await h.login(email, ok.data.temporary_password);
+  assert.equal(ok.data.temporary_password, null); assert.equal(ok.data.own_password, true);
+  const t = await h.login(email, 'MinhaSenhaRev2026');
   assert.ok(t);
+  assert.equal((await api(t, 'GET', '/api/auth/me')).data.user.must_change_password, false);
+  // recusa com motivo
+  const email2 = `rev2${Date.now()}@ex.com`;
+  await raw('POST', '/api/public/reseller-apply', { body: { full_name: 'Candidato Dois', document: '11144477735', email: email2, whatsapp: '11999990001', city: 'Santos/SP', password: 'OutraSenha2026x', accept_terms: true } });
+  const rs2 = (await api(admin, 'GET', '/api/master/resellers')).data.find((r) => r.email === email2);
+  assert.equal((await api(admin, 'POST', `/api/master/resellers/${rs2.id}/reject`, { reason: 'Região já atendida' })).status, 200);
+  const rej = await raw('POST', '/api/auth/login', { body: { email: email2, password: 'OutraSenha2026x' } });
+  assert.equal(rej.status, 403); assert.match(rej.data.error, /Região já atendida/);
+  assert.equal((await api(admin, 'POST', `/api/master/resellers/${rs2.id}/approve`)).status, 400, 'recusado não é aprovado depois');
   assert.equal((await api(admin, 'POST', `/api/master/resellers/${rs.id}/approve`)).status, 400, 'não aprova duas vezes');
 });
 

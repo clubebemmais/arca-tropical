@@ -4,7 +4,7 @@ const VERSION = 'arca-v18';
 const SHELL = [
   '/', '/index.html', '/css/app.css', '/manifest.webmanifest', '/img/logo.svg', '/img/icon-192.png',
   '/vendor/chart.umd.min.js', '/vendor/qrcode.js',
-  '/js/core.js', '/js/public.js', '/js/master.js', '/js/admin2.js', '/js/store.js', '/js/growth.js', '/js/reports.js', '/js/credit.js', '/js/products.js', '/js/products-edit.js', '/js/pages.js', '/js/hr.js', '/js/accounting.js', '/js/pdv.js', '/js/reseller.js', '/js/main.js', '/js/site.js',
+  '/js/core.js', '/js/public.js', '/js/master.js', '/js/admin2.js', '/js/store.js', '/js/growth.js', '/js/reports.js', '/js/credit.js', '/js/products.js', '/js/products-edit.js', '/js/pages.js', '/js/hr.js', '/js/accounting.js', '/js/bills.js', '/js/nfe.js', '/js/community.js', '/js/pdv.js', '/js/reseller.js', '/js/main.js', '/js/site.js',
 ];
 
 self.addEventListener('install', (e) => {

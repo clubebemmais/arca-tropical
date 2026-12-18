@@ -41,12 +41,13 @@
     const v = Object.fromEntries(new FormData(f).entries());
     const btn = f.querySelector('button'); if (btn) btn.disabled = true;
     try {
+      if ((f.matches('[data-reseller]') || f.matches('[data-accountant]')) && v.password !== v.password2) throw new Error('As senhas não conferem');
       if (f.matches('[data-accountant]')) {
-        await post('/public/accountant-apply', { full_name: v.full_name, firm_name: v.firm_name || undefined, crc: v.crc, document: v.document, email: v.email, whatsapp: v.whatsapp, city: v.city, clients: v.clients || undefined, notes: v.notes || undefined, accept_terms: Boolean(v.accept), page: location.pathname });
-        f.innerHTML = '<h3>Cadastro enviado! ✅</h3><p>Vamos conferir os seus dados (inclusive o CRC) e responder no e-mail informado. Após a aprovação você recebe o acesso ao Portal do contador e o seu código de indicação.</p>';
+        await post('/public/accountant-apply', { password: v.password, full_name: v.full_name, firm_name: v.firm_name || undefined, crc: v.crc, document: v.document, email: v.email, whatsapp: v.whatsapp, city: v.city, clients: v.clients || undefined, notes: v.notes || undefined, accept_terms: Boolean(v.accept), page: location.pathname });
+        f.innerHTML = '<h3>Cadastro enviado! ✅</h3><p>Vamos conferir os seus dados (inclusive o CRC). Assim que for aprovado, você recebe um e-mail e entra no Portal do contador com o seu e-mail e a senha que criou.</p><a class="btn ghost" href="/#/login">Ir para o login</a>';
       } else if (f.matches('[data-reseller]')) {
-        await post('/public/reseller-apply', { full_name: v.full_name, document: v.document, email: v.email, whatsapp: v.whatsapp, city: v.city, notes: v.notes || undefined, accept_terms: Boolean(v.accept), page: location.pathname });
-        f.innerHTML = '<h3>Candidatura enviada! ✅</h3><p>Vamos analisar seu cadastro e responder no e-mail informado. Obrigado pelo interesse em ser revendedor.</p>';
+        await post('/public/reseller-apply', { full_name: v.full_name, document: v.document, email: v.email, whatsapp: v.whatsapp, city: v.city, notes: v.notes || undefined, experience: v.experience || undefined, contacts: v.contacts || undefined, password: v.password, accept_terms: Boolean(v.accept), page: location.pathname });
+        f.innerHTML = '<h3>Cadastro enviado! ✅</h3><p>Seu cadastro está em análise. Você recebe um e-mail assim que for aprovado e já pode entrar com o seu e-mail e a senha que criou.</p><a class="btn ghost" href="/#/login">Ir para o login</a>';
       } else {
         await post('/public/leads', { name: v.name, phone: v.phone, company: v.company || undefined, segment: f.dataset.segment || undefined, source: f.dataset.source || 'segment', accept: Boolean(v.accept), page: location.pathname + location.hash });
         f.innerHTML = '<h3>Recebemos seu contato! ✅</h3><p>Um especialista vai falar com você pelo WhatsApp. Enquanto isso, que tal ver o sistema funcionando?</p><button type="button" class="btn green" data-demo>Testar agora</button>';
@@ -87,3 +88,20 @@
   }
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', widget); else widget();
 })();
+
+// Simulador de ganhos do revendedor
+document.querySelectorAll('[data-sim]').forEach((box) => {
+  const avg = Number(box.dataset.avg), first = Number(box.dataset.first) / 100, rec = Number(box.dataset.rec) / 100;
+  const brl = (v) => v.toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
+  const calc = () => {
+    const n = Number(box.querySelector('[data-i="n"]').value), m = Number(box.querySelector('[data-i="m"]').value);
+    let total = 0, month = 0;
+    for (let k = 1; k <= m; k++) { month = n * avg * first + (k - 1) * n * avg * rec; total += month; }
+    const o = (k) => box.querySelector(`[data-o="${k}"]`);
+    o('n').textContent = n; o('m').textContent = m; o('m2').textContent = m;
+    o('month').textContent = brl(month); o('total').textContent = brl(total); o('clients').textContent = n * m;
+  };
+  box.querySelectorAll('input').forEach((i) => { i.oninput = calc; });
+  calc();
+});
+

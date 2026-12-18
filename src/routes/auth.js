@@ -50,6 +50,13 @@ router.post('/login', loginLimiter, async (req, res) => {
     throw new HttpError(401, 'E-mail ou senha inválidos');
   };
   if (!u) {
+    // candidato a revendedor/contador: com a senha certa, mostra a situacao do cadastro
+    const cand = (await db.query("SELECT status, kind, pending_password_hash, rejected_reason FROM resellers WHERE lower(email)=$1 AND status IN ('pending','rejected') AND pending_password_hash IS NOT NULL ORDER BY id DESC LIMIT 1", [em])).rows[0];
+    if (cand && (await sec.verifyPassword(password, cand.pending_password_hash))) {
+      await logAccess(req, { email: em, success: false, reason: 'candidatura_' + cand.status });
+      const who = cand.kind === 'accountant' ? 'contador parceiro' : 'revendedor';
+      throw new HttpError(403, cand.status === 'pending' ? `Seu cadastro de ${who} está em análise. Você recebe um e-mail assim que for aprovado.` : `Seu cadastro de ${who} não foi aprovado${cand.rejected_reason ? `: ${cand.rejected_reason}` : ''}. Fale com a gente pelo contato do site.`);
+    }
     dummyHash ||= await sec.hashPassword(sec.randomToken());
     await sec.verifyPassword(password, dummyHash); // tempo semelhante ao de usuario existente
     return fail('usuario_inexistente');

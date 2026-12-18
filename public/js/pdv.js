@@ -92,7 +92,7 @@ route('/loja/pdv', async (rq) => {
       <div class="pos-clock" id="clock"></div>
       <div class="row">${cash && !cash.open && writable() ? html`<button class="btn green" id="open">🔓 Abrir caixa</button>` : ''}
         ${cash?.open ? html`<button class="btn ghost sm" id="sup">＋ Suprimento</button><button class="btn ghost sm" id="san">－ Sangria</button><button class="btn danger sm" id="close">Fechar caixa</button>` : ''}
-        <button class="iconbtn" id="snd" title="Som do leitor">${pdvSound ? '🔊' : '🔇'}</button></div>
+        <button class="iconbtn" id="snd" title="Som do leitor">${pdvSound ? '🔊' : '🔇'}</button><button class="btn ghost sm pos-maxbtn" id="pmax" title="Ampliar a tela (F10)">⛶ <span>Tela cheia</span></button></div>
     </div>
     <div class="pos">
       <section class="pos-left">
@@ -254,9 +254,27 @@ route('/loja/pdv', async (rq) => {
   $('#mpay').onclick = () => $('.pos-right').scrollIntoView({ behavior: 'smooth' });
   $('#snd').onclick = (e) => { pdvSound = !pdvSound; localStorage.setItem('arca_pdv_sound', pdvSound ? '1' : '0'); e.currentTarget.textContent = pdvSound ? '🔊' : '🔇'; };
   $$('[data-drop]').forEach((b) => b.onclick = () => { PDV.save(PDV.queue().filter((x) => x.payload.client_uuid !== b.dataset.drop)); renderRoute(); });
+  // ---------- tela cheia (esconde menu e barra; usa a tela inteira do navegador quando permitido) ----------
+  const setMax = async (on) => {
+    document.body.classList.toggle('pdv-max', on);
+    try { localStorage.setItem('arca_pdv_max', on ? '1' : '0'); } catch {}
+    const b = $('#pmax'); if (b) mount(b, on ? html`🗗 <span>Sair da tela cheia</span>` : html`⛶ <span>Tela cheia</span>`);
+    try {
+      if (on && !document.fullscreenElement && document.documentElement.requestFullscreen) await document.documentElement.requestFullscreen({ navigationUI: 'hide' });
+      if (!on && document.fullscreenElement) await document.exitFullscreen();
+    } catch { /* navegador sem suporte: fica so o modo ampliado */ }
+    setTimeout(() => scan?.focus(), 50);
+  };
+  $('#pmax').onclick = () => setMax(!document.body.classList.contains('pdv-max'));
+  document.onfullscreenchange = () => { if (!document.fullscreenElement && document.body.classList.contains('pdv-max') && location.hash.startsWith('#/loja/pdv')) { document.body.classList.remove('pdv-max'); const b = $('#pmax'); if (b) mount(b, html`⛶ <span>Tela cheia</span>`); try { localStorage.setItem('arca_pdv_max', '0'); } catch {} } };
+  const leaveMax = () => { if (!location.hash.startsWith('#/loja/pdv')) { document.body.classList.remove('pdv-max'); if (document.fullscreenElement) document.exitFullscreen().catch(() => {}); window.removeEventListener('hashchange', leaveMax); } };
+  window.addEventListener('hashchange', leaveMax);
+  if (localStorage.getItem('arca_pdv_max') === '1') { document.body.classList.add('pdv-max'); mount($('#pmax'), html`🗗 <span>Sair da tela cheia</span>`); }
+
   document.onkeydown = (e) => {
     if (currentRoute().path !== '/loja/pdv' || $('.modal-bg')) return;
     if (e.key === 'F2' && !quoteMode) { e.preventDefault(); finish(); }
+    if (e.key === 'F10') { e.preventDefault(); setMax(!document.body.classList.contains('pdv-max')); }
     if (e.key === 'F4') { e.preventDefault(); askDiscount(); }
     if (e.key === 'F8') { e.preventDefault(); $('#clear').click(); }
     if (e.key === 'F6') { e.preventDefault(); addFree(); }

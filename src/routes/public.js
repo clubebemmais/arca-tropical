@@ -113,14 +113,18 @@ router.post('/demo', demoLimiter, async (req, res) => {
 router.post('/reseller-apply', signupLimiter, async (req, res) => {
   const d = parse(z.object({
     full_name: z.string().trim().min(3).max(120), document: z.string().trim().min(11).max(20), email: z.string().email(), whatsapp: z.string().trim().min(10).max(30),
-    city: z.string().trim().min(2).max(80), notes: z.string().max(1000).optional(), page: z.string().max(200).optional(),
+    city: z.string().trim().min(2).max(80), notes: z.string().max(1000).optional(), page: z.string().max(200).optional(), password: z.string().min(1).max(200),
+    experience: z.string().max(60).optional(), contacts: z.string().max(40).optional(),
     accept_terms: z.literal(true, { message: 'É necessário aceitar os termos e a política de privacidade' }),
   }), req.body);
   const doc = d.document.replace(/\D/g, '');
   if (![11, 14].includes(doc.length)) throw new HttpError(400, 'Informe um CPF (11 dígitos) ou CNPJ (14 dígitos)');
+  const pwErr = sec.validatePasswordStrength(d.password); if (pwErr) throw new HttpError(400, `Senha fraca: ${pwErr}`);
+  if ((await db.query('SELECT 1 FROM users WHERE email=$1', [d.email.toLowerCase()])).rows.length) throw new HttpError(409, 'Este e-mail já tem acesso ao ARCA. Use outro e-mail ou fale com a gente.');
   const code = 'R' + sec.randomToken(6).replace(/[^A-Za-z0-9]/g, '').toUpperCase().slice(0, 6);
-  await db.query(`INSERT INTO resellers (full_name, document, whatsapp, email, code, status, city, application_notes) VALUES ($1,$2,$3,$4,$5,'pending',$6,$7)`,
-    [d.full_name, doc, d.whatsapp, d.email.toLowerCase(), code, d.city, d.notes || null])
+  const notes = [d.experience && `Experiência com vendas: ${d.experience}`, d.contacts && `Lojistas que conhece: ${d.contacts}`, d.notes].filter(Boolean).join('\n') || null;
+  await db.query(`INSERT INTO resellers (full_name, document, whatsapp, email, code, status, city, application_notes, pending_password_hash) VALUES ($1,$2,$3,$4,$5,'pending',$6,$7,$8)`,
+    [d.full_name, doc, d.whatsapp, d.email.toLowerCase(), code, d.city, notes, await sec.hashPassword(d.password)])
     .catch((e) => { if (e.code === '23505') throw new HttpError(409, 'Já existe um cadastro com este CPF/CNPJ ou e-mail. Fale com a gente pelo contato.'); throw e; });
   await saveLead({ name: d.full_name, email: d.email, phone: d.whatsapp, message: `Candidatura de revendedor (${d.city}). ${d.notes || ''}`.trim(), page: d.page }, 'reseller');
   await db.query("INSERT INTO audit_logs (action, entity, data, ip) VALUES ('consent.terms_accepted','resellers',$1,$2)", [JSON.stringify({ email: d.email, at: new Date().toISOString() }), req.ip]);
@@ -132,13 +136,16 @@ router.post('/accountant-apply', signupLimiter, async (req, res) => {
   const d = parse(z.object({
     full_name: z.string().trim().min(3).max(120), firm_name: z.string().trim().max(160).optional(), crc: z.string().trim().min(3).max(30), document: z.string().trim().min(11).max(20),
     email: z.string().email(), whatsapp: z.string().trim().min(10).max(30), city: z.string().trim().min(2).max(80), clients: z.string().max(40).optional(), notes: z.string().max(1000).optional(), page: z.string().max(200).optional(),
+    password: z.string().min(1).max(200),
     accept_terms: z.literal(true, { message: 'É necessário aceitar os termos e a política de privacidade' }),
   }), req.body);
   const doc = d.document.replace(/\D/g, '');
   if (![11, 14].includes(doc.length)) throw new HttpError(400, 'Informe um CPF (11 dígitos) ou CNPJ (14 dígitos)');
+  const pwErr = sec.validatePasswordStrength(d.password); if (pwErr) throw new HttpError(400, `Senha fraca: ${pwErr}`);
+  if ((await db.query('SELECT 1 FROM users WHERE email=$1', [d.email.toLowerCase()])).rows.length) throw new HttpError(409, 'Este e-mail já tem acesso ao ARCA. Use outro e-mail ou fale com a gente.');
   const code = 'C' + sec.randomToken(6).replace(/[^A-Za-z0-9]/g, '').toUpperCase().slice(0, 6);
-  await db.query(`INSERT INTO resellers (full_name, firm_name, crc, document, whatsapp, email, code, status, city, application_notes, kind) VALUES ($1,$2,$3,$4,$5,$6,$7,'pending',$8,$9,'accountant')`,
-    [d.full_name, d.firm_name || null, d.crc, doc, d.whatsapp, d.email.toLowerCase(), code, d.city, [d.clients && `Clientes atendidos: ${d.clients}`, d.notes].filter(Boolean).join('\n') || null])
+  await db.query(`INSERT INTO resellers (full_name, firm_name, crc, document, whatsapp, email, code, status, city, application_notes, kind, pending_password_hash) VALUES ($1,$2,$3,$4,$5,$6,$7,'pending',$8,$9,'accountant',$10)`,
+    [d.full_name, d.firm_name || null, d.crc, doc, d.whatsapp, d.email.toLowerCase(), code, d.city, [d.clients && `Clientes atendidos: ${d.clients}`, d.notes].filter(Boolean).join('\n') || null, await sec.hashPassword(d.password)])
     .catch((e) => { if (e.code === '23505') throw new HttpError(409, 'Já existe um cadastro com este CPF/CNPJ ou e-mail. Fale com a gente pelo contato.'); throw e; });
   await saveLead({ name: d.full_name, email: d.email, phone: d.whatsapp, company: d.firm_name, message: `Cadastro de contador parceiro (CRC ${d.crc}, ${d.city}). ${d.notes || ''}`.trim(), page: d.page }, 'reseller');
   await db.query("INSERT INTO audit_logs (action, entity, data, ip) VALUES ('consent.terms_accepted','resellers',$1,$2)", [JSON.stringify({ email: d.email, kind: 'accountant', at: new Date().toISOString() }), req.ip]);

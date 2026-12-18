@@ -71,7 +71,7 @@ async function attachLoanInstallments(c, { companyId = null, refDate = today(), 
       ORDER BY abs(due_date - $2::date), id LIMIT 1 FOR UPDATE`, [it.company_id, it.due_date])).rows[0];
     if (inv) {
       await c.query(`UPDATE subscription_payments SET commission_base=COALESCE(commission_base, CASE WHEN kind='loan' THEN 0 ELSE amount END), amount=amount+$2,
-        checkout_url=NULL, mp_preference_id=NULL WHERE id=$1`, [inv.id, it.amount]);
+        checkout_url=NULL, mp_preference_id=NULL, pix_qr=NULL, pix_qr_base64=NULL, pix_expires_at=NULL WHERE id=$1`, [inv.id, it.amount]);
     } else {
       const sub = (await c.query('SELECT id, payment_method FROM subscriptions WHERE company_id=$1 ORDER BY id DESC LIMIT 1', [it.company_id])).rows[0];
       if (!sub) continue;
@@ -83,6 +83,30 @@ async function attachLoanInstallments(c, { companyId = null, refDate = today(), 
     n++;
   }
   return n;
+}
+
+/**
+ * Antecipar parcelas do credito: as proximas N parcelas ainda nao lancadas em fatura vao para uma
+ * fatura nova com vencimento hoje. As que ja estao em fatura sao pagas pela propria fatura.
+ */
+async function anticipateLoanInstallments({ req, companyId, requestId, count }) {
+  return db.tx(async (c) => {
+    const insts = (await c.query(`SELECT * FROM credit_installments WHERE request_id=$1 AND company_id=$2 AND status='scheduled' ORDER BY number FOR UPDATE`, [requestId, companyId])).rows;
+    if (!insts.length) throw new HttpError(400, 'Não há parcelas futuras para antecipar. As parcelas que já estão em fatura são pagas pela própria fatura.');
+    const pick = insts.slice(0, count);
+    const sub = (await c.query('SELECT id, payment_method FROM subscriptions WHERE company_id=$1 ORDER BY id DESC LIMIT 1', [companyId])).rows[0];
+    if (!sub) throw new HttpError(400, 'Assinatura não encontrada');
+    const total = round2(pick.reduce((t, i) => t + Number(i.amount), 0));
+    const t = today();
+    const inv = (await c.query(`INSERT INTO subscription_payments (subscription_id, company_id, amount, due_date, method, kind, commission_base) VALUES ($1,$2,$3,$4,$5,'loan',0) RETURNING *`,
+      [sub.id, companyId, total, t, sub.payment_method])).rows[0];
+    for (const i of pick) {
+      await addItem(c, inv.id, companyId, 'loan', `Crédito para o negócio nº ${requestId} – parcela ${i.number}/${i.total} (antecipada, vencia em ${String(i.due_date).split('-').reverse().join('/')})`, i.amount, i.id);
+      await c.query("UPDATE credit_installments SET status='billed', payment_id=$2, anticipated=true, original_due_date=due_date WHERE id=$1", [i.id, inv.id]);
+    }
+    await audit({ client: c, req, companyId, action: 'credit.anticipated', entity: 'credit_requests', entityId: requestId, data: { installments: pick.map((i) => i.number), total, invoice: inv.id } });
+    return { invoice_id: inv.id, total, installments: pick.map((i) => i.number), remaining: insts.length - pick.length };
+  });
 }
 
 /** Marca como pagas as parcelas de credito da fatura e encerra o contrato quando tudo foi quitado. */
@@ -104,7 +128,27 @@ async function settleLoanInstallments(c, paymentId, req) {
 
 async function invoiceSettings(c = db) {
   const v = (await c.query("SELECT value FROM system_settings WHERE key='invoice'")).rows[0]?.value || {};
-  return { split_enabled: true, split_max: 3, split_fee_pct: 0, split_min_part: 30, ...v };
+  return { split_enabled: true, split_max: 6, split_fee_pct: 0, split_min_part: 50, split_interest_month: 2, ...v };
+}
+
+/**
+ * Parcelas iguais com juros ao mes (tabela Price com a 1a parcela na data do parcelamento, sem juros nela).
+ * Retorna cada parte com principal, juros e taxa separados para mostrar na fatura.
+ */
+function splitPlan(amount, n, ratePct, fee = 0) {
+  const i = ratePct / 100;
+  const pmt = i > 0 ? amount * i / ((1 - Math.pow(1 + i, -n)) * (1 + i)) : amount / n;
+  const each = Math.round(pmt * 100) / 100;
+  const parts = []; let balance = amount, accP = 0;
+  for (let k = 1; k <= n; k++) {
+    const interest = k === 1 ? 0 : round2(balance * i);
+    let principal = k === n ? round2(amount - accP) : round2(each - interest);
+    const value = k === n ? round2(principal + interest) : each;
+    accP = round2(accP + principal); balance = round2(balance - principal);
+    parts.push({ n: k, principal, interest, fee: k === 1 ? round2(fee) : 0, amount: round2(value + (k === 1 ? fee : 0)) });
+  }
+  const total = round2(parts.reduce((t, x) => t + x.amount, 0));
+  return { parts, total, interest: round2(parts.reduce((t, x) => t + x.interest, 0)), fee: round2(fee) };
 }
 
 /** Parcela uma fatura em aberto em 2 ou mais faturas mensais. A fatura original fica como "parcelada". */
@@ -120,28 +164,31 @@ async function splitInvoice({ req, paymentId, companyId, parts }) {
     if (p.kind === 'split') throw new HttpError(400, 'Esta fatura já é uma parcela de outra fatura e não pode ser parcelada de novo');
     if (['in_process', 'pending', 'authorized'].includes(p.gateway_status)) throw new HttpError(400, 'Há um pagamento desta fatura em processamento. Aguarde a compensação.');
     const fee = round2(Number(p.amount) * Number(cfg.split_fee_pct || 0) / 100);
-    const total = round2(Number(p.amount) + fee);
-    const each = Math.floor(total / parts * 100) / 100;
-    if (each < Number(cfg.split_min_part || 0)) throw new HttpError(400, `Cada parcela precisa ter pelo menos R$ ${Number(cfg.split_min_part).toFixed(2).replace('.', ',')}`);
+    const plan = splitPlan(Number(p.amount), parts, Number(cfg.split_interest_month || 0), fee);
+    const total = plan.total;
+    const each = plan.parts[0].amount;
+    if (Math.min(...plan.parts.map((x) => x.amount)) < Number(cfg.split_min_part || 0)) throw new HttpError(400, `Cada parcela precisa ter pelo menos R$ ${Number(cfg.split_min_part).toFixed(2).replace('.', ',')}`);
     const base = p.commission_base != null ? Number(p.commission_base) : Number(p.amount);
     const t = today();
     const first = p.due_date > t ? p.due_date : t;
     const created = [];
     let acc = 0, accBase = 0;
     for (let i = 1; i <= parts; i++) {
-      const amt = i === parts ? round2(total - acc) : each;
+      const pt = plan.parts[i - 1];
+      const amt = pt.amount;
       const cb = i === parts ? round2(base - accBase) : round2(base / parts);
       acc = round2(acc + amt); accBase = round2(accBase + cb);
       const due = i === 1 ? first : addMonths(first, i - 1);
       const np = (await c.query(`INSERT INTO subscription_payments (subscription_id, company_id, amount, due_date, method, is_first, kind, parent_id, installment_no, installment_count, commission_base)
         VALUES ($1,$2,$3,$4,$5,$6,'split',$7,$8,$9,$10) RETURNING *`, [p.subscription_id, p.company_id, amt, due, p.method, p.is_first, p.id, i, parts, cb])).rows[0];
-      await addItem(c, np.id, p.company_id, 'split_part', `Parcela ${i}/${parts} da fatura nº ${p.id} (vencimento original ${p.due_date.split('-').reverse().join('/')})`, round2(amt - (i === 1 ? fee : 0)));
-      if (i === 1 && fee > 0) await addItem(c, np.id, p.company_id, 'split_fee', `Taxa de parcelamento (${cfg.split_fee_pct}%)`, fee);
+      await addItem(c, np.id, p.company_id, 'split_part', `Parcela ${i}/${parts} da fatura nº ${p.id} (vencimento original ${p.due_date.split('-').reverse().join('/')})`, pt.principal);
+      if (pt.interest > 0) await addItem(c, np.id, p.company_id, 'split_interest', `Juros do parcelamento (${String(cfg.split_interest_month).replace('.', ',')}% ao mês)`, pt.interest);
+      if (pt.fee > 0) await addItem(c, np.id, p.company_id, 'split_fee', `Taxa de parcelamento (${cfg.split_fee_pct}%)`, pt.fee);
       created.push(np);
     }
-    await c.query("UPDATE subscription_payments SET status='split', checkout_url=NULL, mp_preference_id=NULL WHERE id=$1", [p.id]);
+    await c.query("UPDATE subscription_payments SET status='split', checkout_url=NULL, mp_preference_id=NULL, pix_qr=NULL, pix_qr_base64=NULL, pix_expires_at=NULL WHERE id=$1", [p.id]);
     await audit({ client: c, req, companyId, action: 'invoice.split', entity: 'subscription_payments', entityId: p.id, data: { parts, fee, total } });
-    return { original: { ...p, status: 'split' }, parts: created, fee, total };
+    return { original: { ...p, status: 'split' }, parts: created, fee, total, interest: plan.interest, rate_month: Number(cfg.split_interest_month || 0) };
   });
 }
 
@@ -427,4 +474,4 @@ async function runDailyJob(refDate = today()) {
   return summary;
 }
 
-module.exports = { createCompany, confirmPayment, reversePayment, runDailyJob, addMonths, addDays, today, CYCLE_MONTHS, addItem, ensureRenewalInvoice, attachLoanInstallments, splitInvoice, invoiceSettings };
+module.exports = { createCompany, confirmPayment, reversePayment, runDailyJob, addMonths, addDays, today, CYCLE_MONTHS, addItem, ensureRenewalInvoice, attachLoanInstallments, splitInvoice, splitPlan, invoiceSettings, anticipateLoanInstallments };

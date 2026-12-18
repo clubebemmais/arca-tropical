@@ -17,7 +17,7 @@ const {
 const router = express.Router();
 router.use(requireAuth(), companyContext);
 // Loja de demonstracao: bloqueia o que envia mensagens ou conecta servicos externos
-const DEMO_BLOCKED = [/^\/staff/, /^\/settings\/mercadopago/, /^\/settings\/alerts/, /^\/apps\//, /^\/support\//, /^\/subscription\//, /^\/fiscal/, /^\/pix\//, /^\/credit\//, /^\/accounting\//];
+const DEMO_BLOCKED = [/^\/staff/, /^\/settings\/mercadopago/, /^\/settings\/alerts/, /^\/apps\//, /^\/support\//, /^\/subscription\//, /^\/fiscal/, /^\/pix\//, /^\/credit\//, /^\/accounting\//, /^\/suggestions/];
 router.use((req, res, next) => {
   if (req.company.is_demo && req.method !== 'GET' && DEMO_BLOCKED.some((r) => r.test(req.path)))
     throw new HttpError(403, 'Indisponível na demonstração. Crie sua conta grátis para usar este recurso.', { code: 'DEMO_LIMIT' });
@@ -26,7 +26,7 @@ router.use((req, res, next) => {
 });
 // Toda escrita exige assinatura apta (leitura e exportacao sempre liberadas)
 // o registro de ponto do funcionario continua funcionando mesmo com a assinatura em modo somente leitura
-router.use((req, res, next) => (req.method === 'GET' || req.path.startsWith('/subscription/') || req.path === '/me/clock' || req.path.startsWith('/accounting/') ? next() : requireWritable(req, res, next)));
+router.use((req, res, next) => (req.method === 'GET' || req.path.startsWith('/subscription/') || req.path === '/me/clock' || req.path.startsWith('/accounting/') || req.path.startsWith('/suggestions') || req.path.startsWith('/training/') ? next() : requireWritable(req, res, next)));
 
 const cid = (req) => req.company.id;
 const opt = z.string().trim().max(1000).optional().nullable();
@@ -1079,7 +1079,7 @@ router.get('/subscription', async (req, res) => {
   const usage = (await db.query(`SELECT (SELECT count(*) FROM users WHERE company_id=$1 AND status IN ('active','suspended','blocked')) AS users,
     (SELECT count(*) FROM branches WHERE company_id=$1 AND active) AS branches`, [cid(req)])).rows[0];
   res.json({ subscription: sub, payments, usage, writable: req.company.writable, gateway_enabled: require('../services/mercadopago').enabled(),
-    split: { enabled: !!inv.split_enabled, max: Number(inv.split_max), fee_pct: Number(inv.split_fee_pct || 0), min_part: Number(inv.split_min_part || 0) } });
+    split: { enabled: !!inv.split_enabled, max: Number(inv.split_max), fee_pct: Number(inv.split_fee_pct || 0), min_part: Number(inv.split_min_part || 0), interest_month: Number(inv.split_interest_month || 0) } });
 });
 // Parcelar uma fatura em aberto
 router.post('/subscription/payments/:id/split', async (req, res) => {
@@ -1088,6 +1088,15 @@ router.post('/subscription/payments/:id/split', async (req, res) => {
   res.json(await require('../services/billing').splitInvoice({ req, paymentId: Number(req.params.id), companyId: cid(req), parts }));
 });
 // Pagar cobranca da assinatura (Pix, boleto ou cartao) - disponivel inclusive com acesso suspenso
+router.post('/subscription/payments/:id/pix', async (req, res) => {
+  if (!['owner', 'finance', 'manager'].includes(req.user.role)) throw new HttpError(403, 'Sem permissão para pagar a fatura');
+  const r = await require('../services/mercadopago').pixFor(Number(req.params.id), { companyId: cid(req) });
+  await audit({ req, action: 'subscription.pix_created', entity: 'subscription_payments', entityId: req.params.id });
+  res.json(r);
+});
+router.get('/subscription/payments/:id/status', async (req, res) => {
+  res.json(await require('../services/mercadopago').statusFor(Number(req.params.id), { companyId: cid(req) }));
+});
 router.post('/subscription/payments/:id/checkout', async (req, res) => {
   if (req.user.role !== 'owner') throw new HttpError(403, 'Somente o proprietário pode pagar a assinatura');
   const r = await require('../services/mercadopago').checkoutFor(Number(req.params.id), { companyId: cid(req) });
@@ -1109,8 +1118,12 @@ router.get('/export', async (req, res) => {
 require('./store-growth')(router, { cid, authorize, authzSchema, balanceMove, defaultBranch });
 require('./store-support')(router, { cid });
 require('./credit').storeRoutes(router, { cid });
+require('./credit').storeDocRoutes(router, { cid });
 require('./products').storeRoutes(router, { cid });
 require('./hr').storeRoutes(router, { cid });
 require('./store-accounting')(router, { cid });
+require('./store-bills')(router, { cid });
+require('./store-nfe')(router, { cid, stockMove, actor, defaultBranch });
+require('./store-community').storeRoutes(router, { cid });
 
 module.exports = router;

@@ -638,7 +638,7 @@ router.get('/settings', async (_req, res) => {
 router.put('/settings/:key', async (req, res) => {
   if (!['subscription', 'backup_retention', 'site', 'credit', 'invoice'].includes(req.params.key)) throw new HttpError(400, 'Chave não editável');
   const value = req.params.key === 'invoice'
-    ? parse(z.object({ split_enabled: z.boolean(), split_max: z.coerce.number().int().min(2).max(12), split_fee_pct: z.coerce.number().min(0).max(20), split_min_part: z.coerce.number().min(0).max(100000) }), req.body)
+    ? parse(z.object({ split_enabled: z.boolean(), split_max: z.coerce.number().int().min(2).max(12), split_fee_pct: z.coerce.number().min(0).max(20), split_min_part: z.coerce.number().min(0).max(100000), split_interest_month: z.coerce.number().min(0).max(15).default(0) }), req.body)
     : req.params.key === 'credit'
     ? parse(z.object({ enabled: z.boolean(), partner_name: z.string().trim().max(120).optional(), partner_info: z.string().trim().max(1000).optional(),
       min_amount: z.coerce.number().positive(), max_amount: z.coerce.number().positive(), terms: z.array(z.coerce.number().int().min(1).max(120)).min(1).max(12) })
@@ -694,5 +694,6 @@ router.post('/backups/:id/restore-company', async (req, res) => {
 
 require('./master-growth')(router);
 require('./credit').masterRoutes(router);
+require('./store-community').masterRoutes(router);
 
 module.exports = router;
