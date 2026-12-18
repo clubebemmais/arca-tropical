@@ -8,7 +8,7 @@ const { requireAuth, requireRole } = require('../middleware/auth');
 const billing = require('../services/billing');
 
 const router = express.Router();
-router.use(requireAuth(), requireRole('reseller'));
+router.use(requireAuth(), requireRole('reseller', 'accountant')); // contador parceiro usa indicacoes, comissoes e saques
 router.use(async (req, _res, next) => {
   const r = (await db.query('SELECT * FROM resellers WHERE id=$1', [req.user.reseller_id])).rows[0];
   if (!r || r.status !== 'active') throw new HttpError(403, 'Revendedor suspenso');

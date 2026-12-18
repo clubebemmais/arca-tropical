@@ -51,6 +51,7 @@ function createApp() {
   app.use('/api/master', require('./routes/master'));
   app.use('/api/store', require('./routes/store'));
   app.use('/api/reseller', require('./routes/reseller'));
+  app.use('/api/accountant', require('./routes/accountant'));
   app.use('/api', (_req, _res, next) => next(new HttpError(404, 'Rota não encontrada')));
 
   require('./routes/site')(app); // paginas indexaveis, sitemap, robots e metatags da pagina inicial

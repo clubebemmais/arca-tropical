@@ -204,13 +204,14 @@ module.exports = function register(router) {
       if (!r) throw new HttpError(400, 'Candidatura não encontrada ou já analisada');
       if ((await c.query('SELECT 1 FROM users WHERE email=$1', [r.email])).rows.length) throw new HttpError(409, 'Já existe um usuário com este e-mail');
       await c.query("UPDATE resellers SET status='active' WHERE id=$1", [r.id]);
-      await c.query(`INSERT INTO users (reseller_id, role, name, email, password_hash, must_change_password) VALUES ($1,'reseller',$2,$3,$4,true)`, [r.id, r.full_name, r.email, await sec.hashPassword(temp)]);
+      await c.query(`INSERT INTO users (reseller_id, role, name, email, password_hash, must_change_password) VALUES ($1,$5,$2,$3,$4,true)`, [r.id, r.full_name, r.email, await sec.hashPassword(temp), r.kind === 'accountant' ? 'accountant' : 'reseller']);
       await c.query("UPDATE leads SET status='won', updated_at=now() WHERE source='reseller' AND lower(email)=lower($1)", [r.email]);
       await audit({ client: c, req, action: 'reseller.approved', entity: 'resellers', entityId: r.id });
       return r;
     });
     const url = (process.env.APP_URL || 'https://arcasistemas.online').replace(/\/$/, '');
-    await sendMail({ to: r.email, subject: 'Sua candidatura de revendedor foi aprovada', text: `Olá, ${r.full_name}!\n\nSeu cadastro de revendedor ARCA TROPICAL foi aprovado.\nCódigo de indicação: ${r.code}\nAcesse: ${url}/#/login\nE-mail: ${r.email}\nSenha temporária: ${temp}\n\nNo primeiro acesso você vai definir uma nova senha.` });
+    const who = r.kind === 'accountant' ? 'contador parceiro' : 'revendedor';
+    await sendMail({ to: r.email, subject: `Sua candidatura de ${who} foi aprovada`, text: `Olá, ${r.full_name}!\n\nSeu cadastro de ${who} ARCA TROPICAL foi aprovado.\nCódigo de indicação: ${r.code}\nAcesse: ${url}/#/login\nE-mail: ${r.email}\nSenha temporária: ${temp}\n\nNo primeiro acesso você vai definir uma nova senha.` });
     res.json({ ok: true, code: r.code, temporary_password: temp });
   });
   router.post('/resellers/:id/reject', async (req, res) => {

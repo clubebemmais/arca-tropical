@@ -1,6 +1,7 @@
 /* Painel do Revendedor */
 'use strict';
 const R = { roles: ['reseller'], auth: true };
+const RA = { roles: ['reseller', 'accountant'], auth: true }; // contador parceiro tambem indica lojas e recebe comissao
 
 route('/revenda', async () => {
   const page = layout('Dashboard do revendedor');
@@ -68,7 +69,7 @@ route('/revenda/indicacoes', async () => {
       ${p.trial_days ? html`<p>Teste grátis de ${p.trial_days} dias.</p>` : ''}<p>Contratar: ${p.signup_link}</p><div class="qr">${qrSvg(p.signup_link, 3)}</div>
       <p class="muted">Consultor: ${[p.reseller.name, p.reseller.phone, p.reseller.email].filter(Boolean).join(' · ')}</p><button class="btn ghost" data-print>Imprimir / salvar PDF</button></div>`);
   });
-}, R);
+}, RA);
 
 route('/revenda/assinaturas', async () => {
   const page = layout('Assinaturas dos clientes');
@@ -83,7 +84,7 @@ route('/revenda/comissoes', async () => {
   const rows = await GET('/reseller/commissions');
   const box = document.createElement('div'); box.className = 'card'; page.appendChild(box);
   dataTable(box, { rows, columns: [{ key: 'created_at', label: 'Data', fmt: fmt.date }, { key: 'company', label: 'Cliente' }, { key: 'kind', label: 'Tipo', fmt: (v) => KIND[v] }, { key: 'base_amount', label: 'Base', num: true, fmt: fmt.money }, { key: 'pct', label: '%', num: true, fmt: fmt.pct }, { key: 'amount', label: 'Comissão', num: true, fmt: fmt.money }, { key: 'status', label: 'Status', fmt: badge }, { key: 'release_at', label: 'Liberação', fmt: fmt.date }] });
-}, R);
+}, RA);
 
 route('/revenda/saques', async () => {
   const page = layout('Saques');
@@ -92,7 +93,7 @@ route('/revenda/saques', async () => {
     <div class="card"><div class="row space"><p class="muted" style="margin:0">O saque solicita todo o saldo disponível e é pago após aprovação do administrador.</p><button class="btn green" id="req">Solicitar saque</button></div></div><div class="card" id="t"></div>`);
   dataTable($('#t'), { rows, search: false, columns: [{ key: 'requested_at', label: 'Solicitado', fmt: fmt.dt }, { key: 'amount', label: 'Valor', num: true, fmt: fmt.money }, { key: 'status', label: 'Status', fmt: badge }, { key: 'decided_at', label: 'Decisão', fmt: fmt.dt }, { key: 'notes', label: 'Observação' }] });
   $('#req').onclick = () => guard(async () => { if (await confirmBox(`Solicitar saque de ${fmt.money(d.commissions.available)}?`, { danger: false })) { await POST('/reseller/withdrawals'); toast('Saque solicitado', 'ok'); renderRoute(); } });
-}, R);
+}, RA);
 
 route('/revenda/materiais', async () => {
   const page = layout('Materiais de divulgação');

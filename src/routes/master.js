@@ -146,6 +146,7 @@ router.post('/companies', async (req, res) => {
 
 router.put('/companies/:id', async (req, res) => {
   const d = parse(companySchema.partial().extend({ reseller_id: z.coerce.number().int().nullable().optional() }), req.body);
+  delete d.kind;
   const keys = Object.keys(d);
   if (!keys.length) throw new HttpError(400, 'Nada para atualizar');
   const sets = keys.map((k, i) => `${k} = $${i + 2}`).join(', ');
@@ -478,6 +479,7 @@ const resellerSchema = z.object({
   full_name: z.string().min(2), document: z.string().min(11), phone: opt, whatsapp: opt, email: z.string().email(),
   address: opt, pix_key: opt, bank_info: opt, parent_reseller_id: z.coerce.number().int().optional().nullable(),
   white_label: z.boolean().optional(), password: z.string().optional(),
+  kind: z.enum(['reseller', 'accountant']).optional(), crc: opt, firm_name: opt,
 });
 router.get('/resellers', async (_req, res) => {
   const { rows } = await db.query(`SELECT r.*, (SELECT count(*) FROM reseller_clients rc WHERE rc.reseller_id=r.id) AS clients,
@@ -493,17 +495,18 @@ router.post('/resellers', async (req, res) => {
     const exists = await c.query('SELECT 1 FROM users WHERE email=$1', [d.email.toLowerCase()]);
     if (exists.rows.length) throw new HttpError(409, 'E-mail já cadastrado');
     const code = 'R' + sec.randomToken(4).replace(/[^A-Za-z0-9]/g, '').toUpperCase().slice(0, 6);
-    const r = (await c.query(`INSERT INTO resellers (full_name, document, phone, whatsapp, email, address, pix_key, bank_info, code, parent_reseller_id, white_label)
-      VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11) RETURNING *`,
-    [d.full_name, d.document, d.phone, d.whatsapp, d.email.toLowerCase(), d.address, d.pix_key, d.bank_info, code, d.parent_reseller_id || null, !!d.white_label])
+    const kind = d.kind || 'reseller';
+    const r = (await c.query(`INSERT INTO resellers (full_name, document, phone, whatsapp, email, address, pix_key, bank_info, code, parent_reseller_id, white_label, kind, crc, firm_name)
+      VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14) RETURNING *`,
+    [d.full_name, d.document, d.phone, d.whatsapp, d.email.toLowerCase(), d.address, d.pix_key, d.bank_info, (kind === 'accountant' ? 'C' : 'R') + code.slice(1), d.parent_reseller_id || null, !!d.white_label && kind === 'reseller', kind, d.crc || null, d.firm_name || null])
       .catch((e) => { if (e.code === '23505') throw new HttpError(409, 'Documento ou e-mail já cadastrado'); throw e; })).rows[0];
-    await c.query(`INSERT INTO users (reseller_id, role, name, email, password_hash, must_change_password) VALUES ($1,'reseller',$2,$3,$4,true)`,
-      [r.id, d.full_name, d.email.toLowerCase(), await sec.hashPassword(temp)]);
+    await c.query(`INSERT INTO users (reseller_id, role, name, email, password_hash, must_change_password) VALUES ($1,$5,$2,$3,$4,true)`,
+      [r.id, d.full_name, d.email.toLowerCase(), await sec.hashPassword(temp), kind]);
     if (d.white_label) await c.query('INSERT INTO tenants (name, brand_name, reseller_id) VALUES ($1,$1,$2)', [d.full_name, r.id]);
     await audit({ client: c, req, action: 'reseller.created', entity: 'resellers', entityId: r.id });
     return r;
   });
-  await sendMail({ to: d.email, subject: 'Acesso de revendedor ARCA TROPICAL', text: `Seu código: ${out.code}\nSenha temporária: ${temp}` });
+  await sendMail({ to: d.email, subject: out.kind === 'accountant' ? 'Acesso ao Portal do contador ARCA TROPICAL' : 'Acesso de revendedor ARCA TROPICAL', text: `Seu código: ${out.code}\nSenha temporária: ${temp}` });
   res.status(201).json({ reseller: out, temporary_password: d.password ? undefined : temp });
 });
 router.put('/resellers/:id', async (req, res) => {

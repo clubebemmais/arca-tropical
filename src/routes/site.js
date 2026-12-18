@@ -176,7 +176,7 @@ function page({ title, desc, url, ld, body }) {
   ${body}
   <footer class="lp-foot lp-wrap"><div class="lp-logo"><img src="/img/logo.svg" alt="">${BRAND}</div>
     <div class="row">${Object.entries(SEGMENTS).map(([k, s]) => `<a href="/para/${k}">${esc(s.short[0].toUpperCase() + s.short.slice(1))}</a>`).join('')}</div>
-    <div class="row"><a href="/#/planos">Planos</a><a href="/seja-revendedor">Seja revendedor</a><a href="/#/contato">Contato</a><a href="/#/privacidade">Privacidade</a></div>
+    <div class="row"><a href="/#/planos">Planos</a><a href="/seja-revendedor">Seja revendedor</a><a href="/seja-contador">Sou contador</a><a href="/#/contato">Contato</a><a href="/#/privacidade">Privacidade</a></div>
     <span class="muted small">© ${new Date().getFullYear()} ${BRAND}</span></footer>
   <div id="toasts"></div>
   <script src="/js/site.js?v=${BUILD}" defer></script>
@@ -244,6 +244,35 @@ async function resellerPage() {
     ld: [{ '@context': 'https://schema.org', '@type': 'WebPage', name: 'Seja revendedor', url }] });
 }
 
+async function accountantPage() {
+  const rules = (await db.query('SELECT * FROM commission_rules WHERE active ORDER BY id DESC LIMIT 1').catch(() => ({ rows: [] }))).rows[0] || {};
+  const pct = (v) => (v != null && Number(v) > 0 ? `${Number(v).toLocaleString('pt-BR')}%` : null);
+  const url = `${appUrl()}/seja-contador`;
+  const body = `<header class="site-hero"><div class="lp-wrap site-hero-in"><div>
+      <span class="lp-pill"><span class="dot"></span> Para escritórios de contabilidade</span><h1>Portal do contador: os dados dos seus clientes prontos todo mês.</h1>
+      <p>Seus clientes que usam o ARCA liberam o acesso e você recebe o fechamento do mês, a folha de ponto e os documentos num só lugar. Sem correr atrás de planilha, nota e comprovante por WhatsApp.</p>
+      <div class="lp-checks"><span>✓ Gratuito para o contador</span><span>✓ Um login para todos os clientes</span><span>✓ Comissão pelas lojas que você indicar</span></div></div>
+      <form class="site-form" data-accountant><h3>Quero ser contador parceiro</h3>
+        <input name="full_name" placeholder="Nome completo" required maxlength="120"><input name="firm_name" placeholder="Escritório de contabilidade (opcional)" maxlength="160">
+        <input name="crc" placeholder="CRC (ex.: SP-123456/O-0)" required maxlength="30"><input name="document" placeholder="CPF ou CNPJ" required maxlength="20">
+        <input name="email" type="email" placeholder="E-mail" required><input name="whatsapp" placeholder="WhatsApp com DDD" required maxlength="30" inputmode="tel">
+        <input name="city" placeholder="Cidade / UF" required maxlength="80"><input name="clients" placeholder="Quantas empresas você atende? (opcional)" maxlength="40">
+        <label class="small"><input type="checkbox" name="accept" required> Li e aceito a <a href="/#/privacidade">política de privacidade</a>.</label>
+        <button class="btn green">Enviar cadastro</button><p class="small muted">Conferimos cada cadastro e respondemos por e-mail.</p></form></div></header>
+    <section class="lp-wrap lp-sec"><div class="lp-head"><span class="lp-kicker">O que você recebe</span><h2>Tudo que você pede ao cliente, organizado por competência</h2></div>
+      <div class="lp-feats">${[['📊 Fechamento do mês', 'Vendas, formas de pagamento, vendas por NCM, compras, contas pagas e recebidas e DRE gerencial, com download em Excel.'],
+        ['📁 Troca de documentos', 'Envie guias (DAS, FGTS, INSS), holerites e balanços. O cliente envia notas, extratos e comprovantes. Tudo separado por cliente e competência.'],
+        ['👥 Departamento pessoal', 'Funcionários, cargos, admissão e a folha de ponto do mês com horas extras, faltas e atrasos, pronta para a folha de pagamento.'],
+        ['✅ Pendências', 'Peça um documento ao cliente e acompanhe a resposta. O cliente recebe aviso e você vê o que já chegou.']].map(([t, d]) => `<div class="lp-feat"><h3>${esc(t)}</h3><p>${esc(d)}</p></div>`).join('')}</div></section>
+    <section class="lp-band"><div class="lp-wrap"><div class="lp-head light"><span class="lp-kicker">Parceria</span><h2>Indique o ARCA e ganhe comissão</h2></div>
+      <div class="lp-feats">${[['Seu código de indicação', 'Os clientes que se cadastram pelo seu link já ficam ligados a você, com o acesso de consulta liberado.'],
+        pct(rules.first_sale_pct) && ['Primeira fatura', `${pct(rules.first_sale_pct)} da primeira fatura de cada cliente indicado.`],
+        pct(rules.recurring_pct) && ['Comissão recorrente', `${pct(rules.recurring_pct)} de cada fatura paga do plano, enquanto o cliente continuar ativo.`],
+        ['Você no controle', 'O cliente decide o que você vê e pode retirar o acesso quando quiser. Tudo fica registrado.']].filter(Boolean).map(([t, d]) => `<div class="lp-feat"><h3>${esc(t)}</h3><p>${esc(d)}</p></div>`).join('')}</div></div></section>`;
+  return page({ title: `Contador parceiro | ${BRAND}`, desc: 'Portal do contador ARCA: fechamento do mês, folha de ponto e documentos dos seus clientes num só lugar, e comissão pelas indicações. Cadastro gratuito.', url, body,
+    ld: [{ '@context': 'https://schema.org', '@type': 'WebPage', name: 'Contador parceiro', url }] });
+}
+
 module.exports = function register(app) {
   app.get('/para/:slug', async (req, res, next) => {
     if (!SEGMENTS[req.params.slug]) return next();
@@ -251,9 +280,10 @@ module.exports = function register(app) {
   });
   app.get('/para', (_req, res) => res.redirect(301, '/para/mercadinho'));
   app.get('/seja-revendedor', async (_req, res) => res.type('html').set('Cache-Control', 'public, max-age=600').send(await resellerPage()));
+  app.get('/seja-contador', async (_req, res) => res.type('html').set('Cache-Control', 'public, max-age=600').send(await accountantPage()));
   app.get('/robots.txt', (_req, res) => res.type('text/plain').send(`User-agent: *\nAllow: /\nDisallow: /api/\n\nSitemap: ${appUrl()}/sitemap.xml\n`));
   app.get('/sitemap.xml', (_req, res) => {
-    const urls = ['/', '/seja-revendedor', ...Object.keys(SEGMENTS).map((k) => `/para/${k}`)];
+    const urls = ['/', '/seja-revendedor', '/seja-contador', ...Object.keys(SEGMENTS).map((k) => `/para/${k}`)];
     const today = require('../lib/day').localDay();
     res.type('application/xml').send(`<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n${urls.map((u) => `  <url><loc>${appUrl()}${u}</loc><lastmod>${today}</lastmod><changefreq>weekly</changefreq><priority>${u === '/' ? '1.0' : '0.8'}</priority></url>`).join('\n')}\n</urlset>\n`);
   });

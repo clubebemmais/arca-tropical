@@ -281,26 +281,28 @@ async function userSessions(u) {
 
 // ---------------- REVENDEDORES ----------------
 const resellerFields = (all, isNew) => [
+  ...(isNew ? [{ name: 'kind', label: 'Tipo de parceiro', type: 'select', empty: false, options: [['reseller', 'Revendedor'], ['accountant', 'Contador parceiro']], col: 12 }] : []),
   { name: 'full_name', label: 'Nome completo', required: true, col: 8 }, { name: 'document', label: 'CPF/CNPJ', required: true, col: 4 },
   { name: 'email', label: 'E-mail (login)', type: 'email', required: true, col: 6 }, { name: 'phone', label: 'Telefone', col: 3 }, { name: 'whatsapp', label: 'WhatsApp', col: 3 },
   { name: 'address', label: 'Endereço' }, { name: 'pix_key', label: 'Chave Pix', col: 6 }, { name: 'bank_info', label: 'Dados bancários', col: 6 },
   { name: 'parent_reseller_id', label: 'Indicado por (revendedor)', type: 'select', options: opts(all, 'id', 'full_name'), empty: 'Nenhum', col: 6 },
-  { name: 'white_label', label: 'Autorizar White Label', type: 'checkbox', col: 6 },
+  { name: 'white_label', label: 'Autorizar White Label (só revendedor)', type: 'checkbox', col: 6 },
+  { name: 'firm_name', label: 'Escritório (contador)', col: 6 }, { name: 'crc', label: 'CRC (contador)', col: 6 },
   ...(isNew ? [{ name: 'password', label: 'Senha (vazio = temporária)', type: 'password', col: 6, autocomplete: 'new-password' }] : []),
 ];
 route('/master/revendedores', async () => {
-  const page = layout('Revendedores');
+  const page = layout('Revendedores e contadores');
   const rows = (await GET('/master/resellers')).sort((a, b) => (a.status === 'pending' ? -1 : 0) - (b.status === 'pending' ? -1 : 0));
   const pend = rows.filter((r) => r.status === 'pending').length;
-  if (pend) { const bn = document.createElement('div'); bn.className = 'banner warn'; mount(bn, html`<b>${pend} candidatura(s)</b> de revendedor recebida(s) pelo site aguardando análise.`); page.appendChild(bn); }
+  if (pend) { const bn = document.createElement('div'); bn.className = 'banner warn'; mount(bn, html`<b>${pend} candidatura(s)</b> de revendedor ou contador recebida(s) pelo site aguardando análise.`); page.appendChild(bn); }
   const box = document.createElement('div'); box.className = 'card'; page.appendChild(box);
   dataTable(box, {
-    rows, toolbar: html`<a class="btn ghost" href="/seja-revendedor" target="_blank">Ver página de candidatura</a><button class="btn green" id="new">${icon('plus')} Novo revendedor</button>`,
-    columns: [{ key: 'full_name', label: 'Nome' }, { key: 'code', label: 'Código' }, { key: 'email', label: 'E-mail' }, { key: 'clients', label: 'Clientes', num: true },
+    rows, toolbar: html`<a class="btn ghost" href="/seja-revendedor" target="_blank">Página de revendedor</a><a class="btn ghost" href="/seja-contador" target="_blank">Página de contador</a><button class="btn green" id="new">${icon('plus')} Novo parceiro</button>`,
+    columns: [{ key: 'full_name', label: 'Nome', fmt: (v, r) => html`<b>${v}</b>${r.firm_name ? html`<div class="small muted">${r.firm_name}</div>` : ''}` }, { key: 'kind', label: 'Tipo', fmt: (v, r) => (v === 'accountant' ? html`<span class="badge blue">Contador</span>${r.crc ? html`<div class="small muted">CRC ${r.crc}</div>` : ''}` : 'Revendedor') }, { key: 'code', label: 'Código' }, { key: 'email', label: 'E-mail' }, { key: 'clients', label: 'Clientes', num: true },
       { key: 'commission_open', label: 'Comissão em aberto', num: true, fmt: fmt.money }, { key: 'white_label', label: 'White Label', fmt: (v) => (v ? badge('active') : '—') }, { key: 'status', label: 'Status', fmt: badge }, { key: 'created_at', label: 'Cadastro', fmt: fmt.date }],
     actions: (r) => r.status === 'pending' ? [
-      { label: 'Ver', onClick: () => modal({ title: 'Candidatura de revendedor', size: 'sm', body: html`<p><b>${r.full_name}</b><br>${r.email} · ${r.whatsapp || ''}<br>CPF/CNPJ ${r.document} · ${r.city || ''}</p><p class="small" style="white-space:pre-wrap">${r.application_notes || 'Sem observações.'}</p>` }) },
-      { label: 'Aprovar', cls: 'green', onClick: () => guard(async () => { if (!(await confirmBox(`Aprovar ${r.full_name} como revendedor? O acesso será criado e enviado por e-mail.`, { danger: false, okLabel: 'Aprovar' }))) return; const x = await POST(`/master/resellers/${r.id}/approve`); toast(`Aprovado – código ${x.code}`, 'ok'); showSecret('Senha temporária do revendedor', x.temporary_password); renderRoute(); }) },
+      { label: 'Ver', onClick: () => modal({ title: r.kind === 'accountant' ? 'Cadastro de contador parceiro' : 'Candidatura de revendedor', size: 'sm', body: html`<p><b>${r.full_name}</b>${r.firm_name ? html`<br>${r.firm_name}` : ''}${r.crc ? html`<br>CRC <b>${r.crc}</b> (confira no conselho regional antes de aprovar)` : ''}<br>${r.email} · ${r.whatsapp || ''}<br>CPF/CNPJ ${r.document} · ${r.city || ''}</p><p class="small" style="white-space:pre-wrap">${r.application_notes || 'Sem observações.'}</p>` }) },
+      { label: 'Aprovar', cls: 'green', onClick: () => guard(async () => { if (!(await confirmBox(`Aprovar ${r.full_name} como ${r.kind === 'accountant' ? 'contador parceiro' : 'revendedor'}? O acesso será criado e enviado por e-mail.`, { danger: false, okLabel: 'Aprovar' }))) return; const x = await POST(`/master/resellers/${r.id}/approve`); toast(`Aprovado – código ${x.code}`, 'ok'); showSecret('Senha temporária do parceiro', x.temporary_password); renderRoute(); }) },
       { label: 'Recusar', cls: 'danger', onClick: () => guard(async () => { if (await confirmBox(`Recusar a candidatura de ${r.full_name}?`)) { await POST(`/master/resellers/${r.id}/reject`); renderRoute(); } }) },
     ] : [
       { label: 'Editar', onClick: () => openForm({ title: 'Editar revendedor', fields: resellerFields(rows.filter((x) => x.id !== r.id), false), values: r, onSubmit: async (v) => { v.parent_reseller_id = v.parent_reseller_id ? Number(v.parent_reseller_id) : null; await PUT('/master/resellers/' + r.id, v); toast('Salvo', 'ok'); renderRoute(); } }) },
@@ -308,7 +310,7 @@ route('/master/revendedores', async () => {
       { label: r.status === 'active' ? 'Suspender' : 'Reativar', cls: r.status === 'active' ? 'danger' : 'green', onClick: () => guard(async () => { await POST(`/master/resellers/${r.id}/status`, { status: r.status === 'active' ? 'suspended' : 'active' }); renderRoute(); }) },
     ],
   });
-  $('#new').onclick = () => openForm({ title: 'Cadastro de revendedor', fields: resellerFields(rows, true), onSubmit: async (v) => {
+  $('#new').onclick = () => openForm({ title: 'Novo parceiro', values: { kind: 'reseller' }, fields: resellerFields(rows, true), onSubmit: async (v) => {
     v.parent_reseller_id = v.parent_reseller_id ? Number(v.parent_reseller_id) : null;
     const r = await POST('/master/resellers', v); toast(`Revendedor criado – código ${r.reseller.code}`, 'ok');
     if (r.temporary_password) showSecret('Senha temporária do revendedor', r.temporary_password); renderRoute();

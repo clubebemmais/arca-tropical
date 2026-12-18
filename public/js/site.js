@@ -36,12 +36,15 @@
   // ---------- Formularios de contato e revendedor ----------
   document.addEventListener('submit', async (e) => {
     const f = e.target;
-    if (!f.matches('[data-lead], [data-reseller]')) return;
+    if (!f.matches('[data-lead], [data-reseller], [data-accountant]')) return;
     e.preventDefault();
     const v = Object.fromEntries(new FormData(f).entries());
     const btn = f.querySelector('button'); if (btn) btn.disabled = true;
     try {
-      if (f.matches('[data-reseller]')) {
+      if (f.matches('[data-accountant]')) {
+        await post('/public/accountant-apply', { full_name: v.full_name, firm_name: v.firm_name || undefined, crc: v.crc, document: v.document, email: v.email, whatsapp: v.whatsapp, city: v.city, clients: v.clients || undefined, notes: v.notes || undefined, accept_terms: Boolean(v.accept), page: location.pathname });
+        f.innerHTML = '<h3>Cadastro enviado! ✅</h3><p>Vamos conferir os seus dados (inclusive o CRC) e responder no e-mail informado. Após a aprovação você recebe o acesso ao Portal do contador e o seu código de indicação.</p>';
+      } else if (f.matches('[data-reseller]')) {
         await post('/public/reseller-apply', { full_name: v.full_name, document: v.document, email: v.email, whatsapp: v.whatsapp, city: v.city, notes: v.notes || undefined, accept_terms: Boolean(v.accept), page: location.pathname });
         f.innerHTML = '<h3>Candidatura enviada! ✅</h3><p>Vamos analisar seu cadastro e responder no e-mail informado. Obrigado pelo interesse em ser revendedor.</p>';
       } else {

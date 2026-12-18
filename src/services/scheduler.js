@@ -23,6 +23,7 @@ async function tick(now = new Date()) {
       const s = await billing.runDailyJob(day);
       console.log('[agendador] rotina diária', s);
     }
+    if (!(await alreadyRan('sched_accounting', day))) console.log('[agendador] guias do contador', await require('./accounting').dailyReminders(day));
     if (!(await alreadyRan('sched_dunning', day))) console.log('[agendador] cobrança automática', await require('./dunning').run(day));
     const localHour = Number(new Intl.DateTimeFormat('en-US', { hour: 'numeric', hourCycle: 'h23', timeZone: process.env.APP_TIMEZONE || 'America/Sao_Paulo' }).format(now));
     if (localHour >= Number(process.env.STORE_ALERTS_HOUR || 7) && !(await alreadyRan('sched_store_alerts', day))) {

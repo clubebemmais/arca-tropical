@@ -117,7 +117,7 @@ route('/', async () => {
 
   <footer class="lp-foot lp-wrap"><div class="lp-logo"><img src="${logo()}" alt="">${brandName()}</div>
     <div class="row">${LP_SEG_PAGES.map(([slug, , name]) => html`<a href="/para/${slug}">${name}</a>`)}</div>
-    <div class="row"><a href="#/planos">Planos</a><a href="/seja-revendedor">Seja revendedor</a><a href="#/contato">Contato e suporte</a><a href="#/privacidade">Privacidade</a><a href="#/login">Entrar</a></div>
+    <div class="row"><a href="#/planos">Planos</a><a href="/seja-revendedor">Seja revendedor</a><a href="/seja-contador">Sou contador</a><a href="#/contato">Contato e suporte</a><a href="#/privacidade">Privacidade</a><a href="#/login">Entrar</a></div>
     <span class="muted small">© ${new Date().getFullYear()} ${brandName()}</span></footer></div>`);
   landingFx(plans);
 });

@@ -17,7 +17,7 @@ const {
 const router = express.Router();
 router.use(requireAuth(), companyContext);
 // Loja de demonstracao: bloqueia o que envia mensagens ou conecta servicos externos
-const DEMO_BLOCKED = [/^\/staff/, /^\/settings\/mercadopago/, /^\/settings\/alerts/, /^\/apps\//, /^\/support\//, /^\/subscription\//, /^\/fiscal/, /^\/pix\//, /^\/credit\//];
+const DEMO_BLOCKED = [/^\/staff/, /^\/settings\/mercadopago/, /^\/settings\/alerts/, /^\/apps\//, /^\/support\//, /^\/subscription\//, /^\/fiscal/, /^\/pix\//, /^\/credit\//, /^\/accounting\//];
 router.use((req, res, next) => {
   if (req.company.is_demo && req.method !== 'GET' && DEMO_BLOCKED.some((r) => r.test(req.path)))
     throw new HttpError(403, 'Indisponível na demonstração. Crie sua conta grátis para usar este recurso.', { code: 'DEMO_LIMIT' });
@@ -26,7 +26,7 @@ router.use((req, res, next) => {
 });
 // Toda escrita exige assinatura apta (leitura e exportacao sempre liberadas)
 // o registro de ponto do funcionario continua funcionando mesmo com a assinatura em modo somente leitura
-router.use((req, res, next) => (req.method === 'GET' || req.path.startsWith('/subscription/') || req.path === '/me/clock' ? next() : requireWritable(req, res, next)));
+router.use((req, res, next) => (req.method === 'GET' || req.path.startsWith('/subscription/') || req.path === '/me/clock' || req.path.startsWith('/accounting/') ? next() : requireWritable(req, res, next)));
 
 const cid = (req) => req.company.id;
 const opt = z.string().trim().max(1000).optional().nullable();
@@ -1111,5 +1111,6 @@ require('./store-support')(router, { cid });
 require('./credit').storeRoutes(router, { cid });
 require('./products').storeRoutes(router, { cid });
 require('./hr').storeRoutes(router, { cid });
+require('./store-accounting')(router, { cid });
 
 module.exports = router;

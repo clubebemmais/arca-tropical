@@ -46,6 +46,40 @@ async function sheetFor(companyId, user, month) {
   return { ...r, profile: { schedule: p.schedule, start_time: p.start_time, tolerance_min: p.tolerance_min, admission_date: p.admission_date, job_title: p.job_title } };
 }
 
+async function timesheetWorkbook(companyId, month) {
+    const users = (await db.query(`SELECT u.id, u.name, u.email, u.role, u.status, h.cpf, h.job_title FROM users u LEFT JOIN hr_profiles h ON h.user_id=u.id
+      WHERE u.company_id=$1 AND u.status <> 'deleted' AND COALESCE(h.clock_enabled, u.role <> 'owner') ORDER BY u.name`, [companyId])).rows;
+    const co = (await db.query('SELECT trade_name, legal_name, cnpj FROM companies WHERE id=$1', [companyId])).rows[0];
+    const wb = new ExcelJS.Workbook();
+    const sum = wb.addWorksheet('Resumo');
+    sum.addRow([`Folha de ponto ${month} - ${co.legal_name || co.trade_name}${co.cnpj ? ` - CNPJ ${co.cnpj}` : ''}`]).font = { bold: true, size: 13 };
+    sum.addRow([]);
+    const hdr = sum.addRow(['Colaborador', 'Cargo', 'Dias trabalhados', 'Horas trabalhadas', 'Horas previstas', 'Saldo do mês', 'Horas extras', 'Horas devidas', 'Faltas', 'Dias incompletos', 'Atrasos (dias)']);
+    hdr.font = { bold: true };
+    const W = ['Dom', 'Seg', 'Ter', 'Qua', 'Qui', 'Sex', 'Sáb'];
+    const ST = { ok: 'OK', extra: 'Hora extra', debt: 'Débito', absent: 'Falta', incomplete: 'Marcação incompleta', off: 'Folga semanal', note: '', working: 'Em andamento', pending: 'Aguardando', future: '' };
+    const used = new Set();
+    for (const u of users) {
+      const s = await sheetFor(companyId, u, month);
+      const t = s.totals;
+      sum.addRow([u.name, u.job_title || '', t.worked_days, ts.hm(t.worked), ts.hm(t.expected), ts.hm(t.balance), ts.hm(t.extra), ts.hm(t.debt), t.absences, t.incomplete, t.late_days]);
+      let nm = u.name.replace(/[*?:\\/[\]]/g, '').slice(0, 28) || `Colab ${u.id}`; let k = 2; while (used.has(nm)) nm = `${nm.slice(0, 25)} ${k++}`; used.add(nm);
+      const ws = wb.addWorksheet(nm);
+      ws.addRow([`${u.name}${u.job_title ? ` - ${u.job_title}` : ''}${u.cpf ? ` - CPF ${maskCpf(u.cpf)}` : ''}`]).font = { bold: true };
+      ws.addRow([`Período: ${month}`]);
+      ws.addRow([]);
+      ws.addRow(['Data', 'Dia', 'Marcações', 'Trabalhadas', 'Previstas', 'Saldo', 'Ocorrência']).font = { bold: true };
+      for (const dd of s.days.filter((x) => x.status !== 'future')) ws.addRow([dd.day.split('-').reverse().join('/'), W[dd.weekday], dd.marks.map((x) => x.hhmm + (x.source !== 'self' ? '*' : '')).join('  '), ts.hm(dd.worked), ts.hm(dd.expected), ts.hm(dd.balance), dd.note ? dd.note.label : ST[dd.status] + (dd.late ? ` (atraso ${dd.late} min)` : '')]);
+      ws.addRow([]);
+      ws.addRow(['Total', '', '', ts.hm(t.worked), ts.hm(t.expected), ts.hm(t.balance)]).font = { bold: true };
+      ws.addRow(['* marcação incluída manualmente ou por pedido aprovado']);
+      ws.addRow([]); ws.addRow(['_______________________________', '', '', '_______________________________']); ws.addRow(['Assinatura do colaborador', '', '', 'Assinatura do responsável']);
+      ws.columns.forEach((col, i) => { col.width = [12, 6, 34, 12, 12, 10, 28][i] || 12; });
+    }
+    sum.columns.forEach((col, i) => { col.width = i === 0 ? 30 : i === 1 ? 20 : 15; });
+    return wb;
+}
+
 function storeRoutes(router, { cid }) {
   const isHR = (req) => hasPermission(req.user, 'hr.manage');
   const needHR = (req) => { if (!isHR(req)) throw new HttpError(403, 'Acesso restrito ao departamento pessoal'); };
@@ -194,36 +228,7 @@ function storeRoutes(router, { cid }) {
   router.get('/hr/timesheet.xlsx', async (req, res) => {
     needHR(req);
     const month = monthRe.test(req.query.month || '') ? req.query.month : localDay().slice(0, 7);
-    const users = (await db.query(`SELECT u.id, u.name, u.email, u.role, u.status, h.cpf, h.job_title FROM users u LEFT JOIN hr_profiles h ON h.user_id=u.id
-      WHERE u.company_id=$1 AND u.status <> 'deleted' AND COALESCE(h.clock_enabled, u.role <> 'owner') ORDER BY u.name`, [cid(req)])).rows;
-    const co = (await db.query('SELECT trade_name, legal_name, cnpj FROM companies WHERE id=$1', [cid(req)])).rows[0];
-    const wb = new ExcelJS.Workbook();
-    const sum = wb.addWorksheet('Resumo');
-    sum.addRow([`Folha de ponto ${month} - ${co.legal_name || co.trade_name}${co.cnpj ? ` - CNPJ ${co.cnpj}` : ''}`]).font = { bold: true, size: 13 };
-    sum.addRow([]);
-    const hdr = sum.addRow(['Colaborador', 'Cargo', 'Dias trabalhados', 'Horas trabalhadas', 'Horas previstas', 'Saldo do mês', 'Horas extras', 'Horas devidas', 'Faltas', 'Dias incompletos', 'Atrasos (dias)']);
-    hdr.font = { bold: true };
-    const W = ['Dom', 'Seg', 'Ter', 'Qua', 'Qui', 'Sex', 'Sáb'];
-    const ST = { ok: 'OK', extra: 'Hora extra', debt: 'Débito', absent: 'Falta', incomplete: 'Marcação incompleta', off: 'Folga semanal', note: '', working: 'Em andamento', pending: 'Aguardando', future: '' };
-    const used = new Set();
-    for (const u of users) {
-      const s = await sheetFor(cid(req), u, month);
-      const t = s.totals;
-      sum.addRow([u.name, u.job_title || '', t.worked_days, ts.hm(t.worked), ts.hm(t.expected), ts.hm(t.balance), ts.hm(t.extra), ts.hm(t.debt), t.absences, t.incomplete, t.late_days]);
-      let nm = u.name.replace(/[*?:\\/[\]]/g, '').slice(0, 28) || `Colab ${u.id}`; let k = 2; while (used.has(nm)) nm = `${nm.slice(0, 25)} ${k++}`; used.add(nm);
-      const ws = wb.addWorksheet(nm);
-      ws.addRow([`${u.name}${u.job_title ? ` - ${u.job_title}` : ''}${u.cpf ? ` - CPF ${maskCpf(u.cpf)}` : ''}`]).font = { bold: true };
-      ws.addRow([`Período: ${month}`]);
-      ws.addRow([]);
-      ws.addRow(['Data', 'Dia', 'Marcações', 'Trabalhadas', 'Previstas', 'Saldo', 'Ocorrência']).font = { bold: true };
-      for (const dd of s.days.filter((x) => x.status !== 'future')) ws.addRow([dd.day.split('-').reverse().join('/'), W[dd.weekday], dd.marks.map((x) => x.hhmm + (x.source !== 'self' ? '*' : '')).join('  '), ts.hm(dd.worked), ts.hm(dd.expected), ts.hm(dd.balance), dd.note ? dd.note.label : ST[dd.status] + (dd.late ? ` (atraso ${dd.late} min)` : '')]);
-      ws.addRow([]);
-      ws.addRow(['Total', '', '', ts.hm(t.worked), ts.hm(t.expected), ts.hm(t.balance)]).font = { bold: true };
-      ws.addRow(['* marcação incluída manualmente ou por pedido aprovado']);
-      ws.addRow([]); ws.addRow(['_______________________________', '', '', '_______________________________']); ws.addRow(['Assinatura do colaborador', '', '', 'Assinatura do responsável']);
-      ws.columns.forEach((col, i) => { col.width = [12, 6, 34, 12, 12, 10, 28][i] || 12; });
-    }
-    sum.columns.forEach((col, i) => { col.width = i === 0 ? 30 : i === 1 ? 20 : 15; });
+    const wb = await timesheetWorkbook(cid(req), month);
     await audit({ req, action: 'hr.timesheet_export', entity: 'companies', entityId: cid(req), data: { month } });
     res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
     res.setHeader('Content-Disposition', `attachment; filename="folha-de-ponto-${month}.xlsx"`);
@@ -306,4 +311,4 @@ function storeRoutes(router, { cid }) {
   router.post('/hr/requests/:id/reject', decide('reject'));
 }
 
-module.exports = { storeRoutes, DEFAULT_SCHEDULE };
+module.exports = { storeRoutes, DEFAULT_SCHEDULE, sheetFor, timesheetWorkbook, maskCpf };

@@ -46,11 +46,11 @@ router.post('/signup', signupLimiter, async (req, res) => {
     ref: z.string().optional().nullable(),
     accept_terms: z.literal(true, { message: 'É necessário aceitar os termos e a política de privacidade' }),
   }), req.body);
-  let resellerId = null;
+  let resellerId = null, refKind = null;
   if (d.ref) {
-    const r = (await db.query("SELECT id FROM resellers WHERE code=$1 AND status='active'", [d.ref.toUpperCase()])).rows[0];
+    const r = (await db.query("SELECT id, kind FROM resellers WHERE code=$1 AND status='active'", [d.ref.toUpperCase()])).rows[0];
     if (!r) throw new HttpError(400, 'Código de indicação inválido');
-    resellerId = r.id;
+    resellerId = r.id; refKind = r.kind;
   }
   const out = await billing.createCompany({
     req,
@@ -62,7 +62,19 @@ router.post('/signup', signupLimiter, async (req, res) => {
   });
   await db.query("INSERT INTO audit_logs (company_id, action, entity, data, ip) VALUES ($1,'consent.terms_accepted','companies',$2,$3)",
     [out.company.id, JSON.stringify({ email: d.owner.email, at: new Date().toISOString() }), req.ip]);
+  // Indicado por contador parceiro: o contador ja fica com acesso de consulta (a loja pode retirar em Contabilidade)
+  if (refKind === 'accountant') {
+    await db.query("INSERT INTO accountant_links (accountant_id, company_id, source, created_by) VALUES ($1,$2,'referral',$3) ON CONFLICT DO NOTHING", [resellerId, out.company.id, out.owner_user_id]);
+    await db.query("INSERT INTO audit_logs (company_id, action, entity, data, ip) VALUES ($1,'accounting.access_granted','accountant_links',$2,$3)", [out.company.id, JSON.stringify({ accountant_id: resellerId, source: 'referral' }), req.ip]);
+  }
   res.status(201).json({ company_id: out.company.id, subscription_status: out.subscription.status, trial_until: out.subscription.current_period_end });
+});
+
+// Codigo de indicacao: quem indicou (para o cadastro mostrar que o contador tera acesso)
+router.get('/ref/:code', async (req, res) => {
+  const r = (await db.query("SELECT full_name, firm_name, kind FROM resellers WHERE code=$1 AND status='active'", [String(req.params.code).toUpperCase()])).rows[0];
+  if (!r) throw new HttpError(404, 'Código não encontrado');
+  res.json({ name: r.firm_name || r.full_name, kind: r.kind });
 });
 
 router.get('/apps', async (_req, res) => {
@@ -112,6 +124,24 @@ router.post('/reseller-apply', signupLimiter, async (req, res) => {
     .catch((e) => { if (e.code === '23505') throw new HttpError(409, 'Já existe um cadastro com este CPF/CNPJ ou e-mail. Fale com a gente pelo contato.'); throw e; });
   await saveLead({ name: d.full_name, email: d.email, phone: d.whatsapp, message: `Candidatura de revendedor (${d.city}). ${d.notes || ''}`.trim(), page: d.page }, 'reseller');
   await db.query("INSERT INTO audit_logs (action, entity, data, ip) VALUES ('consent.terms_accepted','resellers',$1,$2)", [JSON.stringify({ email: d.email, at: new Date().toISOString() }), req.ip]);
+  res.status(201).json({ ok: true });
+});
+
+// Cadastro de contador parceiro pelo site (aguarda aprovacao do administrador)
+router.post('/accountant-apply', signupLimiter, async (req, res) => {
+  const d = parse(z.object({
+    full_name: z.string().trim().min(3).max(120), firm_name: z.string().trim().max(160).optional(), crc: z.string().trim().min(3).max(30), document: z.string().trim().min(11).max(20),
+    email: z.string().email(), whatsapp: z.string().trim().min(10).max(30), city: z.string().trim().min(2).max(80), clients: z.string().max(40).optional(), notes: z.string().max(1000).optional(), page: z.string().max(200).optional(),
+    accept_terms: z.literal(true, { message: 'É necessário aceitar os termos e a política de privacidade' }),
+  }), req.body);
+  const doc = d.document.replace(/\D/g, '');
+  if (![11, 14].includes(doc.length)) throw new HttpError(400, 'Informe um CPF (11 dígitos) ou CNPJ (14 dígitos)');
+  const code = 'C' + sec.randomToken(6).replace(/[^A-Za-z0-9]/g, '').toUpperCase().slice(0, 6);
+  await db.query(`INSERT INTO resellers (full_name, firm_name, crc, document, whatsapp, email, code, status, city, application_notes, kind) VALUES ($1,$2,$3,$4,$5,$6,$7,'pending',$8,$9,'accountant')`,
+    [d.full_name, d.firm_name || null, d.crc, doc, d.whatsapp, d.email.toLowerCase(), code, d.city, [d.clients && `Clientes atendidos: ${d.clients}`, d.notes].filter(Boolean).join('\n') || null])
+    .catch((e) => { if (e.code === '23505') throw new HttpError(409, 'Já existe um cadastro com este CPF/CNPJ ou e-mail. Fale com a gente pelo contato.'); throw e; });
+  await saveLead({ name: d.full_name, email: d.email, phone: d.whatsapp, company: d.firm_name, message: `Cadastro de contador parceiro (CRC ${d.crc}, ${d.city}). ${d.notes || ''}`.trim(), page: d.page }, 'reseller');
+  await db.query("INSERT INTO audit_logs (action, entity, data, ip) VALUES ('consent.terms_accepted','resellers',$1,$2)", [JSON.stringify({ email: d.email, kind: 'accountant', at: new Date().toISOString() }), req.ip]);
   res.status(201).json({ ok: true });
 });
 
