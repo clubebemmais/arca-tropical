@@ -48,7 +48,7 @@ router.get('/ranking', async (req, res) => res.json(await ranking(rid(req))));
 router.get('/me', async (req, res) => {
   const tenant = (await db.query('SELECT * FROM tenants WHERE reseller_id=$1', [rid(req)])).rows[0] || null;
   const base = process.env.APP_URL || 'http://localhost:3000';
-  res.json({ reseller: req.reseller, referral_link: `${base}/#/cadastro?ref=${req.reseller.code}`, brand: tenant });
+  res.json({ reseller: req.reseller, referral_link: `${base}/#/cadastro?ref=${req.reseller.code}`, page_link: `${base.replace(/\/$/, '')}/r/${req.reseller.code.toLowerCase()}`, brand: tenant });
 });
 router.put('/me', async (req, res) => {
   const d = parse(z.object({ phone: opt, whatsapp: opt, address: opt, pix_key: opt, bank_info: opt }), req.body);
@@ -122,6 +122,7 @@ router.post('/withdrawals', async (req, res) => {
     const open = (await c.query("SELECT 1 FROM withdrawals WHERE reseller_id=$1 AND status IN ('requested','approved')", [rid(req)])).rows;
     if (open.length) throw new HttpError(409, 'Já existe um saque em andamento');
     if (!req.reseller.pix_key && !req.reseller.bank_info) throw new HttpError(400, 'Cadastre sua chave Pix ou dados bancários antes');
+    if (req.reseller.contract_version !== require('./reseller-pro').CONTRACT_VERSION) throw new HttpError(400, 'Aceite o termo de parceria em Contrato antes de pedir o saque', { code: 'CONTRACT_REQUIRED' });
     const rule = (await c.query('SELECT * FROM commission_rules WHERE active ORDER BY id DESC LIMIT 1')).rows[0];
     const avail = (await c.query(`SELECT id, amount FROM commissions WHERE reseller_id=$1 AND status='available' AND withdrawal_id IS NULL FOR UPDATE`, [rid(req)])).rows;
     const total = round2(avail.reduce((s, x) => s + x.amount, 0));
@@ -143,4 +144,5 @@ router.get('/materials', (_req, res) => {
   ]);
 });
 
+require('./reseller-pro')(router, { rid });
 module.exports = router;

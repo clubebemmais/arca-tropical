@@ -141,7 +141,7 @@ router.get('/me', requireAuth({ allowPasswordChange: true, allowMfaSetup: true }
   let company = null, reseller = null;
   if (req.user.company_id) {
     const r = await db.query(
-      `SELECT c.id, c.trade_name, c.status, c.is_demo, c.demo_expires_at, s.status AS subscription_status, s.current_period_end, p.name AS plan, p.modules
+      `SELECT c.id, c.trade_name, c.status, c.is_demo, c.demo_expires_at, c.demo_ref, s.status AS subscription_status, s.current_period_end, p.name AS plan, p.modules
          FROM companies c LEFT JOIN subscriptions s ON s.company_id = c.id AND s.status NOT IN ('cancelled','ended')
          LEFT JOIN plans p ON p.id = s.plan_id WHERE c.id = $1`, [req.user.company_id]);
     company = r.rows[0];

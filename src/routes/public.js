@@ -73,8 +73,10 @@ router.post('/signup', signupLimiter, async (req, res) => {
 
 // Codigo de indicacao: quem indicou (para o cadastro mostrar que o contador tera acesso)
 router.get('/ref/:code', async (req, res) => {
-  const r = (await db.query("SELECT full_name, firm_name, kind FROM resellers WHERE code=$1 AND status='active'", [String(req.params.code).toUpperCase()])).rows[0];
+  const r = (await db.query("SELECT id, full_name, firm_name, kind FROM resellers WHERE code=$1 AND status='active'", [String(req.params.code).toUpperCase()])).rows[0];
   if (!r) throw new HttpError(404, 'Código não encontrado');
+  const ipHash = require('crypto').createHash('sha256').update(String(req.ip) + (process.env.APP_ENCRYPTION_KEY || '')).digest('hex').slice(0, 32);
+  await db.query("INSERT INTO referral_visits (reseller_id, ip_hash, source) VALUES ($1,$2,'link') ON CONFLICT DO NOTHING", [r.id, ipHash]).catch(() => {});
   res.json({ name: r.firm_name || r.full_name, kind: r.kind });
 });
 

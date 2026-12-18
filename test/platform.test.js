@@ -313,6 +313,10 @@ test('revenda: comissões automáticas, liberação, saque aprovado e estorno', 
   // saque antes da liberação: saldo zero
   assert.equal((await api(rt, 'POST', '/api/reseller/withdrawals')).status, 400);
   await billing.runDailyJob(billing.addDays(billing.today(), 31));
+  const ctr = await api(rt, 'POST', '/api/reseller/withdrawals');
+  assert.equal(ctr.status, 400); assert.equal(ctr.data.details.code, 'CONTRACT_REQUIRED', 'saque exige o termo de parceria aceito');
+  const ctx = (await api(rt, 'GET', '/api/reseller/contract')).data;
+  assert.equal((await api(rt, 'POST', '/api/reseller/contract/accept', { agree: true, version: ctx.version })).status, 200);
   const dash = (await api(rt, 'GET', '/api/reseller/dashboard')).data;
   assert.equal(dash.commissions.available, comm[0].amount);
   const wd = await api(rt, 'POST', '/api/reseller/withdrawals');

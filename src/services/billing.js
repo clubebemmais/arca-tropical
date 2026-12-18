@@ -357,7 +357,8 @@ async function confirmPayment({ req, paymentId, gatewayRef, method }) {
         if (row) created.push(row);
       };
       if (r && r.status === 'active') {
-        await add(r.id, pay.is_first ? 'first_sale' : 'recurring', pay.is_first ? rule.first_sale_pct : rule.recurring_pct);
+        const bonus = pay.is_first ? 0 : (await require('./resellerLevels').levelOf(r.id, c)).bonus;
+        await add(r.id, pay.is_first ? 'first_sale' : 'recurring', pay.is_first ? rule.first_sale_pct : round2(Number(rule.recurring_pct) + bonus));
         if (r.parent_reseller_id) {
           const parent = (await c.query('SELECT status FROM resellers WHERE id=$1', [r.parent_reseller_id])).rows[0];
           if (parent?.status === 'active') await add(r.parent_reseller_id, 'referral', rule.referral_pct);

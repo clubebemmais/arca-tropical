@@ -438,6 +438,14 @@ route('/master/comissoes', async () => {
   const [rule, rows] = await Promise.all([GET('/master/commission-rules'), GET('/master/commissions')]);
   const ruleFields = [{ name: 'first_sale_pct', label: '% primeira venda', type: 'number', col: 4 }, { name: 'recurring_pct', label: '% mensalidades recorrentes', type: 'number', col: 4 }, { name: 'referral_pct', label: '% indicação de revendedor', type: 'number', col: 4 },
     { name: 'fixed_amount', label: 'Comissão fixa por pagamento (R$)', type: 'money', col: 4 }, { name: 'release_days', label: 'Prazo de liberação (dias)', type: 'number', col: 4 }, { name: 'min_withdrawal', label: 'Saque mínimo (R$)', type: 'money', col: 4 }];
+  const lv = await GET('/master/settings').then((s) => (s.find ? s.find((x) => x.key === 'reseller_levels')?.value : s.reseller_levels)).catch(() => null) || { enabled: false, levels: [] };
+  const lvBox = document.createElement('div'); lvBox.className = 'card'; page.insertBefore(lvBox, $('#list'));
+  mount(lvBox, html`<div class="row space"><h2 style="margin:0">🏅 Níveis dos revendedores</h2><span class="badge ${lv.enabled ? 'green' : 'gray'}">${lv.enabled ? 'Ativo' : 'Desligado'}</span></div>
+    <p class="small muted">Bônus somado à comissão recorrente conforme o número de clientes ativos do revendedor. Vale para os pagamentos confirmados depois de ativar.</p>
+    <form class="form" id="lvf"><label class="f c12"><span><input type="checkbox" name="enabled" ${lv.enabled ? raw('checked') : ''}> Ativar níveis</span></label>
+    ${(lv.levels || []).map((l, i) => html`<label class="f c4">Nome<input name="n${i}" value="${l.name}"></label><label class="f c4">A partir de (clientes ativos)<input type="number" name="m${i}" value="${l.min}" min="0"></label><label class="f c4">Bônus (pontos %)<input type="number" step="0.5" name="b${i}" value="${l.bonus}" min="0"></label>`)}
+    <div class="c12"><button class="btn green">Salvar níveis</button></div></form>`);
+  $('#lvf').onsubmit = (e) => { e.preventDefault(); const f = e.target; guard(async () => { await PUT('/master/settings/reseller_levels', { enabled: f.enabled.checked, levels: (lv.levels || []).map((l, i) => ({ name: f['n' + i].value, min: Number(f['m' + i].value), bonus: Number(f['b' + i].value) })) }); toast('Níveis salvos', 'ok'); renderRoute(); }); };
   mount($('#rules'), html`<div class="row space"><h2 style="margin:0">Regras de comissão</h2><button class="btn ghost" id="er">Editar regras</button></div>
     <p>${fmt.pct(rule.first_sale_pct)} na primeira venda · ${fmt.pct(rule.recurring_pct)} nas recorrentes · ${fmt.pct(rule.referral_pct)} por indicação de revendedor · fixo ${fmt.money(rule.fixed_amount)} · liberação em ${rule.release_days} dias · saque mínimo ${fmt.money(rule.min_withdrawal)}</p>
     <p class="muted small">Comissões só são geradas sobre pagamentos confirmados. Estornos e fraudes revertem comissões não pagas e geram débito sobre as já pagas.</p>`);

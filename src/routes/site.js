@@ -304,6 +304,39 @@ async function accountantPage() {
     ld: [{ '@context': 'https://schema.org', '@type': 'WebPage', name: 'Contador parceiro', url }] });
 }
 
+// Pagina propria do revendedor: /r/<codigo>
+const visitHash = (ip) => require('crypto').createHash('sha256').update(String(ip) + (process.env.APP_ENCRYPTION_KEY || '')).digest('hex').slice(0, 32);
+async function trackVisit(resellerId, ip, source) {
+  const db = require('../db');
+  await db.query('INSERT INTO referral_visits (reseller_id, ip_hash, source) VALUES ($1,$2,$3) ON CONFLICT DO NOTHING', [resellerId, visitHash(ip), source]).catch(() => {});
+}
+async function resellerOwnPage(code, ip) {
+  const db = require('../db');
+  const r = (await db.query("SELECT id, full_name, firm_name, kind, code, whatsapp, phone, email, bio, city FROM resellers WHERE lower(code)=lower($1) AND status='active'", [code])).rows[0];
+  if (!r) return null;
+  await trackVisit(r.id, ip, 'page');
+  const ps = await plans().catch(() => []);
+  const name = r.firm_name || r.full_name;
+  const first = name.split(' ')[0];
+  const wa = String(r.whatsapp || r.phone || '').replace(/\D/g, '');
+  const signup = `/#/cadastro?ref=${encodeURIComponent(r.code)}`;
+  const url = `${appUrl()}/r/${r.code.toLowerCase()}`;
+  const waLink = wa ? `https://wa.me/${wa.length <= 11 ? '55' + wa : wa}?text=${encodeURIComponent(`Olá, ${first}! Vi sua página e quero conhecer o sistema ARCA para a minha loja.`)}` : '';
+  const body = `<header class="site-hero"><div class="lp-wrap site-hero-in"><div>
+      <span class="lp-pill"><span class="dot"></span> ${r.kind === 'accountant' ? 'Contador parceiro' : 'Consultor'} ARCA${r.city ? ` · ${esc(r.city)}` : ''}</span>
+      <h1>Sistema para a sua loja, com atendimento de ${esc(first)}</h1>
+      <p>${esc(r.bio || `Sou ${name} e ajudo lojistas a organizar vendas, estoque e financeiro com o ARCA TROPICAL: PDV no computador e no celular, controle de estoque, contas a pagar e receber, relatórios e muito mais. Eu cuido da implantação e tiro suas dúvidas.`)}</p>
+      <div class="lp-cta"><a class="btn green lg lp-shine" href="${signup}">Criar conta grátis →</a>${waLink ? `<a class="btn lg lp-ghost" href="${waLink}" target="_blank" rel="noopener">💬 Falar com ${esc(first)}</a>` : ''}</div>
+      <div class="lp-checks"><span>✓ Teste grátis</span><span>✓ Sem instalação</span><span>✓ Ajuda na implantação</span></div></div>
+      <div class="rp-card"><div class="rp-av">${esc(first.slice(0, 1).toUpperCase())}</div><b>${esc(name)}</b><span>${r.kind === 'accountant' ? 'Contador parceiro' : 'Consultor credenciado'}</span>${r.city ? `<span>📍 ${esc(r.city)}</span>` : ''}<span class="muted small">Código ${esc(r.code)}</span></div></div></header>
+    ${ps.length ? `<section class="lp-wrap lp-sec"><div class="lp-head"><span class="lp-kicker">Planos</span><h2>Escolha o plano da sua loja</h2></div>
+      <div class="site-plans">${ps.map((p) => `<div class="site-plan"><h3>${esc(p.name)}</h3><div class="pr">${brl(p.price_monthly)}<small>/mês</small></div><p>${esc(p.description || '')}</p><a class="btn green" href="${signup}">Começar</a></div>`).join('')}</div></section>` : ''}
+    <section class="lp-wrap"><div class="lp-final"><div><h2>Quer ver funcionando?</h2><p>${waLink ? `Fale com ${esc(first)} pelo WhatsApp e peça uma demonstração, ou crie a conta e teste grátis.` : 'Crie a conta e teste grátis.'}</p></div>
+      <div class="row">${waLink ? `<a class="btn lg lp-white" href="${waLink}" target="_blank" rel="noopener">💬 WhatsApp</a>` : ''}<a class="btn lg lp-ghost" href="${signup}">Criar conta grátis</a></div></div></section>`;
+  return page({ title: `${name} · Consultor ARCA TROPICAL`, desc: `Sistema de gestão para lojas com atendimento de ${name}${r.city ? ` em ${r.city}` : ''}. PDV, estoque e financeiro. Teste grátis.`, url, body,
+    ld: [{ '@context': 'https://schema.org', '@type': 'WebPage', name: `${name} · Consultor ARCA`, url }] });
+}
+
 // Catalogo online da loja (pagina publica, pedidos pelo WhatsApp)
 async function catalogPage(slug) {
   const db = require('../db');
@@ -319,6 +352,25 @@ ${on ? '' : '<meta name="robots" content="noindex">'}<meta name="theme-color" co
 }
 
 module.exports = function register(app) {
+  app.get('/r/:code', async (req, res, next) => {
+    if (!/^[a-z0-9-]{3,30}$/i.test(req.params.code)) return next();
+    const h = await resellerOwnPage(req.params.code, req.ip);
+    if (!h) return next();
+    res.type('html').set('Cache-Control', 'no-cache').send(h);
+  });
+  // Link de demonstracao criado pelo revendedor: abre a loja de demonstracao no aparelho do cliente
+  app.get('/demo/:code', async (req, res) => {
+    const db = require('../db');
+    const d = (await db.query('SELECT * FROM demo_invites WHERE code=$1', [String(req.params.code)])).rows[0];
+    if (!d || new Date(d.expires_at) < new Date()) return res.status(404).type('html').send('<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width"><body style="font-family:sans-serif;text-align:center;padding:60px"><h1>Demonstração expirada</h1><p>Peça um novo link ao seu consultor ou <a href="/">teste agora pelo site</a>.</p></body>');
+    await db.query('UPDATE demo_invites SET opened_at=COALESCE(opened_at, now()), open_count=open_count+1 WHERE id=$1', [d.id]);
+    await trackVisit(d.reseller_id, req.ip, 'demo');
+    const token = require('../lib/security').decrypt(d.token_enc);
+    const secure = process.env.NODE_ENV === 'production' ? '; Secure' : '';
+    const age = Math.max(60, Math.floor((new Date(d.expires_at) - Date.now()) / 1000));
+    res.setHeader('Set-Cookie', `arca_session=${token}; HttpOnly; SameSite=Lax; Path=/; Max-Age=${age}${secure}`);
+    res.redirect(302, '/#/loja');
+  });
   app.get('/catalogo/:slug', async (req, res) => {
     if (!/^[a-z0-9-]{3,40}$/i.test(req.params.slug)) return res.status(404).type('html').send('Catálogo não encontrado');
     res.type('html').set('Cache-Control', 'no-cache').send(await catalogPage(req.params.slug));

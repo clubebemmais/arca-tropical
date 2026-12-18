@@ -13,6 +13,7 @@ route('/revenda', async () => {
     <div class="grid2"><div class="card"><h3>Histórico de saques</h3><div id="w"></div></div><div class="card"><h3>Ranking do mês</h3><div id="rk"></div></div></div>`);
   dataTable($('#w'), { rows: d.withdrawals, search: false, empty: 'Nenhum saque solicitado.', columns: [{ key: 'requested_at', label: 'Data', fmt: fmt.date }, { key: 'amount', label: 'Valor', num: true, fmt: fmt.money }, { key: 'status', label: 'Status', fmt: badge }] });
   rankingTable($('#rk'), d.ranking);
+  if (typeof rpDashExtras === 'function') guard(() => rpDashExtras(page));
 }, R);
 function rankingTable(el, rows) {
   dataTable(el, { rows, search: false, columns: [{ key: 'position', label: '#', fmt: (v) => (v <= 3 ? ['🥇', '🥈', '🥉'][v - 1] : v) }, { key: 'name', label: 'Revendedor', fmt: (v, r) => (r.me ? html`<b>${v} (você)</b>` : v) }, { key: 'clients', label: 'Clientes', num: true }, { key: 'month_revenue', label: 'Faturamento no mês', num: true, fmt: fmt.money }] });
@@ -95,12 +96,6 @@ route('/revenda/saques', async () => {
   $('#req').onclick = () => guard(async () => { if (await confirmBox(`Solicitar saque de ${fmt.money(d.commissions.available)}?`, { danger: false })) { await POST('/reseller/withdrawals'); toast('Saque solicitado', 'ok'); renderRoute(); } });
 }, RA);
 
-route('/revenda/materiais', async () => {
-  const page = layout('Materiais de divulgação');
-  const [list, me] = await Promise.all([GET('/reseller/materials'), GET('/reseller/me')]);
-  const msg = `Olá! Sou consultor do ${App.state.brand?.brand_name || 'ARCA TROPICAL SISTEMAS PRO'}. Sistema completo para lojas: frente de caixa, estoque, financeiro e relatórios, no computador e no celular. Faça o teste grátis: ${me.referral_link}`;
-  mount(page, html`<div class="grid3">${list.map((m) => html`<div class="card"><h3>${m.title}</h3><p class="muted">${m.description}</p>${m.url ? html`<a class="btn ghost" href="${m.url}" target="_blank" rel="noopener">Abrir</a>` : html`<textarea rows="5" readonly>${msg}</textarea>`}</div>`)}</div>`);
-}, R);
 
 route('/revenda/ranking', async () => {
   const page = layout('Ranking de revendedores');

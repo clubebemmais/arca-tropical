@@ -267,13 +267,14 @@ function menuFor(me) {
     ['/master/metricas', 'Métricas do SaaS', 'trend'], ['/master/leads', 'Leads e funil', 'funnel'], ['/master/cobranca', 'Cobrança', 'bell'], ['/master/credito', 'Crédito para lojistas', 'coin'], ['/master/comunicados', 'Comunicados', 'megaphone'], ['/master/novidades', 'Novidades do sistema', 'sparkle'], ['/master/saude', 'Saúde do sistema', 'pulse'],
   ]; const allow = ADMIN_MENU[me.user.admin_profile]; return allow ? ADM.filter(([h]) => allow.includes(h)) : ADM; }
   if (role === 'accountant') return [
-    ['/contador', 'Meus clientes', 'building'], ['/contador/perfil', 'Meu cadastro', 'user'], ['/revenda/indicacoes', 'Indicar lojas', 'link'],
-    ['/revenda/comissoes', 'Comissões', 'percent'], ['/revenda/saques', 'Saques', 'wallet'],
+    ['/contador', 'Meus clientes', 'building'], ['/contador/perfil', 'Meu cadastro', 'user'], ['/revenda/indicacoes', 'Indicar lojas', 'link'], ['/revenda/minha-pagina', 'Minha página', 'link'],
+    ['/revenda/comissoes', 'Comissões', 'percent'], ['/revenda/extrato', 'Extrato e previsão', 'trend'], ['/revenda/saques', 'Saques', 'wallet'], ['/revenda/treinamento', 'Treinamento', 'book'], ['/revenda/contrato', 'Termo de parceria', 'file'],
   ];
   if (role === 'reseller') return [
     ['/revenda', 'Dashboard', 'home'], ['/revenda/cadastro', 'Meu cadastro', 'user'], ['/revenda/clientes', 'Clientes', 'building'], ['/revenda/indicacoes', 'Indicações e propostas', 'link'],
-    ['/revenda/assinaturas', 'Assinaturas', 'repeat'], ['/revenda/comissoes', 'Comissões', 'percent'], ['/revenda/saques', 'Saques', 'wallet'], ['/revenda/materiais', 'Materiais', 'file'],
-    ['/revenda/ranking', 'Ranking', 'trophy'], ['/revenda/configuracoes', 'Configurações', 'gear'],
+    ['/revenda/demonstracoes', 'Demonstração para cliente', 'apps'], ['/revenda/minha-pagina', 'Minha página', 'link'], ['/revenda/materiais', 'Kit de vendas', 'megaphone'],
+    ['/revenda/assinaturas', 'Assinaturas', 'repeat'], ['/revenda/comissoes', 'Comissões', 'percent'], ['/revenda/extrato', 'Extrato e previsão', 'trend'], ['/revenda/saques', 'Saques', 'wallet'],
+    ['/revenda/ranking', 'Ranking', 'trophy'], ['/revenda/treinamento', 'Treinamento', 'book'], ['/revenda/contrato', 'Termo de parceria', 'file'], ['/revenda/configuracoes', 'Configurações', 'gear'],
   ];
   return [
     ['/loja', 'Dashboard', 'home'], can('sales.create') && ['/loja/pdv', 'PDV – Frente de caixa', 'cart'], ['/loja/produtos', 'Produtos', 'box'],
@@ -297,7 +298,7 @@ function layout(title, body) {
     banner = html`<div class="banner err">Acesso em <b>modo somente leitura</b>: seus dados estão preservados e podem ser consultados e exportados. ${me.user.role === 'owner' ? html`<a href="#/loja/assinatura">Ver assinatura</a>` : ''}</div>`;
   if (co?.is_demo) {
     const h = Math.max(0, Math.round((new Date(co.demo_expires_at) - Date.now()) / 3600000));
-    banner = html`<div class="banner demo">🎈 Esta é uma <b>loja de demonstração</b> com dados fictícios. Explore à vontade: ela é apagada automaticamente em ${h <= 1 ? 'menos de 1 hora' : `${h} horas`}. <a class="btn green sm" href="#/cadastro">Criar minha conta grátis</a></div>`;
+    banner = html`<div class="banner demo">🎈 Esta é uma <b>loja de demonstração</b> com dados fictícios. Explore à vontade: ela é apagada automaticamente em ${h <= 1 ? 'menos de 1 hora' : `${h} horas`}. <a class="btn green sm" href="#/cadastro${co.demo_ref ? `?ref=${encodeURIComponent(co.demo_ref)}` : ''}">Criar minha conta grátis</a></div>`;
   }
   if (me.impersonation) banner = html`<div class="banner imp">👁️ <b>Modo suporte</b> – você está vendo o painel de <b>${co?.trade_name || me.user.name}</b> como o cliente vê, <b>somente leitura</b>. <button class="btn sm" id="impEnd">Sair do modo suporte</button></div>${banner}`;
   mount(app, html`<div class="shell ${collapsed ? 'collapsed' : ''}">
