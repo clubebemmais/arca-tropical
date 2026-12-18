@@ -178,5 +178,15 @@ test('crédito: documentos com selfie, isolamento e antecipação de parcelas na
   const all = await api(s.token, 'POST', `/api/store/credit/loans/${r.id}/anticipate`, { count: 99 });
   assert.equal(all.status, 201); assert.equal(all.data.remaining, 0);
   assert.equal((await api(s.token, 'POST', `/api/store/credit/loans/${r.id}/anticipate`, { count: 1 })).status, 400, 'nada mais a antecipar');
+  // historico de credito no cadastro do cliente (admin)
+  const hh = await api(admin, 'GET', `/api/master/companies/${s.companyId}/credit-history`);
+  assert.equal(hh.status, 200, JSON.stringify(hh.data));
+  assert.equal(hh.data.summary.requests, 1); assert.equal(hh.data.summary.contracted, 1); assert.equal(hh.data.summary.contracted_amount, 3000);
+  assert.equal(hh.data.installments.total, 6); assert.equal(hh.data.installments.paid, 2); assert.equal(hh.data.installments.paid_on_time, 2); assert.equal(hh.data.installments.anticipated, 6);
+  assert.ok(['excelente', 'bom'].includes(hh.data.rating), hh.data.rating);
+  assert.equal(hh.data.requests[0].installments.length, 6);
+  assert.equal((await api(s.token, 'GET', `/api/master/companies/${s.companyId}/credit-history`)).status, 403, 'só admin');
+  assert.equal((await api(admin, 'GET', `/api/master/companies/${o.companyId}/credit-history`)).data.summary.requests, 0);
+  assert.ok((await api(admin, 'GET', `/api/master/credit/requests/${r.id}`)).data.credit_history.summary);
   void billing;
 });

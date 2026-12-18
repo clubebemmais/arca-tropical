@@ -236,7 +236,61 @@ async function suggestedFirstDue(companyId) {
   return addDays(t, 30);
 }
 
+/** Historico de credito de uma loja: pedidos, contratos, pontualidade das parcelas e das faturas. */
+async function creditHistory(companyId) {
+  const reqs = (await db.query(`SELECT r.id, r.created_at, r.updated_at, r.amount, r.term_months, r.purpose, r.status, r.partner_name, r.offer, r.contract, r.history,
+      (SELECT count(*)::int FROM credit_documents d WHERE d.request_id=r.id) AS documents
+    FROM credit_requests r WHERE r.company_id=$1 ORDER BY r.id DESC`, [companyId])).rows;
+  const inst = (await db.query(`SELECT i.request_id, i.number, i.total, i.amount, to_char(i.due_date,'YYYY-MM-DD') AS due_date, to_char(COALESCE(i.original_due_date, i.due_date),'YYYY-MM-DD') AS orig_due,
+      i.status, i.anticipated, to_char(i.paid_at AT TIME ZONE 'America/Sao_Paulo','YYYY-MM-DD') AS paid_on
+    FROM credit_installments i WHERE i.company_id=$1 ORDER BY i.request_id, i.number`, [companyId])).rows;
+  const t = require('../lib/day').localDay();
+  const days = (a, b) => Math.round((new Date(a + 'T12:00:00') - new Date(b + 'T12:00:00')) / 864e5);
+  const stat = (list) => {
+    const paid = list.filter((i) => i.status === 'paid');
+    const late = paid.filter((i) => i.paid_on > i.due_date);
+    const overdue = list.filter((i) => i.status !== 'paid' && i.due_date < t);
+    return { total: list.length, paid: paid.length, paid_on_time: paid.length - late.length, paid_late: late.length, anticipated: list.filter((i) => i.anticipated).length,
+      avg_delay_days: late.length ? Math.round(late.reduce((s, i) => s + days(i.paid_on, i.due_date), 0) / late.length) : 0,
+      max_delay_days: late.length ? Math.max(...late.map((i) => days(i.paid_on, i.due_date))) : 0,
+      overdue: overdue.length, overdue_amount: round2(overdue.reduce((s, i) => s + Number(i.amount), 0)),
+      open_amount: round2(list.filter((i) => i.status !== 'paid').reduce((s, i) => s + Number(i.amount), 0)), paid_amount: round2(paid.reduce((s, i) => s + Number(i.amount), 0)) };
+  };
+  const requests = reqs.map((r) => {
+    const list = inst.filter((i) => String(i.request_id) === String(r.id));
+    return { ...r, status_text: STATUS_TXT[r.status], purpose_text: PURPOSES[r.purpose], installments: list, stats: stat(list) };
+  });
+  const all = stat(inst);
+  const inv = (await db.query(`SELECT count(*)::int AS total,
+      count(*) FILTER (WHERE status='confirmed')::int AS paid,
+      count(*) FILTER (WHERE status='confirmed' AND (paid_at AT TIME ZONE 'America/Sao_Paulo')::date > due_date)::int AS paid_late,
+      COALESCE(round(avg(((paid_at AT TIME ZONE 'America/Sao_Paulo')::date - due_date)) FILTER (WHERE status='confirmed' AND (paid_at AT TIME ZONE 'America/Sao_Paulo')::date > due_date)),0)::int AS avg_delay_days,
+      count(*) FILTER (WHERE status IN ('pending','failed') AND due_date < $2)::int AS overdue,
+      COALESCE(sum(amount) FILTER (WHERE status IN ('pending','failed') AND due_date < $2),0) AS overdue_amount,
+      count(*) FILTER (WHERE status='split')::int AS split
+    FROM subscription_payments WHERE company_id=$1`, [companyId, t])).rows[0];
+  const contracted = requests.filter((r) => r.status === 'contracted');
+  // Classificacao simples para leitura rapida (nao e score de bureau)
+  let rating = 'sem_historico';
+  if (all.paid || inv.paid) {
+    const lateShare = (all.paid_late + inv.paid_late) / Math.max(1, all.paid + inv.paid);
+    rating = all.overdue || inv.overdue ? 'em_atraso' : lateShare === 0 ? 'excelente' : lateShare <= 0.15 && all.max_delay_days <= 10 ? 'bom' : lateShare <= 0.35 ? 'atencao' : 'ruim';
+  }
+  return {
+    rating, requests,
+    summary: { requests: requests.length, contracted: contracted.length, settled: contracted.filter((r) => r.contract?.settled_at).length,
+      rejected: requests.filter((r) => r.status === 'rejected').length, declined: requests.filter((r) => ['declined', 'cancelled'].includes(r.status)).length,
+      open_request: requests.find((r) => OPEN.includes(r.status))?.id || null,
+      contracted_amount: round2(contracted.reduce((s, r) => s + Number(r.contract?.amount || r.offer?.amount || r.amount), 0)) },
+    installments: all, invoices: { ...inv, overdue_amount: round2(inv.overdue_amount) },
+  };
+}
+
 function masterRoutes(router) {
+  router.get('/companies/:id/credit-history', async (req, res) => {
+    if (!(await db.query('SELECT 1 FROM companies WHERE id=$1', [req.params.id])).rows.length) throw new HttpError(404, 'Empresa não encontrada');
+    res.json(await creditHistory(Number(req.params.id)));
+  });
   router.get('/credit/requests', async (req, res) => {
     const rows = (await db.query(`SELECT r.id, r.company_id, r.amount, r.term_months, r.purpose, r.status, r.partner_name, r.offer, r.created_at, r.updated_at, r.contact_name, r.contact_phone,
         c.trade_name AS company, (r.snapshot->'profile'->>'avg_monthly_revenue')::numeric AS avg_revenue, (r.snapshot->'profile'->>'months_active')::int AS months_active
@@ -254,6 +308,7 @@ function masterRoutes(router) {
     r.suggested_first_due = await suggestedFirstDue(r.company_id);
     r.eligibility = await eligibility(r.company_id);
     r.documents = (await db.query('SELECT id, kind, file_name, mime, size, created_at FROM credit_documents WHERE request_id=$1 ORDER BY id', [r.id])).rows;
+    r.credit_history = await creditHistory(r.company_id);
     r.doc_kinds = DOC_KINDS;
     res.json(r);
   });
@@ -309,4 +364,4 @@ function masterRoutes(router) {
   });
 }
 
-module.exports = { storeDocRoutes, DOC_KINDS, storeRoutes, masterRoutes, profile, settings, eligibility, STATUS_TXT, PURPOSES };
+module.exports = { creditHistory, storeDocRoutes, DOC_KINDS, storeRoutes, masterRoutes, profile, settings, eligibility, STATUS_TXT, PURPOSES };

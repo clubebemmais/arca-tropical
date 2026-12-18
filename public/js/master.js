@@ -235,12 +235,18 @@ route('/master/empresa', async (q) => {
   });
   on('plan', async () => { const plans = await GET('/master/plans'); await openForm({ title: 'Alterar plano', size: 'sm', fields: [{ name: 'plan_id', label: 'Plano', type: 'select', options: opts(plans), required: true }], values: { plan_id: sub.plan_id }, onSubmit: async (v) => { await PUT(`/master/companies/${c.id}/plan`, v); toast('Plano alterado', 'ok'); renderRoute(); } }); });
   on('newsub', async () => { const plans = await GET('/master/plans'); await openForm({ title: 'Nova assinatura', size: 'sm', fields: [{ name: 'plan_id', label: 'Plano', type: 'select', options: opts(plans.filter((p) => p.active)), required: true }, { name: 'billing_cycle', label: 'Periodicidade', type: 'select', options: Object.entries(CYCLES), empty: false }, { name: 'payment_method', label: 'Forma de pagamento', type: 'select', options: [['pix', 'Pix'], ['boleto', 'Boleto'], ['credit', 'Cartão']] }], onSubmit: async (v) => { await POST(`/master/companies/${c.id}/subscriptions`, v); toast('Assinatura criada; confirme o pagamento para ativar', 'ok'); renderRoute(); } }); });
-  tabs($('#tabs'), ['Pagamentos', 'Usuários', 'Histórico'], (i, body) => {
+  tabs($('#tabs'), ['Pagamentos', 'Usuários', '💰 Histórico de crédito', 'Histórico'], (i, body) => {
+    if (i === 2) return guard(async () => {
+      mount(body, html`<p class="muted">Carregando…</p>`);
+      const h = await GET(`/master/companies/${c.id}/credit-history`);
+      mount(body, crHistoryView(h));
+      $$('[data-crh]', body).forEach((b) => b.onclick = () => guard(() => adminCredit(b.dataset.crh)));
+    });
     if (i === 0) dataTable(body, { rows: d.payments, search: false, columns: [{ key: 'id', label: '#' }, { key: 'due_date', label: 'Vencimento', fmt: fmt.date }, { key: 'amount', label: 'Valor', num: true, fmt: fmt.money }, { key: 'method', label: 'Forma' }, { key: 'status', label: 'Status', fmt: badge }, { key: 'paid_at', label: 'Pago em', fmt: fmt.dt }],
       actions: (p) => [{ label: 'Confirmar pagamento', cls: 'green', show: p.status === 'pending', onClick: () => guard(async () => { await POST(`/master/payments/${p.id}/confirm`, {}); toast('Pagamento confirmado', 'ok'); renderRoute(); }) }] });
     if (i === 1) dataTable(body, { rows: d.users, search: false, columns: [{ key: 'name', label: 'Nome' }, { key: 'email', label: 'E-mail' }, { key: 'role', label: 'Perfil', fmt: (v) => ROLE_NAMES[v] }, { key: 'status', label: 'Status', fmt: badge }, { key: 'last_login_at', label: 'Último login', fmt: fmt.dt }],
       actions: (u) => [{ label: 'Redefinir senha', onClick: () => guard(async () => { const r = await POST(`/master/users/${u.id}/reset-password`); showSecret('Nova senha temporária', r.temporary_password); }) }] });
-    if (i === 2) dataTable(body, { rows: d.history, columns: [{ key: 'created_at', label: 'Data', fmt: fmt.dt }, { key: 'action', label: 'Operação' }, { key: 'user_name', label: 'Usuário' }, { key: 'data', label: 'Detalhes', fmt: (v) => html`<span class="small muted">${v ? JSON.stringify(v).slice(0, 120) : ''}</span>` }] });
+    if (i === 3) dataTable(body, { rows: d.history, columns: [{ key: 'created_at', label: 'Data', fmt: fmt.dt }, { key: 'action', label: 'Operação' }, { key: 'user_name', label: 'Usuário' }, { key: 'data', label: 'Detalhes', fmt: (v) => html`<span class="small muted">${v ? JSON.stringify(v).slice(0, 120) : ''}</span>` }] });
   });
   $('#imp').onclick = () => openForm({ title: 'Ver como cliente (modo suporte)', size: 'sm', intro: html`<p class="small muted">Você verá o painel de <b>${c.trade_name}</b> exatamente como o proprietário vê, <b>somente para leitura</b>, por até 30 minutos. O acesso e o motivo ficam registrados na auditoria e aparecem nas sessões do cliente.</p>`,
     fields: [{ name: 'reason', label: 'Motivo do acesso', required: true, placeholder: 'Ex.: chamado #12 – conferir fechamento de caixa' }], submitLabel: 'Entrar no modo suporte',

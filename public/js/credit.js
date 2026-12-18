@@ -245,6 +245,33 @@ route('/loja/credito', async () => {
 }, { ...S, roles: ['owner', 'manager', 'finance'] });
 
 // ---------------- ADMIN ----------------
+const CR_RATING = { excelente: ['Excelente pagador', 'green', 'Todas as parcelas e faturas pagas em dia.'], bom: ['Bom pagador', 'green', 'Poucos atrasos, todos curtos.'], atencao: ['Atenção', 'amber', 'Atrasos frequentes nos pagamentos.'],
+  ruim: ['Pagador ruim', 'red', 'A maior parte dos pagamentos foi feita com atraso.'], em_atraso: ['Em atraso agora', 'red', 'Há parcela ou fatura vencida e não paga.'], sem_historico: ['Sem histórico', 'gray', 'Ainda não há pagamentos para avaliar.'] };
+/** Historico de credito da loja (painel administrativo). compact = resumo dentro do pedido. */
+function crHistoryView(h, { currentId, compact } = {}) {
+  const [rt, rc, rd] = CR_RATING[h.rating] || CR_RATING.sem_historico;
+  const s = h.summary, i = h.installments, f = h.invoices;
+  const pctOk = i.paid ? Math.round(i.paid_on_time / i.paid * 100) : null;
+  const pctInv = f.paid ? Math.round((f.paid - f.paid_late) / f.paid * 100) : null;
+  const head = html`<div class="crh-top"><div class="crh-rate ${rc}"><small>Comportamento de pagamento</small><b>${rt}</b><span>${rd}</span></div>
+    <div class="crh-k">${[['Pedidos de crédito', s.requests, `${s.contracted} contratado(s) · ${s.rejected} não aprovado(s)`], ['Total contratado', fmt.money(s.contracted_amount), `${s.settled} quitado(s)`],
+      ['Parcelas do crédito', i.total ? `${i.paid}/${i.total} pagas` : '—', i.total ? `${pctOk != null ? `${pctOk}% em dia` : 'nenhuma paga ainda'}${i.anticipated ? ` · ${i.anticipated} antecipada(s)` : ''}` : 'sem contrato'],
+      ['Atrasos nas parcelas', i.paid_late, i.paid_late ? `média ${i.avg_delay_days} dia(s) · máx. ${i.max_delay_days}` : 'nenhum'],
+      ['Faturas do sistema', f.total ? `${f.paid}/${f.total} pagas` : '—', pctInv != null ? `${pctInv}% em dia${f.split ? ` · ${f.split} parcelada(s)` : ''}` : ''],
+      ['Em aberto agora', fmt.money(i.open_amount), i.overdue || f.overdue ? `vencido: ${fmt.money(i.overdue_amount + Number(f.overdue_amount))}` : 'nada vencido']]
+      .map(([k, v, e]) => html`<div class="${k.startsWith('Em aberto') && (i.overdue || f.overdue) ? 'bad' : ''}"><small>${k}</small><b>${v}</b><em>${e}</em></div>`)}</div></div>`;
+  if (compact) return html`<div class="crh compact"><h4 style="margin:14px 0 6px">Histórico de crédito da loja</h4>${head}
+    ${h.requests.filter((r) => String(r.id) !== String(currentId)).length ? html`<div class="small muted">Outros pedidos: ${h.requests.filter((r) => String(r.id) !== String(currentId)).map((r) => `nº ${r.id} (${fmt.date(r.created_at)}, ${fmt.money(r.amount)}, ${r.contract?.settled_at ? 'quitado' : r.status_text})`).join(' · ')}</div>` : html`<div class="small muted">Primeiro pedido de crédito da loja.</div>`}</div>`;
+  return html`<div class="crh">${head}
+    ${h.requests.length ? html`<div class="crh-list">${h.requests.map((r) => { const st = r.stats, c = r.contract || {}; return html`<div class="crh-r">
+      <div class="row space" style="gap:8px;flex-wrap:wrap"><div><b>Pedido nº ${r.id} · ${r.purpose_text}</b><div class="small muted">${fmt.date(r.created_at)} · pedido ${fmt.money(r.amount)} em ${r.term_months}x${r.partner_name ? ` · ${r.partner_name}` : ''} · ${r.documents} documento(s)</div></div>
+        <div class="row" style="gap:6px">${c.settled_at ? html`<span class="badge green">Quitado em ${fmt.date(c.settled_at)}</span>` : html`<span class="badge ${CR_BADGE[r.status]}">${r.status_text}</span>`}<button class="btn ghost sm" data-crh="${r.id}">Abrir</button></div></div>
+      ${r.offer ? html`<div class="small" style="margin-top:4px">Proposta: ${fmt.money(r.offer.amount)} em ${r.offer.term_months}x de ${fmt.money(r.offer.installment)}${r.offer.rate_month != null ? ` · ${fmt.pct(r.offer.rate_month)} a.m.` : ''}${c.contracted_at ? ` · contratado em ${fmt.date(c.contracted_at)}` : ''}</div>` : ''}
+      ${st.total ? html`<div class="crh-dots" title="Cada quadrado é uma parcela">${r.installments.map((x) => { const late = x.status === 'paid' ? x.paid_on > x.due_date : x.due_date < today(); const cls = x.status === 'paid' ? (late ? 'late' : 'ok') : late ? 'over' : x.status === 'billed' ? 'billed' : ''; return html`<span class="${cls}" title="Parcela ${x.number}: ${fmt.money(x.amount)} · vence ${fmt.date(x.due_date)}${x.status === 'paid' ? ` · paga em ${fmt.date(x.paid_on)}` : ''}${x.anticipated ? ' (antecipada)' : ''}">${x.number}</span>`; })}</div>
+        <div class="small muted">${st.paid}/${st.total} pagas · ${st.paid_on_time} em dia · ${st.paid_late} com atraso${st.paid_late ? ` (média ${st.avg_delay_days}d)` : ''}${st.overdue ? html` · <b class="ptneg">${st.overdue} vencida(s) ${fmt.money(st.overdue_amount)}</b>` : ''} · falta ${fmt.money(st.open_amount)}</div>` : ''}</div>`; })}</div>
+      <div class="crh-leg small muted"><span class="ok"></span> paga em dia <span class="late"></span> paga com atraso <span class="over"></span> vencida <span class="billed"></span> na fatura <span></span> futura</div>` : html`<div class="empty">Esta loja ainda não pediu crédito.</div>`}</div>`;
+}
+
 async function adminCredit(id) {
   const r = await GET('/master/credit/requests/' + id);
   const pr = r.snapshot?.profile || {}, cur = r.current_profile || {};
@@ -256,6 +283,7 @@ async function adminCredit(id) {
       ['Tempo de vendas', `${pr.months_active ?? 0} meses`, pr.growth_pct != null ? `crescimento ${fmt.pct(pr.growth_pct)}` : ''], ['Cartão / estoque', `${fmt.pct(pr.card_share_pct || 0)} no cartão`, `estoque ${fmt.money(pr.stock_value || 0)}`],
       ['Contas a pagar 30 dias', fmt.money(pr.payables_30 || 0), pr.payables_overdue ? `${fmt.money(pr.payables_overdue)} vencidas` : 'nada vencido'], ['A receber (fiado)', fmt.money(pr.receivables_open || 0), '']]
       .map(([k, v, h]) => html`<div class="cr-kpi"><div><small>${k}</small><b>${v}</b>${h ? html`<em>${h}</em>` : ''}</div></div>`)}</div>
+    ${r.credit_history ? crHistoryView(r.credit_history, { currentId: r.id, compact: true }) : ''}
     ${(() => { const a = r.analysis || {}; if (!a.owner_cpf) return html`<div class="banner warn small">A loja ainda não preencheu os dados complementares da análise.</div>`;
       const L = { solteiro: 'Solteiro(a)', casado: 'Casado(a)', uniao_estavel: 'União estável', divorciado: 'Divorciado(a)', viuvo: 'Viúvo(a)', propria: 'Própria', alugada: 'Alugada', familia: 'Com a família', outro: 'Outro', proprio: 'Próprio', alugado: 'Alugado', online: 'Só online',
         nao: 'Não', sim: 'Sim', nao_sei: 'Não sabe', nenhuma: 'Nenhuma', recebiveis: 'Recebíveis de cartão', veiculo: 'Veículo', imovel: 'Imóvel', avalista: 'Avalista' };

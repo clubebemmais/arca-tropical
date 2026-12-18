@@ -1133,3 +1133,18 @@ body.pdv-max .pos-right { top: 10px; }
 .sg-ans { margin-top: 8px; display: grid; gap: 6px; } .sg-ans textarea { width: 100%; }
 .sg-adm.new { border-left: 4px solid #e0a100; } .sg-adm .sg-vote { cursor: default; }
 #sga, #sgo { width: auto; min-width: 170px; } .sg-card .sg-vote { align-self: flex-start; }
+/* ---- Historico de credito (admin) ---- */
+.crh-top { display: grid; grid-template-columns: 240px 1fr; gap: 12px; align-items: stretch; }
+.crh-rate { border-radius: 14px; padding: 14px 16px; color: #fff; background: #6b7a8f; display: grid; align-content: center; }
+.crh-rate.green { background: linear-gradient(150deg, #0b7a51, #13a36e); } .crh-rate.amber { background: linear-gradient(150deg, #a86b00, #d99000); } .crh-rate.red { background: linear-gradient(150deg, #8a1f1f, #c62828); }
+.crh-rate small { opacity: .85; font-size: 12px; } .crh-rate b { font-size: 20px; margin: 2px 0; } .crh-rate span { font-size: 12.5px; opacity: .92; }
+.crh-k { display: grid; grid-template-columns: repeat(auto-fill, minmax(170px, 1fr)); gap: 8px; }
+.crh-k > div { border: 1px solid var(--line); border-radius: 12px; padding: 10px 12px; background: #fff; } .crh-k > div.bad { border-color: #f2c4c4; background: #fff6f6; }
+.crh-k small { display: block; color: var(--muted); font-size: 12px; } .crh-k b { display: block; font-size: 17px; } .crh-k em { font-style: normal; font-size: 12px; color: var(--muted); }
+.crh-list { display: grid; gap: 10px; margin-top: 14px; } .crh-r { border: 1px solid var(--line); border-radius: 14px; padding: 12px 14px; background: #fff; }
+.crh-dots { display: flex; flex-wrap: wrap; gap: 4px; margin: 10px 0 6px; }
+.crh-dots span, .crh-leg span { width: 26px; height: 22px; border-radius: 6px; background: #eef2f7; color: #4a5a70; font-size: 11px; font-weight: 700; display: grid; place-items: center; }
+.crh-dots .ok, .crh-leg .ok { background: #13a36e; color: #fff; } .crh-dots .late, .crh-leg .late { background: #e0a100; color: #fff; } .crh-dots .over, .crh-leg .over { background: #c62828; color: #fff; } .crh-dots .billed, .crh-leg .billed { background: #cfe0f6; color: #1f62a8; }
+.crh-leg { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin-top: 10px; } .crh-leg span { width: 14px; height: 14px; display: inline-block; margin-left: 8px; }
+.crh.compact .crh-top { grid-template-columns: 1fr; }
+@media (max-width: 760px) { .crh-top { grid-template-columns: 1fr; } }
