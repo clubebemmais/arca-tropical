@@ -127,32 +127,7 @@ route('/loja', async () => {
 // A tela de Produtos fica em products.js
 
 // ---------------- ESTOQUE ----------------
-route('/loja/estoque', async () => {
-  const page = layout('Estoque');
-  const edit = can('products.edit') && writable();
-  mount(page, html`<div class="card" id="t"></div>`);
-  const [branches, products] = await Promise.all([GET('/store/branches'), GET('/store/products')]);
-  const moveForm = (kind) => openForm({ title: { in: 'Entrada de mercadorias', out: 'Saída de mercadorias', adjust: 'Ajuste de estoque (+/-)', inventory: 'Inventário (contagem)' }[kind], fields: [
-    { name: 'product_id', label: 'Produto', type: 'select', options: opts(products), required: true }, { name: 'branch_id', label: 'Loja', type: 'select', options: opts(branches), empty: false, col: 6 },
-    { name: 'quantity', label: kind === 'inventory' ? 'Quantidade contada' : kind === 'adjust' ? 'Ajuste (use negativo para reduzir)' : 'Quantidade', type: 'number', required: true, col: 6 },
-    ...(kind === 'in' ? [{ name: 'unit_cost', label: 'Custo unitário (atualiza o custo)', type: 'money', col: 4 }, { name: 'lot', label: 'Lote', col: 4 }, { name: 'expires_on', label: 'Validade', type: 'date', col: 4 }] : []),
-    { name: 'reference', label: 'Observação / documento' }],
-  onSubmit: async (v) => { v.product_id = Number(v.product_id); v.branch_id = Number(v.branch_id); const r = await POST('/store/stock/movements', { ...v, kind }); toast(`Saldo atual: ${fmt.num(r.balance)}`, 'ok'); renderRoute(); } });
-  tabs($('#t'), ['Posição atual', 'Movimentações', 'Validade (30 dias)', 'Produtos parados'], async (i, body) => {
-    if (i === 0) {
-      const rows = await GET('/store/stock');
-      dataTable(body, { rows, toolbar: edit ? html`<button class="btn green" data-k="in">Entrada</button><button class="btn ghost" data-k="out">Saída</button><button class="btn ghost" data-k="adjust">Ajuste</button><button class="btn ghost" data-k="inventory">Inventário</button>${branches.length > 1 ? html`<button class="btn ghost" id="tr">Transferir entre lojas</button>` : ''}` : '',
-        columns: [{ key: 'name', label: 'Produto' }, { key: 'sku', label: 'SKU' }, { key: 'branch', label: 'Loja' }, { key: 'quantity', label: 'Quantidade', num: true, fmt: (v, r) => html`<span style="${Number(v) <= Number(r.min_stock) ? 'color:var(--red);font-weight:700' : ''}">${fmt.num(v)}</span>` }, { key: 'min_stock', label: 'Mínimo', num: true, fmt: fmt.num }, { key: 'max_stock', label: 'Máximo', num: true, fmt: fmt.num }] });
-      $$('[data-k]', body).forEach((b) => b.onclick = () => moveForm(b.dataset.k));
-      const tr = $('#tr', body);
-      if (tr) tr.onclick = () => openForm({ title: 'Transferência entre lojas', fields: [{ name: 'product_id', label: 'Produto', type: 'select', options: opts(products), required: true }, { name: 'from_branch_id', label: 'Origem', type: 'select', options: opts(branches), required: true, col: 6 }, { name: 'to_branch_id', label: 'Destino', type: 'select', options: opts(branches), required: true, col: 6 }, { name: 'quantity', label: 'Quantidade', type: 'number', required: true }],
-        onSubmit: async (v) => { await POST('/store/stock/transfer', { product_id: Number(v.product_id), from_branch_id: Number(v.from_branch_id), to_branch_id: Number(v.to_branch_id), quantity: v.quantity }); toast('Transferência registrada', 'ok'); renderRoute(); } });
-    }
-    if (i === 1) dataTable(body, { rows: await GET('/store/stock/movements'), columns: [{ key: 'created_at', label: 'Data', fmt: fmt.dt }, { key: 'product', label: 'Produto' }, { key: 'branch', label: 'Loja' }, { key: 'kind', label: 'Tipo', fmt: (v) => ({ in: 'Entrada', out: 'Saída', adjust: 'Ajuste', sale: 'Venda', sale_cancel: 'Cancelamento', return: 'Devolução', transfer_in: 'Transf. entrada', transfer_out: 'Transf. saída', inventory: 'Inventário' }[v]) }, { key: 'quantity', label: 'Qtd', num: true, fmt: fmt.num }, { key: 'balance_after', label: 'Saldo', num: true, fmt: fmt.num }, { key: 'lot', label: 'Lote' }, { key: 'expires_on', label: 'Validade', fmt: fmt.date }, { key: 'reference', label: 'Referência' }, { key: 'user_name', label: 'Usuário' }] });
-    if (i === 2) dataTable(body, { rows: await GET('/store/stock/expiring'), empty: 'Nenhum lote vencendo nos próximos 30 dias.', columns: [{ key: 'name', label: 'Produto' }, { key: 'lot', label: 'Lote' }, { key: 'expires_on', label: 'Validade', fmt: fmt.date }, { key: 'branch', label: 'Loja' }, { key: 'quantity', label: 'Qtd', num: true, fmt: fmt.num }] });
-    if (i === 3) dataTable(body, { rows: await GET('/store/stock/stale?days=60'), empty: 'Nenhum produto parado há mais de 60 dias.', columns: [{ key: 'name', label: 'Produto' }, { key: 'quantity', label: 'Estoque', num: true, fmt: fmt.num }, { key: 'last_sale', label: 'Última venda', fmt: (v) => (v ? fmt.date(v) : 'Nunca vendido') }] });
-  });
-}, { ...S, can: () => can('stock.view') });
+// /loja/estoque: ver pages.js
 
 // ---------------- VENDAS ----------------
 function receiptHtml(s) {
@@ -187,20 +162,7 @@ async function showSale(id) {
   const cn = $('#cn', m.footer); if (cn) { cn.onclick = rev('cancel'); $('#dv', m.footer).onclick = rev('return'); }
   return s;
 }
-route('/loja/vendas', async (q) => {
-  const page = layout('Vendas');
-  const from = q.from || daysAgo(30), to = q.to || today();
-  const rows = await GET('/store/sales' + qs({ from, to, status: q.status }));
-  const done = rows.filter((r) => r.status === 'completed');
-  mount(page, html`${kpis([{ k: 'Vendas no período', v: done.length }, { k: 'Total', v: fmt.money(done.reduce((t, r) => t + r.total, 0)), cls: 'green' }, { k: 'Descontos', v: fmt.money(done.reduce((t, r) => t + r.discount, 0)) }, { k: 'Canceladas/devolvidas', v: rows.length - done.length, cls: 'red' }])}<div class="card" id="t"></div>`);
-  dataTable($('#t'), {
-    rows, onRow: (r) => guard(() => showSale(r.id)),
-    toolbar: html`<input type="date" id="from" value="${from}"><input type="date" id="to" value="${to}"><select id="st"><option value="">Todas</option><option value="completed">Concluídas</option><option value="cancelled">Canceladas</option><option value="returned">Devolvidas</option></select><button class="btn ghost" id="ap">Filtrar</button>`,
-    columns: [{ key: 'id', label: '#' }, { key: 'created_at', label: 'Data', fmt: fmt.dt }, { key: 'customer', label: 'Cliente' }, { key: 'seller', label: 'Vendedor' }, { key: 'branch', label: 'Loja' }, { key: 'methods', label: 'Pagamento', fmt: (v) => (v || '').split(', ').map((m) => PAY_NAMES[m] || m).join(', ') }, { key: 'discount', label: 'Desconto', num: true, fmt: fmt.money }, { key: 'total', label: 'Total', num: true, fmt: fmt.money }, { key: 'status', label: 'Status', fmt: badge }],
-  });
-  if (q.status) $('#st').value = q.status;
-  $('#ap').onclick = () => go('/loja/vendas' + qs({ from: $('#from').value, to: $('#to').value, status: $('#st').value }));
-}, { ...S, can: () => can('sales.view') });
+// /loja/vendas: ver pages.js
 
 // (Clientes: ver growth.js)
 
@@ -302,64 +264,12 @@ route('/loja/financeiro', async () => {
 // (Relatórios: ver reports.js)
 
 // ---------------- FUNCIONARIOS ----------------
-route('/loja/funcionarios', async () => {
-  const page = layout('Funcionários e permissões');
-  const rows = await GET('/store/staff');
-  const w = writable();
-  const roles = [['manager', 'Gerente'], ['cashier', 'Operador de caixa'], ['seller', 'Vendedor'], ['stockist', 'Estoquista'], ['finance', 'Financeiro']];
-  const permOpts = Object.entries(PERM_NAMES).filter(([k]) => k !== 'staff.manage' || App.state.me.user.role === 'owner');
-  dataTable(card(page), {
-    rows, toolbar: w ? html`<button class="btn green" id="new">${icon('plus')} Novo funcionário</button>` : '',
-    columns: [{ key: 'name', label: 'Nome' }, { key: 'email', label: 'E-mail' }, { key: 'role', label: 'Função', fmt: (v) => ROLE_NAMES[v] }, { key: 'permissions', label: 'Permissões', fmt: (v, r) => (r.role === 'owner' ? html`<span class="badge green">Acesso total</span>` : html`<span class="small muted">${(v || []).map((p) => PERM_NAMES[p]).join(', ') || '—'}</span>`) }, { key: 'status', label: 'Status', fmt: badge }, { key: 'last_login_at', label: 'Último acesso', fmt: fmt.dt }],
-    actions: w ? (u) => (u.role === 'owner' ? [] : [
-      { label: 'Permissões', onClick: () => openForm({ title: `Permissões – ${u.name}`, fields: [{ name: 'role', label: 'Função', type: 'select', options: roles, empty: false }, { name: 'permissions', label: 'O que este funcionário pode fazer', type: 'checks', options: permOpts }], values: u, onSubmit: async (v) => { await PUT('/store/staff/' + u.id, v); toast('Permissões salvas', 'ok'); renderRoute(); } }) },
-      { label: u.status === 'active' ? 'Suspender' : 'Reativar', cls: u.status === 'active' ? 'danger' : 'green', onClick: () => guard(async () => { await PUT('/store/staff/' + u.id, { status: u.status === 'active' ? 'suspended' : 'active' }); renderRoute(); }) },
-      { label: 'Nova senha', onClick: () => guard(async () => { if (await confirmBox(`Gerar senha temporária para ${u.name}?`, { danger: false })) { const r = await POST(`/store/staff/${u.id}/reset-password`); showSecret('Senha temporária', r.temporary_password); } }) },
-    ]) : null,
-  });
-  if (w) $('#new').onclick = () => {
-    const p = openForm({ title: 'Novo funcionário', intro: html`<p class="muted small">Será gerada uma senha temporária; o funcionário troca no primeiro acesso.</p>`,
-      fields: [{ name: 'name', label: 'Nome', required: true, col: 6 }, { name: 'email', label: 'E-mail (login)', type: 'email', required: true, col: 6 }, { name: 'role', label: 'Função', type: 'select', options: roles, required: true, col: 6 }, { name: 'permissions', label: 'Permissões', type: 'checks', options: permOpts }],
-      values: { role: 'cashier', permissions: ['sales.create'] },
-      onSubmit: async (v) => { const r = await POST('/store/staff', v); showSecret(`Senha temporária de ${r.name}`, r.temporary_password); renderRoute(); } });
-    const DEF = { manager: ['sales.view', 'sales.create', 'sales.discount', 'sales.cancel', 'products.edit', 'stock.view', 'reports.view', 'finance.view'], cashier: ['sales.create'], seller: ['sales.create', 'sales.view'], stockist: ['stock.view', 'products.edit'], finance: ['finance.view', 'reports.view', 'sales.view'] };
-    const f = $('.modal form'); f.role.onchange = () => $$('input[name=permissions]', f).forEach((c) => { c.checked = DEF[f.role.value].includes(c.value); });
-    return p;
-  };
-}, { ...S, can: () => can('staff.manage') });
+// /loja/funcionarios: ver pages.js
 
 // ---------------- CONFIGURACOES / ASSINATURA ----------------
-route('/loja/configuracoes', async () => {
-  const page = layout('Configurações');
-  const branches = await GET('/store/branches');
-  mount(page, html`<div id="sset"></div><div class="grid2"><div class="card"><h2>Lojas (filiais)</h2><div id="br"></div>
-      ${['owner', 'manager', 'finance'].includes(App.state.me.user.role) ? html`<p class="small" style="margin-top:12px"><a href="#/loja/fiscal">Dados da empresa e nota fiscal →</a></p>` : ''}</div>
-    <div class="card"><h2>Minha conta</h2><p>${App.state.me.user.name} · ${App.state.me.user.email}</p>
-      <div class="row"><a class="btn ghost" href="#/trocar-senha">Alterar senha</a><button class="btn ghost" id="sess">Sessões ativas</button>
-      ${App.state.me.user.totp_enabled ? html`<span class="badge green">2FA ativo</span>` : html`<button class="btn green" id="tfa">Ativar 2FA</button>`}</div>
-      ${App.state.me.user.role === 'owner' ? html`<h3 style="margin-top:20px">Seus dados (LGPD)</h3><p class="muted small">Baixe uma cópia completa dos dados da sua empresa.</p><button class="btn ghost" id="exp">${icon('download')} Exportar meus dados</button>` : ''}
-      <h3 style="margin-top:20px">Instalar no celular</h3><p class="muted small">No Android (Chrome): menu ⋮ → "Instalar app". No iPhone (Safari): Compartilhar → "Adicionar à Tela de Início".</p></div></div>`);
-  dataTable($('#br'), { rows: branches, search: false, toolbar: can('staff.manage') && writable() ? html`<button class="btn green sm" id="nb">${icon('plus')} Nova loja</button>` : '', columns: [{ key: 'name', label: 'Loja' }, { key: 'address', label: 'Endereço' }, { key: 'active', label: 'Status', fmt: (v) => badge(v ? 'active' : 'cancelled') }] });
-  const nb = $('#nb'); if (nb) nb.onclick = () => openForm({ title: 'Nova loja', size: 'sm', fields: [{ name: 'name', label: 'Nome', required: true }, { name: 'address', label: 'Endereço' }], onSubmit: async (v) => { await POST('/store/branches', v); toast('Loja criada', 'ok'); renderRoute(); } });
-  $('#sess').onclick = () => guard(mySessions);
-  const tfa = $('#tfa'); if (tfa) tfa.onclick = () => guard(async () => { const m = modal({ title: 'Autenticação em dois fatores', size: 'sm' }); await twoFactorSetup(m.body, () => { m.close(); App.state.me = null; renderRoute(); }); });
-  const exp = $('#exp'); if (exp) exp.onclick = () => download('/store/export');
-  storeSettingsPanel($('#sset')).catch(fail);
-}, S);
+// /loja/configuracoes: ver pages.js
 
-route('/loja/assinatura', async () => {
-  const page = layout('Minha assinatura');
-  const d = await GET('/store/subscription');
-  const s = d.subscription;
-  mount(page, html`${s ? html`<div class="card"><div class="row space"><div><h2 style="margin:0">Plano ${s.plan} ${badge(s.status)}</h2><p class="muted">${CYCLES[s.billing_cycle]} · ${fmt.money(s.price - s.discount)} · vencimento ${fmt.date(s.current_period_end)}</p></div></div>
-    ${kpis([{ k: 'Usuários', v: `${d.usage.users} de ${s.max_users}` }, { k: 'Lojas', v: `${d.usage.branches} de ${s.max_branches}` }])}
-    <p class="small muted">Módulos: ${(s.modules || []).map((m) => MODULE_NAMES[m] || m).join(', ')}</p></div>` : html`<div class="card">Sem assinatura.</div>`}
-    ${d.gateway_enabled ? html`<div class="banner ok">Pague pelo botão <b>Pagar agora</b>: Pix, boleto ou cartão pelo Mercado Pago. A confirmação é automática e reativa o acesso na hora (boleto pode levar até 2 dias úteis).</div>`
-      : html`<div class="banner warn">Pagamento online indisponível no momento. Pague pelos canais informados pelo suporte; a confirmação reativa o acesso automaticamente.</div>`}
-    <div class="card"><h3>Cobranças</h3><div id="p"></div></div>`);
-  dataTable($('#p'), { rows: d.payments, search: false, columns: [{ key: 'due_date', label: 'Vencimento', fmt: fmt.date }, { key: 'amount', label: 'Valor', num: true, fmt: fmt.money }, { key: 'method', label: 'Forma' }, { key: 'status', label: 'Status', fmt: (v, r) => html`${badge(v)}${r.gateway_status === 'in_process' || r.gateway_status === 'pending' ? html` <span class="small muted">aguardando compensação</span>` : ''}` }, { key: 'paid_at', label: 'Pago em', fmt: fmt.dt }],
-    actions: d.gateway_enabled ? (p) => [{ label: 'Pagar agora', cls: 'green', show: ['pending', 'failed'].includes(p.status), onClick: () => guard(async () => { toast('Abrindo o pagamento seguro do Mercado Pago…'); const r = await POST(`/store/subscription/payments/${p.id}/checkout`); window.location.href = r.url; }) }] : null });
-}, { ...S, roles: ['owner'] });
+// /loja/assinatura: ver pages.js
 
 // ---------------- LOJA DE APLICATIVOS ----------------
 const APP_CATS = [['todos', 'Todos os Aplicativos'], ['vendas', 'Vendas'], ['cadastro', 'Cadastro'], ['financeiro', 'Financeiro']];
@@ -375,9 +285,9 @@ route('/loja/aplicativos', async (q) => {
   const mine = apps.filter((a) => ['requested', 'in_progress', 'active'].includes(a.request_status));
   const canRequest = App.state.me.user.role === 'owner' || can('staff.manage');
   mount(page, html`<div class="apps">
-    <div class="apps-hero"><div><h1>Loja de aplicativos</h1><p>Conecte o ARCA às plataformas que você já usa: lojas virtuais, marketplaces, CRM, crédito, assinatura eletrônica e mais.
-      Escolha um aplicativo e solicite a integração: nossa equipe entra em contato para ativar.</p></div>
-      <div class="apps-stats"><div><b>${apps.length}</b><span>aplicativos</span></div><div><b>${mine.filter((a) => a.request_status === 'active').length}</b><span>ativos na sua loja</span></div><div><b>${mine.filter((a) => a.request_status !== 'active').length}</b><span>solicitações em aberto</span></div></div></div>
+    ${pgHero({ pill: '🧩 Integrações', title: 'Loja de aplicativos', text: 'Conecte o ARCA às plataformas que você já usa: lojas virtuais, marketplaces, CRM, crédito, assinatura eletrônica e mais. Escolha um aplicativo e solicite a integração: nossa equipe entra em contato para ativar.',
+      stats: [['Aplicativos disponíveis', apps.length], ['Ativos na sua loja', mine.filter((a) => a.request_status === 'active').length], ['Solicitações em andamento', mine.filter((a) => a.request_status !== 'active').length], ['Categorias', APP_CATS.length - 1]] })}
+    ${mine.length ? html`<div class="pg-mine"><b>Suas integrações</b>${mine.map((a) => html`<button class="pg-mi" data-mine="${a.id}">${appAvatar(a.name)}<span>${a.name}</span>${badge(a.request_status)}</button>`)}</div>` : ''}
     <div class="apps-bar"><div class="seg" id="cats">${APP_CATS.map(([k, l]) => html`<button data-c="${k}" class="${k === cat ? 'on' : ''}">${l} <span class="cnt">${k === 'todos' ? apps.length : apps.filter((a) => a.category === k).length}</span></button>`)}</div>
       <input type="search" id="q" placeholder="Buscar aplicativo…"><label class="small mine"><input type="checkbox" id="mine"> Meus aplicativos</label></div>
     <div class="apps-tags" id="tags"><button data-t="" class="${!tag ? 'on' : ''}">Todos os filtros</button>${tags.map((t) => html`<button data-t="${t}" class="${t === tag ? 'on' : ''}">${t}</button>`)}<button data-t="__third" class="${tag === '__third' ? 'on' : ''}">Suporte terceiro</button></div>
@@ -417,6 +327,7 @@ route('/loja/aplicativos', async (q) => {
     const cx = $('#cx', m.body);
     if (cx) cx.onclick = () => guard(async () => { await POST(`/store/apps/requests/${a.request_id}/cancel`); m.close(); toast('Solicitação cancelada', 'ok'); renderRoute(); });
   };
+  $$('[data-mine]').forEach((b) => b.onclick = () => openApp(apps.find((a) => String(a.id) === b.dataset.mine)));
   $$('#cats button').forEach((b) => b.onclick = () => { cat = b.dataset.c; $$('#cats button').forEach((x) => x.classList.toggle('on', x === b)); draw(); });
   $$('#tags button').forEach((b) => b.onclick = () => { tag = b.dataset.t; $$('#tags button').forEach((x) => x.classList.toggle('on', x === b)); draw(); });
   $('#q').oninput = (e) => { term = e.target.value; draw(); };

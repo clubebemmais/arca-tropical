@@ -318,7 +318,7 @@ router.post('/products-import', requirePermission('products.edit'), express.raw(
 
 // ================= ESTOQUE =================
 router.get('/stock', requirePermission('stock.view'), async (req, res) => {
-  const { rows } = await db.query(`SELECT p.id AS product_id, p.name, p.sku, p.barcode, p.min_stock, p.max_stock, b.id AS branch_id, b.name AS branch, COALESCE(s.quantity,0) AS quantity
+  const { rows } = await db.query(`SELECT p.id AS product_id, p.name, p.sku, p.barcode, p.unit, p.cost, p.min_stock, p.max_stock, b.id AS branch_id, b.name AS branch, COALESCE(s.quantity,0) AS quantity
     FROM products p CROSS JOIN branches b LEFT JOIN stock s ON s.product_id=p.id AND s.branch_id=b.id
     WHERE p.company_id=$1 AND b.company_id=$1 AND p.active AND p.kind='simple' AND b.active AND ($2::bigint IS NULL OR b.id=$2) ORDER BY p.name, b.id`, [cid(req), req.query.branch_id || null]);
   res.json(rows);

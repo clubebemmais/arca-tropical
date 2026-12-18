@@ -243,15 +243,17 @@ route('/loja/clientes', async (q) => {
   let f = FILTERS.find((x) => x[0] === q.f) ? q.f : 'all';
   const totalSpent = rows.reduce((t, r) => t + r.total_spent, 0);
   const buyers = rows.filter((r) => r.purchases > 0).length;
-  mount(page, html`<div class="cust-kpis">${[['👥', 'Clientes', rows.length], ['🛍️', 'Compraram', buyers], ['💰', 'Total comprado', brl(totalSpent)], ['🧾', 'Fiado em aberto', brl(rows.reduce((t, r) => t + r.open_balance, 0))], ['🎂', 'Aniversariantes do mês', ins.birthdays.length]].map(([ic, k, v]) => html`<div class="dash-kpi"><span class="ic">${ic}</span><div><div class="k">${k}</div><div class="v">${v}</div></div></div>`)}</div>
-    <div class="chips" id="chips">${FILTERS.map(([k, l, n]) => html`<button data-f="${k}" class="${k === f ? 'on' : ''}">${l} <span>${n}</span></button>`)}</div><div class="card" id="t"></div>`);
+  const fiado = rows.reduce((t, r) => t + r.open_balance, 0);
+  mount(page, html`${pgHero({ pill: '👥 Clientes', title: 'Seus clientes', text: 'Histórico de compras, fiado, cashback e aniversários. Use os filtros para cobrar, dar parabéns ou chamar quem sumiu pelo WhatsApp.',
+      actions: w ? html`<button class="btn lg lp-white" id="new0">${icon('plus')} Novo cliente</button>` : '',
+      stats: [['Clientes', rows.length, `${buyers} já compraram`], ['Total comprado', brl(totalSpent), buyers ? `ticket médio por cliente ${brl(totalSpent / buyers)}` : ''], ['Fiado em aberto', brl(fiado), fiado ? `${rows.filter((r) => r.overdue_balance > 0).length} com parcela vencida` : 'nada em aberto'], ['Aniversariantes do mês', ins.birthdays.length]] })}
+    <div class="chips pg-chips" id="chips">${FILTERS.map(([k, l, n]) => html`<button data-f="${k}" class="${k === f ? 'on' : ''}">${l} <span>${n}</span></button>`)}</div><div class="card pg-card" id="t"></div>`);
   const draw = () => {
     const def = FILTERS.find((x) => x[0] === f);
     let list = def[3] ? rows.filter(def[3]) : [...rows].filter((r) => r.total_spent > 0).sort((a, b) => b.total_spent - a.total_spent).slice(0, 20);
     if (f === 'birthday') list.sort((a, b) => Number(a.birthdate.slice(8)) - Number(b.birthdate.slice(8)));
     dataTable($('#t'), {
       rows: list, onRow: (c) => guard(() => customerCard(c.id)), empty: 'Nenhum cliente neste filtro.',
-      toolbar: w ? html`<button class="btn green" id="new">${icon('plus')} Novo cliente</button>` : '',
       columns: [{ key: 'name', label: 'Cliente', fmt: (v, r) => html`<div class="row" style="gap:10px;flex-wrap:nowrap">${custAv(v)}<div><b>${v}</b>${r.active ? '' : html` <span class="badge gray">inativo</span>`}<div class="small muted">${r.whatsapp || r.phone || r.document || ''}</div></div></div>` },
         { key: 'purchases', label: 'Compras', num: true }, { key: 'total_spent', label: 'Total gasto', num: true, fmt: fmt.money }, { key: 'ticket_avg', label: 'Ticket médio', num: true, fmt: fmt.money },
         { key: 'days_since', label: 'Última compra', fmt: (v) => html`<span class="${v > 60 ? 'txt-red' : ''}">${daysTxt(v)}</span>` },
@@ -266,7 +268,8 @@ route('/loja/clientes', async (q) => {
         ];
       },
     });
-    const nb = $('#new'); if (nb) nb.onclick = () => openForm({ title: 'Novo cliente', fields: customerFields, values: { active: true }, onSubmit: async (v) => { await POST('/store/customers', v); toast('Cliente cadastrado', 'ok'); renderRoute(); } });
+    const nb = $('#new'); if (nb) nb.onclick = () => $('#new0').click();
+    const n0 = $('#new0'); if (n0) n0.onclick = () => openForm({ title: 'Novo cliente', fields: customerFields, values: { active: true }, onSubmit: async (v) => { await POST('/store/customers', v); toast('Cliente cadastrado', 'ok'); renderRoute(); } });
   };
   $$('#chips button').forEach((b) => b.onclick = () => { f = b.dataset.f; $$('#chips button').forEach((x) => x.classList.toggle('on', x === b)); draw(); });
   draw();
@@ -308,23 +311,7 @@ async function showQuote(id) {
   const qv = $('#qv', m.footer); if (qv) qv.onclick = () => { m.close(); convertQuote(q); };
   return q;
 }
-route('/loja/orcamentos', async () => {
-  const page = layout('Orçamentos');
-  const rows = await GET('/store/quotes');
-  const open = rows.filter((r) => r.status === 'open' && !r.expired);
-  const conv = rows.filter((r) => r.status === 'converted');
-  mount(page, html`${kpis([{ k: 'Em aberto', v: open.length, cls: 'amber' }, { k: 'Valor em aberto', v: brl(open.reduce((t, r) => t + r.total, 0)) }, { k: 'Convertidos', v: conv.length, cls: 'green' },
-    { k: 'Taxa de conversão', v: rows.length ? fmt.pct(conv.length / rows.filter((r) => r.status !== 'cancelled').length * 100 || 0) : '—' }])}<div class="card" id="t"></div>`);
-  dataTable($('#t'), {
-    rows, onRow: (r) => guard(() => showQuote(r.id)), empty: 'Nenhum orçamento ainda. Monte o carrinho no PDV e toque em "Orçamento".',
-    toolbar: writable() ? html`<a class="btn green" href="#/loja/pdv?orcamento=1">${icon('plus')} Novo orçamento</a>` : '',
-    columns: [{ key: 'id', label: 'Nº' }, { key: 'created_at', label: 'Data', fmt: fmt.date }, { key: 'customer', label: 'Cliente', fmt: (v) => v || '—' }, { key: 'items', label: 'Itens', num: true },
-      { key: 'total', label: 'Total', num: true, fmt: fmt.money }, { key: 'valid_until', label: 'Validade', fmt: (v, r) => html`${fmt.date(v)}${r.expired ? html` <span class="badge red">expirado</span>` : ''}` },
-      { key: 'status', label: 'Status', fmt: (v, r) => (v === 'converted' ? html`<span class="badge green">Venda #${r.sale_id}</span>` : badge(v)) }, { key: 'seller', label: 'Vendedor' }],
-    actions: (r) => [{ label: 'WhatsApp', cls: 'wa sm', show: Boolean(r.phone), onClick: () => guard(async () => { const q = await GET('/store/quotes/' + r.id); openWa(q.phone, quoteText(q)); }) },
-      { label: 'Converter', cls: 'green sm', show: r.status === 'open' && writable(), onClick: () => guard(async () => convertQuote(await GET('/store/quotes/' + r.id))) }],
-  });
-}, { ...S, can: () => can('sales.create') });
+// /loja/orcamentos: ver pages.js
 
 // ---------------- METAS E COMISSOES ----------------
 route('/loja/metas', async (q) => {
@@ -364,39 +351,7 @@ route('/loja/metas', async (q) => {
 }, S);
 
 // ---------------- NOTA FISCAL ----------------
-route('/loja/fiscal', async () => {
-  const page = layout('Nota fiscal');
-  const f = await GET('/store/fiscal');
-  const c = f.company;
-  mount(page, html`<div class="banner ${f.ready ? 'ok' : 'warn'}">${f.ready ? 'Tudo pronto para emitir notas fiscais.' : html`<b>A emissão de NFC-e / NF-e ainda não está ativa.</b> Ela depende de um emissor homologado contratado, do certificado digital A1 da empresa e do CSC gerado na SEFAZ do seu estado. Enquanto isso, os comprovantes saem como "documento sem valor fiscal".`}</div>
-    <div class="grid2"><div class="card"><h3>Checklist para emitir notas</h3><div class="fis-checks">${f.checks.map((x) => html`<div class="${x.ok ? 'ok' : ''}"><span>${x.ok ? '✓' : '•'}</span>${x.label}</div>`)}</div>
-      ${f.products.missing_ncm > 0 ? html`<p class="small"><a href="#/loja/produtos">Completar o NCM dos produtos →</a> (no cadastro de cada produto, seção Fiscal, ou pela planilha do Excel)</p>` : ''}
-      <h3 style="margin-top:18px">Emissor de notas</h3>
-      ${f.app_status === 'active' ? html`<p><span class="badge green">Ativo</span></p>` : f.app_status ? html`<p><span class="badge amber">Solicitação ${STATUS[f.app_status]?.[0] || f.app_status}</span> A equipe ARCA entrará em contato para concluir a ativação.</p>`
-        : html`<p class="small muted">Solicite a ativação: a equipe ARCA ajuda a contratar o emissor, instalar o certificado digital e configurar a SEFAZ. A contratação do emissor e do certificado é feita em nome da sua empresa e tem custo à parte.</p>
-          ${App.state.me.user.role === 'owner' && writable() ? html`<button class="btn green" id="req">Solicitar ativação do emissor</button>` : ''}`}</div>
-      <div class="card"><h3>Dados fiscais da empresa</h3><div id="ff"></div></div></div>`);
-  const fields = [{ name: 'legal_name', label: 'Razão social', required: true, col: 8 }, { name: 'trade_name', label: 'Nome fantasia', required: true, col: 4 },
-    { name: 'cnpj', label: 'CNPJ', col: 4 }, { name: 'state_registration', label: 'Inscrição estadual', col: 4 }, { name: 'city_registration', label: 'Inscrição municipal', col: 4 },
-    { name: 'tax_regime', label: 'Regime tributário', type: 'select', options: [['Simples Nacional', 'Simples Nacional'], ['MEI', 'MEI'], ['Simples Nacional - excesso de sublimite', 'Simples – excesso de sublimite'], ['Lucro Presumido', 'Lucro Presumido'], ['Lucro Real', 'Lucro Real']], col: 6 }, { name: 'cnae', label: 'CNAE principal', col: 6 },
-    { name: 'zip', label: 'CEP', col: 3 }, { name: 'street', label: 'Rua', col: 6 }, { name: 'number', label: 'Número', col: 3 }, { name: 'district', label: 'Bairro', col: 5 }, { name: 'city', label: 'Cidade', col: 5 }, { name: 'state', label: 'UF', col: 2 },
-    { type: 'section', label: 'Configuração da NFC-e' }, { name: 'environment', label: 'Ambiente', type: 'select', options: [['homologacao', 'Homologação (testes)'], ['producao', 'Produção']], empty: false, col: 4 },
-    { name: 'nfce_series', label: 'Série', col: 2 }, { name: 'csc_id', label: 'ID do CSC', col: 3 }, { name: 'default_cfop', label: 'CFOP padrão', col: 3 }];
-  const ro = App.state.me.user.role !== 'owner' || !writable();
-  const form = document.createElement('form'); form.className = 'form';
-  mount(form, html`${fields.map((x) => fieldHtml(x, { ...c, ...f.fiscal }[x.name]))}${ro ? html`<p class="small muted c12">Apenas o proprietário altera os dados fiscais.</p>` : html`<div class="c12"><button class="btn green" type="submit">Salvar dados fiscais</button></div>`}`);
-  $('#ff').appendChild(form);
-  if (ro) $$('input,select', form).forEach((i) => { i.disabled = true; });
-  form.onsubmit = (e) => { e.preventDefault(); guard(async () => {
-    const v = readForm(form, fields.map((x) => ({ ...x, keepEmpty: true })));
-    const fiscal = { environment: v.environment, nfce_series: v.nfce_series || '1', csc_id: v.csc_id || '', ...(v.default_cfop ? { default_cfop: v.default_cfop } : {}) };
-    ['environment', 'nfce_series', 'csc_id', 'default_cfop'].forEach((k) => delete v[k]);
-    Object.keys(v).forEach((k) => { if (v[k] === '') v[k] = null; });
-    await PUT('/store/fiscal', { ...v, fiscal }); toast('Dados fiscais salvos', 'ok'); renderRoute();
-  }); };
-  const rq = $('#req'); if (rq) rq.onclick = () => openForm({ title: 'Solicitar emissor de notas', size: 'sm', fields: [{ name: 'contact_name', label: 'Seu nome', required: true }, { name: 'contact_phone', label: 'WhatsApp para contato', required: true }, { name: 'notes', label: 'Observações (estado, volume de notas por mês…)', type: 'textarea' }],
-    values: { contact_name: App.state.me.user.name }, submitLabel: 'Enviar solicitação', onSubmit: async (v) => { await POST(`/store/apps/${f.app_id}/request`, v); toast('Solicitação enviada! Entraremos em contato.', 'ok'); renderRoute(); } });
-}, { ...S, roles: ['owner', 'manager', 'finance'] });
+// /loja/fiscal: ver pages.js
 
 // ---------------- CONFIGURACOES DA LOJA ----------------
 async function storeSettingsPanel(container) {
@@ -456,19 +411,4 @@ async function storeTicket(id) {
   $('#sd', m.footer).onclick = () => guard(async () => { const b = $('#rp textarea', m.body).value.trim(); if (!b) return toast('Escreva a mensagem', 'err'); await POST(`/store/support/tickets/${t.id}/messages`, { body: b }); m.close(); toast('Mensagem enviada ao suporte', 'ok'); renderRoute(); });
   const cl = $('#cl', m.footer); if (cl) cl.onclick = () => guard(async () => { await POST(`/store/support/tickets/${t.id}/close`); m.close(); toast('Chamado encerrado. Obrigado!', 'ok'); renderRoute(); });
 }
-route('/loja/suporte', async (q) => {
-  const page = layout('Suporte');
-  const rows = await GET('/store/support/tickets');
-  const demo = App.state.me.company?.is_demo;
-  mount(page, html`<div class="card sup-hero"><div><h2 style="margin:0">Como podemos ajudar?</h2><p class="muted">Abra um chamado e acompanhe a resposta por aqui. Você também recebe um aviso por e-mail quando respondermos.</p></div>
-    ${demo ? html`<span class="small muted">O suporte fica disponível depois de criar sua conta.</span>` : html`<button class="btn green lg" id="nt">${icon('plus')} Abrir chamado</button>`}</div><div class="card" id="t"></div>`);
-  dataTable($('#t'), { rows, onRow: (r) => guard(() => storeTicket(r.id)), empty: 'Nenhum chamado aberto até agora.',
-    columns: [{ key: 'id', label: '#' }, { key: 'subject', label: 'Assunto', fmt: (v) => html`<b>${v}</b>` }, { key: 'status', label: 'Situação', fmt: (v) => html`<span class="badge ${TKS[v][1]}">${TKS[v][0]}</span>` },
-      { key: 'opened_by_name', label: 'Aberto por' }, { key: 'messages', label: 'Mensagens', num: true }, { key: 'updated_at', label: 'Atualizado', fmt: fmt.dt }] });
-  const nt = $('#nt'); if (nt) nt.onclick = () => openForm({ title: 'Abrir chamado', fields: [{ name: 'subject', label: 'Assunto', required: true, col: 12, placeholder: 'Ex.: Não consigo fechar o caixa' },
-    { name: 'category', label: 'Tipo', type: 'select', empty: false, col: 6, options: [['duvida', 'Dúvida'], ['problema', 'Problema / erro'], ['financeiro', 'Financeiro / assinatura'], ['sugestao', 'Sugestão'], ['outro', 'Outro']] },
-    { name: 'priority', label: 'Urgência', type: 'select', empty: false, col: 6, options: [['normal', 'Normal'], ['baixa', 'Baixa'], ['alta', 'Alta'], ['urgente', 'Urgente – loja parada']] },
-    { name: 'body', label: 'Descreva o que aconteceu', type: 'textarea', required: true }], values: { category: 'duvida', priority: 'normal' }, submitLabel: 'Enviar chamado',
-    onSubmit: async (v) => { const t = await POST('/store/support/tickets', v); toast(`Chamado #${t.id} aberto. Responderemos em breve.`, 'ok'); renderRoute(); } });
-  if (q.id) storeTicket(q.id).catch(fail);
-}, S);
+// /loja/suporte: ver pages.js

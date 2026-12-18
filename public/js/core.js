@@ -149,15 +149,17 @@ function showSecret(title, text) {
 
 // ---------- Tabela ----------
 /* columns: [{key,label,num,fmt:(v,row)=>html, sort:false}] actions:(row)=>[{label,cls,onClick,show}] */
-function dataTable(container, { columns, rows, actions, search = true, empty = 'Nenhum registro encontrado.', toolbar, onRow }) {
-  let q = '', sortKey = null, dir = 1;
+function dataTable(container, { columns, rows, actions, search = true, empty = 'Nenhum registro encontrado.', toolbar, onRow, pageSize = 50 }) {
+  let q = '', sortKey = null, dir = 1, shown = pageSize;
   const render = () => {
     let list = rows;
     if (q) { const n = q.toLowerCase(); list = list.filter((r) => columns.some((c) => String(r[c.key] ?? '').toLowerCase().includes(n))); }
     if (sortKey) list = [...list].sort((a, b) => { const x = a[sortKey], y = b[sortKey]; return (x == null ? -1 : y == null ? 1 : typeof x === 'number' ? x - y : String(x).localeCompare(String(y), 'pt-BR')) * dir; });
     mount($('.tbody-wrap', container), list.length ? html`<div class="tablewrap"><table><thead><tr>${columns.map((c) => html`<th class="${c.num ? 'num' : ''}" data-k="${c.key}">${c.label}${sortKey === c.key ? (dir > 0 ? ' ▲' : ' ▼') : ''}</th>`)}${actions ? html`<th></th>` : ''}</tr></thead>
-      <tbody>${list.map((r, i) => html`<tr data-i="${rows.indexOf(r)}" ${onRow ? raw('style="cursor:pointer"') : ''}>${columns.map((c) => html`<td class="${c.num ? 'num' : ''}">${c.fmt ? c.fmt(r[c.key], r) : r[c.key] ?? '—'}</td>`)}${actions ? html`<td class="right nowrap">${actions(r).filter((a) => a.show !== false).map((a, j) => html`<button class="btn sm ${a.cls || 'ghost'}" data-a="${j}">${a.label}</button> `)}</td>` : ''}</tr>`)}</tbody></table></div>
-      <div class="muted small" style="margin-top:8px">${list.length} registro(s)</div>` : html`<div class="empty">${empty}</div>`);
+      <tbody>${list.slice(0, shown).map((r, i) => html`<tr data-i="${rows.indexOf(r)}" ${onRow ? raw('style="cursor:pointer"') : ''}>${columns.map((c) => html`<td class="${c.num ? 'num' : ''}">${c.fmt ? c.fmt(r[c.key], r) : r[c.key] ?? '—'}</td>`)}${actions ? html`<td class="right nowrap">${actions(r).filter((a) => a.show !== false).map((a, j) => html`<button class="btn sm ${a.cls || 'ghost'}" data-a="${j}">${a.label}</button> `)}</td>` : ''}</tr>`)}</tbody></table></div>
+      <div class="dt-foot muted small"><span>${list.length > shown ? `Mostrando ${shown} de ${list.length} registro(s)` : `${list.length} registro(s)`}</span>${list.length > shown ? html`<button class="btn ghost sm" data-more>Mostrar mais ${Math.min(pageSize, list.length - shown)}</button><button class="btn ghost sm" data-all>Mostrar todos</button>` : ''}</div>` : html`<div class="empty">${empty}</div>`);
+    const mo = $('[data-more]', container); if (mo) mo.onclick = () => { shown += pageSize; render(); };
+    const al = $('[data-all]', container); if (al) al.onclick = () => { shown = list.length; render(); };
     $$('th[data-k]', container).forEach((th) => th.onclick = () => { const k = th.dataset.k; dir = sortKey === k ? -dir : 1; sortKey = k; render(); });
     $$('tbody tr', container).forEach((tr) => {
       const r = rows[tr.dataset.i];
@@ -166,7 +168,7 @@ function dataTable(container, { columns, rows, actions, search = true, empty = '
     });
   };
   mount(container, html`<div class="toolbar">${search ? html`<input type="search" placeholder="Filtrar…" aria-label="Filtrar">` : ''}<div class="grow"></div>${toolbar || ''}</div><div class="tbody-wrap"></div>`);
-  const s = $('input[type=search]', container); if (s) s.oninput = () => { q = s.value; render(); };
+  const s = $('input[type=search]', container); if (s) s.oninput = () => { q = s.value; shown = pageSize; render(); };
   render();
   return { set rows(v) { rows = v; render(); } };
 }
