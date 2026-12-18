@@ -166,7 +166,7 @@ route('/loja/funcionarios', async () => {
   const roles = [['manager', 'Gerente'], ['cashier', 'Operador de caixa'], ['seller', 'Vendedor'], ['stockist', 'Estoquista'], ['finance', 'Financeiro']];
   const ROLE_IC = { owner: '👑', manager: '🧭', cashier: '💵', seller: '🛍️', stockist: '📦', finance: '📊' };
   const permOpts = Object.entries(PERM_NAMES).filter(([k]) => k !== 'staff.manage' || App.state.me.user.role === 'owner');
-  const DEF = { manager: ['sales.view', 'sales.create', 'sales.discount', 'sales.cancel', 'products.edit', 'stock.view', 'reports.view', 'finance.view'], cashier: ['sales.create'], seller: ['sales.create', 'sales.view'], stockist: ['stock.view', 'products.edit'], finance: ['finance.view', 'reports.view', 'sales.view'] };
+  const DEF = { manager: ['sales.view', 'sales.create', 'sales.discount', 'sales.cancel', 'products.edit', 'stock.view', 'reports.view', 'finance.view', 'hr.manage'], cashier: ['sales.create'], seller: ['sales.create', 'sales.view'], stockist: ['stock.view', 'products.edit'], finance: ['finance.view', 'reports.view', 'sales.view'] };
   const active = rows.filter((u) => u.status === 'active');
   const recent = rows.filter((u) => u.last_login_at && Date.now() - new Date(u.last_login_at) < 7 * 864e5).length;
   const max = App.state.me.company?.max_users;

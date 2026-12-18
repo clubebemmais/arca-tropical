@@ -33,7 +33,7 @@ const STATUS = {
 const badge = (s) => { const [t, c] = STATUS[s] || [s, '']; return html`<span class="badge ${c}">${t}</span>`; };
 const ROLE_NAMES = { admin: 'Administrador', reseller: 'Revendedor', owner: 'Proprietário', manager: 'Gerente', cashier: 'Operador de caixa', stockist: 'Estoquista', finance: 'Financeiro', seller: 'Vendedor' };
 const PAY_NAMES = { cash: 'Dinheiro', pix: 'Pix', debit: 'Débito', credit: 'Crédito', transfer: 'Transferência', store_credit: 'Credário', balance: 'Saldo do cliente' };
-const PERM_NAMES = { 'sales.view': 'Visualizar vendas', 'sales.create': 'Realizar vendas', 'sales.discount': 'Aplicar descontos', 'sales.cancel': 'Cancelar vendas', 'finance.view': 'Consultar financeiro', 'products.edit': 'Alterar produtos', 'stock.view': 'Consultar estoque', 'staff.manage': 'Gerenciar funcionários', 'reports.view': 'Visualizar relatórios' };
+const PERM_NAMES = { 'sales.view': 'Visualizar vendas', 'sales.create': 'Realizar vendas', 'sales.discount': 'Aplicar descontos', 'sales.cancel': 'Cancelar vendas', 'finance.view': 'Consultar financeiro', 'products.edit': 'Alterar produtos', 'stock.view': 'Consultar estoque', 'staff.manage': 'Gerenciar funcionários', 'reports.view': 'Visualizar relatórios', 'hr.manage': 'Departamento pessoal e ponto' };
 const CYCLES = { monthly: 'Mensal', quarterly: 'Trimestral', semiannual: 'Semestral', annual: 'Anual' };
 const localISO = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
 const today = () => localISO(new Date());
@@ -189,7 +189,7 @@ const chartCard = (id, title) => html`<div class="card"><h3>${title}</h3><div cl
 
 // ---------- Icones (SVG em linha) ----------
 const ICONS = {
-  home: 'M3 11l9-8 9 8v9a2 2 0 0 1-2 2h-4v-7H9v7H5a2 2 0 0 1-2-2z', building: 'M4 21V5a2 2 0 0 1 2-2h8a2 2 0 0 1 2 2v16M16 9h2a2 2 0 0 1 2 2v10M8 7h4M8 11h4M8 15h4M2 21h20',
+  home: 'M3 11l9-8 9 8v9a2 2 0 0 1-2 2h-4v-7H9v7H5a2 2 0 0 1-2-2z', clock: 'M12 22a10 10 0 1 0 0-20 10 10 0 0 0 0 20zM12 6v6l4 2', idcard: 'M3 5h18a1 1 0 0 1 1 1v12a1 1 0 0 1-1 1H3a1 1 0 0 1-1-1V6a1 1 0 0 1 1-1zM9 11a2 2 0 1 0 0-4 2 2 0 0 0 0 4zM5 16c.6-1.8 2-3 4-3s3.4 1.2 4 3M15 9h4M15 13h4', building: 'M4 21V5a2 2 0 0 1 2-2h8a2 2 0 0 1 2 2v16M16 9h2a2 2 0 0 1 2 2v10M8 7h4M8 11h4M8 15h4M2 21h20',
   users: 'M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2M9 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8M22 21v-2a4 4 0 0 0-3-3.9M16 3.1a4 4 0 0 1 0 7.8',
   handshake: 'M11 17l2 2a1.5 1.5 0 0 0 2-2M14 14l2.5 2.5a1.5 1.5 0 0 0 2-2L15 11M3 11l6-6 4 2 3-1 5 5-3 3M3 11l4 4 3-1',
   layers: 'M12 2 2 7l10 5 10-5-10-5zM2 17l10 5 10-5M2 12l10 5 10-5', repeat: 'M17 1l4 4-4 4M3 11V9a4 4 0 0 1 4-4h14M7 23l-4-4 4-4M21 13v2a4 4 0 0 1-4 4H3',
@@ -268,7 +268,7 @@ function menuFor(me) {
     can('stock.view') && ['/loja/estoque', 'Estoque', 'boxes'], can('sales.view') && ['/loja/vendas', 'Vendas', 'receipt'], can('sales.create') && ['/loja/orcamentos', 'Orçamentos', 'clipboard'], ['/loja/clientes', 'Clientes', 'users'], ['/loja/metas', 'Metas e comissões', 'target'],
     hasModule('suppliers') && ['/loja/fornecedores', 'Fornecedores', 'truck'], hasModule('purchases') && ['/loja/compras', 'Compras', 'bag'],
     hasModule('finance') && can('finance.view') && ['/loja/financeiro', 'Financeiro', 'money'], ['/loja/relatorios', 'Relatórios', 'chart'],
-    can('staff.manage') && ['/loja/funcionarios', 'Funcionários', 'user'], ['owner', 'manager', 'finance'].includes(me.user.role) && ['/loja/fiscal', 'Nota fiscal', 'file'], ['owner', 'manager', 'finance'].includes(me.user.role) && ['/loja/credito', 'Crédito para o negócio', 'coin'], ['/loja/aplicativos', 'Loja de aplicativos', 'apps'], ['/loja/configuracoes', 'Configurações', 'gear'],
+    can('staff.manage') && ['/loja/funcionarios', 'Funcionários', 'user'], can('hr.manage') && ['/loja/dp', 'Departamento pessoal', 'idcard'], ['/loja/ponto', 'Meu ponto', 'clock'], ['owner', 'manager', 'finance'].includes(me.user.role) && ['/loja/fiscal', 'Nota fiscal', 'file'], ['owner', 'manager', 'finance'].includes(me.user.role) && ['/loja/credito', 'Crédito para o negócio', 'coin'], ['/loja/aplicativos', 'Loja de aplicativos', 'apps'], ['/loja/configuracoes', 'Configurações', 'gear'],
     me.user.role === 'owner' && ['/loja/assinatura', 'Minha assinatura', 'card'], ['/loja/suporte', 'Suporte', 'help'],
   ].filter(Boolean);
 }

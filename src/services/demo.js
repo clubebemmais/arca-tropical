@@ -136,6 +136,35 @@ async function createDemo({ ip, hours = 24 }) {
     const kitCost = round2(kitItems.reduce((t, [n, q]) => t + byName(n).cost * q, 0));
     const kit = (await c.query(`INSERT INTO products (company_id, name, internal_code, category_id, unit, cost, price, kind, description) VALUES ($1,'Cesta básica (kit)','K001',$2,'UN',$3,79.9,'kit','Kit de exemplo: ao vender, o estoque sai de cada item') RETURNING id`, [cid, cats.Mercearia, kitCost])).rows[0].id;
     for (const [n, q] of kitItems) await c.query('INSERT INTO product_kit_items (company_id, kit_id, product_id, quantity) VALUES ($1,$2,$3,$4)', [cid, kit, byName(n).id, q]);
+    // departamento pessoal: fichas, jornada e 3 semanas de ponto do vendedor e do visitante
+    await c.query(`INSERT INTO hr_profiles (user_id, company_id, job_title, admission_date, start_time, clock_enabled) VALUES ($1,$2,'Vendedor',$3,'08:00',true), ($4,$2,'Proprietário',$3,'08:00',true)`, [seller, cid, d(-200), user]);
+    {
+      let nsr = 0, prevHash = 'inicio';
+      const mark = async (uid, day, hhmm, source = 'self', note = null) => {
+        nsr++;
+        const at = new Date(`${day}T${hhmm}:00-03:00`).toISOString();
+        const hash = crypto.createHash('sha256').update(`${prevHash}|${cid}|${uid}|${nsr}|${at}|${source}`).digest('hex'); prevHash = hash;
+        await c.query(`INSERT INTO time_entries (company_id, user_id, nsr, at, source, note, created_by, hash) VALUES ($1,$2,$3,$4,$5,$6,$2,$7)`, [cid, uid, nsr, at, source, note, hash]);
+      };
+      const mm = (base, jitter) => { const t = base + Math.round((rand() - 0.5) * 2 * jitter); return `${String(Math.floor(t / 60)).padStart(2, '0')}:${String(t % 60).padStart(2, '0')}`; };
+      const nowMin = (() => { const n = new Date(Date.now() - 3 * 3600 * 1000); return n.getUTCHours() * 60 + n.getUTCMinutes(); })();
+      for (let back = 21; back >= 0; back--) {
+        const day = d(-back); const wd = new Date(`${day}T12:00:00Z`).getUTCDay();
+        if (wd === 0) continue;
+        for (const [uid, skip] of [[seller, back === 9], [user, back === 4]]) {
+          if (skip) continue; // uma falta de exemplo para cada um
+          const plan = wd === 6 ? [mm(480, 6), mm(720, 8)] : [mm(482, 9), mm(720, 6), mm(780, 6), mm(uid === seller && back === 3 ? 1140 : 1080, 12)];
+          for (const [k, t] of plan.entries()) {
+            const tm = Number(t.slice(0, 2)) * 60 + Number(t.slice(3));
+            if (back === 0 && tm > nowMin) break;
+            if (back === 6 && uid === seller && k === 3) break; // dia com marcacao incompleta
+            await mark(uid, day, t);
+          }
+        }
+      }
+      await c.query(`INSERT INTO time_requests (company_id, user_id, at, reason) VALUES ($1,$2,$3,'Esqueci de registrar a saída (exemplo)')`, [cid, seller, new Date(`${d(-6)}T18:02:00-03:00`).toISOString()]);
+      await c.query(`INSERT INTO time_day_notes (company_id, user_id, day, kind, note, created_by) VALUES ($1,$2,$3,'atestado','Consulta médica (exemplo)',$4)`, [cid, user, d(-4), user]);
+    }
     const util = (await c.query("INSERT INTO categories (company_id, name) VALUES ($1,'Utilidades') RETURNING id", [cid])).rows[0].id;
     const grp = (await c.query(`INSERT INTO products (company_id, name, internal_code, category_id, unit, cost, price, kind) VALUES ($1,'Chinelo de dedo','G001',$2,'PAR',11.5,24.9,'group') RETURNING id`, [cid, util])).rows[0].id;
     let vi = 0;

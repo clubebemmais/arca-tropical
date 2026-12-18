@@ -7,7 +7,7 @@ const IMP_COOKIE = 'arca_suporte'; // modo suporte (somente leitura) aberto pelo
 const COMPANY_ROLES = ['owner', 'manager', 'cashier', 'stockist', 'finance', 'seller'];
 const ALL_PERMISSIONS = [
   'sales.view', 'sales.create', 'sales.discount', 'sales.cancel', 'finance.view',
-  'products.edit', 'stock.view', 'staff.manage', 'reports.view',
+  'products.edit', 'stock.view', 'staff.manage', 'reports.view', 'hr.manage',
 ];
 // Assinaturas com acesso de escrita. Demais estados: somente leitura (dados preservados e exportaveis).
 const WRITABLE_SUB = ['trial', 'active', 'expiring', 'overdue'];
