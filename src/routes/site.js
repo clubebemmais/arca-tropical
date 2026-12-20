@@ -520,6 +520,8 @@ module.exports = function register(app) {
     if (!/^[a-z0-9-]{3,40}$/i.test(req.params.slug)) return res.status(404).type('html').send('Catálogo não encontrado');
     res.type('html').set('Cache-Control', 'no-cache').send(await catalogPage(req.params.slug));
   });
+  // Limpa a copia guardada do site no aparelho (resolve celular preso numa versao antiga)
+  app.get('/limpar', (_req, res) => res.type('html').set({ 'Cache-Control': 'no-store', 'Clear-Site-Data': '"cache"' }).send('<!doctype html><html lang="pt-BR"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Atualizando…</title></head><body style="font-family:system-ui,sans-serif;text-align:center;padding:60px 20px"><h2>Atualizando o sistema neste aparelho…</h2><p>Só um instante.</p><script src="/js/clear.js"></script></body></html>'));
   // Link de pagamento da mensalidade que a loja cobra do proprio cliente
   app.get('/pagar/:token', (req, res) => {
     if (!/^[A-Za-z0-9_-]{20,40}$/.test(req.params.token)) return res.status(404).type('html').send('Cobrança não encontrada');

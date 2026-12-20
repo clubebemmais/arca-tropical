@@ -173,6 +173,18 @@ router.post('/accountant-apply', signupLimiter, async (req, res) => {
 require('./store-pro').publicRoutes(router);
 require('./store-ops').publicRoutes(router);
 require('./site-ops').publicRoutes(router);
+
+// Erros que acontecem no aparelho do usuario (para a equipe ver nos registros do servidor)
+const clientErrHits = new Map();
+router.post('/client-error', require('express').text({ type: '*/*', limit: '8kb' }), (req, res) => {
+  const k = req.ip; const now = Date.now(); const h = (clientErrHits.get(k) || []).filter((t) => now - t < 600e3);
+  if (h.length < 20) {
+    h.push(now); clientErrHits.set(k, h); if (clientErrHits.size > 2000) clientErrHits.clear();
+    let d = {}; try { d = typeof req.body === 'string' ? JSON.parse(req.body) : req.body || {}; } catch { /* ignora */ }
+    console.error('[cliente]', JSON.stringify({ kind: d.kind, message: String(d.message || '').slice(0, 500), source: String(d.source || '').slice(0, 200), line: d.line, page: String(d.page || '').slice(0, 120), ua: String(d.ua || '').slice(0, 200) }));
+  }
+  res.status(204).end();
+});
 router.get('/testimonials', async (_req, res) => res.set('Cache-Control', 'public, max-age=300').json((await db.query("SELECT author, role, store, city, body, rating FROM testimonials WHERE status='approved' AND consent ORDER BY approved_at DESC LIMIT 12")).rows));
 router.get('/status', async (_req, res) => res.set('Cache-Control', 'no-cache').json(await require('./site').statusData()));
 module.exports = router;

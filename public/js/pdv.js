@@ -37,7 +37,7 @@ window.addEventListener('offline', () => PDV.badge());
 setInterval(() => PDV.sync(), 30000);
 
 const PAY_ICONS = { cash: '💵', pix: '⚡', debit: '💳', credit: '💳', transfer: '🏦', store_credit: '📒' };
-let pdvSound = localStorage.getItem('arca_pdv_sound') !== '0';
+let pdvSound = (() => { try { return localStorage.getItem('arca_pdv_sound') !== '0'; } catch { return true; } })();
 function beep(ok = true) {
   if (!pdvSound) return;
   try {
