@@ -125,6 +125,18 @@ function storeRoutes(router, { cid }) {
     res.json(out);
   });
 
+  // ================= DEPOIMENTO DA LOJA PARA O SITE =================
+  router.get('/testimonial', async (req, res) => res.json((await db.query('SELECT * FROM testimonials WHERE company_id=$1 ORDER BY id DESC LIMIT 1', [cid(req)])).rows[0] || null));
+  router.post('/testimonial', async (req, res) => {
+    if (req.user.role !== 'owner') throw new HttpError(403, 'Somente o proprietário envia o depoimento da loja');
+    const d = parse(z.object({ author: z.string().trim().min(2).max(80), role: z.string().trim().max(60).optional().nullable(), city: z.string().trim().max(80).optional().nullable(), body: z.string().trim().min(20, 'Conte um pouco mais (pelo menos 20 letras)').max(600), rating: z.coerce.number().int().min(1).max(5), consent: z.literal(true, { message: 'Marque a autorização para publicar' }) }), req.body);
+    const co = (await db.query('SELECT trade_name, city FROM companies WHERE id=$1', [cid(req)])).rows[0];
+    await db.query("DELETE FROM testimonials WHERE company_id=$1 AND status='pending'", [cid(req)]);
+    const t = (await db.query('INSERT INTO testimonials (company_id, user_id, author, role, store, city, body, rating, consent) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,true) RETURNING *', [cid(req), req.user.id, d.author, d.role || null, co.trade_name, d.city || co.city || null, d.body, d.rating])).rows[0];
+    await db.query("INSERT INTO notifications (kind, title, body) VALUES ('suggestion', $1, $2)", [`Novo depoimento: ${co.trade_name}`, d.body.slice(0, 200)]);
+    res.status(201).json(t);
+  });
+
   // ================= U10 NFC-e (emissor contratado) =================
   router.get('/fiscal/provider', async (req, res) => {
     const s = await storeSettings.get(cid(req));

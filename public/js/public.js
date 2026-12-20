@@ -109,6 +109,11 @@ route('/', async () => {
       <ul><li>${p.max_branches === 1 ? '1 loja' : `Até ${p.max_branches} lojas`}</li><li>${p.max_users} usuários</li>${(p.modules || []).slice(0, 8).map((m) => html`<li>${MODULE_NAMES[m] || m}</li>`)}</ul>
       ${p.trial_days ? html`<div class="small muted">${p.trial_days} dias grátis</div>` : ''}<a class="btn ${i === 1 ? 'green' : ''} lg" href="#/cadastro?plan=${p.id}">Começar agora</a></div>`)}</div></section>
 
+  <section class="lp-wrap lp-sec" id="tour"><div class="lp-head reveal"><span class="lp-kicker">Tour</span><h2>Veja o sistema em 1 minuto</h2><p>Uma venda no PDV, o estoque, o financeiro e o catálogo online, gravados direto do sistema.</p></div>
+    <div class="lp-video reveal"><video controls preload="none" playsinline poster="/video/tour-poster.jpg"><source src="/video/tour.mp4" type="video/mp4"></video></div>
+    <div class="lp-tools reveal"><a href="/calculadora">🧮 Quanto custa não controlar a loja?</a><a href="/comparar-planos">📊 Comparar planos e descobrir o ideal</a><a href="/ajuda">📚 Central de ajuda</a><a href="/blog">📝 Blog com dicas de gestão</a></div></section>
+  <section class="lp-wrap lp-sec" id="depoimentos" hidden></section>
+
   <section class="lp-wrap lp-sec" id="faq"><div class="lp-head reveal"><span class="lp-kicker">Dúvidas</span><h2>Perguntas frequentes</h2></div>
     <div class="lp-faq">${LP_FAQ.map(([q, a]) => html`<details class="reveal"><summary>${q}<span>+</span></summary><p>${a}</p></details>`)}</div></section>
 
@@ -117,9 +122,14 @@ route('/', async () => {
 
   <footer class="lp-foot lp-wrap"><div class="lp-logo"><img src="${logo()}" alt="">${brandName()}</div>
     <div class="row">${LP_SEG_PAGES.map(([slug, , name]) => html`<a href="/para/${slug}">${name}</a>`)}</div>
-    <div class="row"><a href="#/planos">Planos</a><a href="/seja-revendedor">Seja revendedor</a><a href="/seja-contador">Sou contador</a><a href="#/contato">Contato e suporte</a><a href="#/privacidade">Privacidade</a><a href="#/login">Entrar</a></div>
+    <div class="row"><a href="/comparar-planos">Planos</a><a href="/blog">Blog</a><a href="/ajuda">Ajuda</a><a href="/status">Status</a><a href="/seja-revendedor">Seja revendedor</a><a href="/seja-contador">Sou contador</a><a href="#/contato">Contato e suporte</a><a href="#/privacidade">Privacidade</a><a href="#/login">Entrar</a></div>
     <span class="muted small">© ${new Date().getFullYear()} ${brandName()}</span></footer></div>`);
   landingFx(plans);
+  fetch('/api/public/testimonials').then((r) => r.json()).then((list) => {
+    const el = $('#depoimentos'); if (!el || !Array.isArray(list) || !list.length) return;
+    el.hidden = false;
+    mount(el, html`<div class="lp-head"><span class="lp-kicker">Depoimentos</span><h2>Quem usa, recomenda</h2></div><div class="lp-tst">${list.map((t) => html`<figure><div class="st">${'★'.repeat(t.rating)}</div><blockquote>"${t.body}"</blockquote><figcaption><b>${t.author}</b>${t.role ? ` · ${t.role}` : ''}<span>${t.store}${t.city ? ` · ${t.city}` : ''}</span></figcaption></figure>`)}</div>`);
+  }).catch(() => {});
 });
 
 function landingFx(plans) {

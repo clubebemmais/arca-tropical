@@ -14,7 +14,8 @@ const RULES = [
   ['*', /^\/companies\/\d+\/(status|renew|plan|subscriptions)$/, ['finance']],
   ['GET', /^\/users(\/\d+\/sessions)?$/, ['support']],
   ['*', /^\/users\/\d+\/reset-password$/, ['support']],
-  ['*', /^\/(tickets|support-canned|support-sla|suggestions|changelog)(\/|$)/, ['support']],
+  ['*', /^\/(tickets|support-canned|support-sla|suggestions|changelog|status-notice)(\/|$)/, ['support']],
+  ['*', /^\/(blog-posts|testimonials)(\/|$)/, ['support', 'sales']],
   ['*', /^\/announcements(\/|$)/, ['support', 'sales']],
   ['*', /^\/(payments|subscriptions|commissions|withdrawals|dunning|reconciliation|commission-rules)(\/|$)/, ['finance']],
   ['*', /^\/credit(\/|$)/, ['finance']],
@@ -38,9 +39,9 @@ function allowed(profile, method, path) {
 
 // Menus do painel liberados por perfil (o frontend usa esta lista)
 const MENU = {
-  support: ['/master', '/master/busca', '/master/empresas', '/master/empresa', '/master/saude-clientes', '/master/usuarios', '/master/suporte', '/master/sugestoes', '/master/novidades', '/master/comunicados'],
+  support: ['/master', '/master/busca', '/master/empresas', '/master/empresa', '/master/saude-clientes', '/master/usuarios', '/master/suporte', '/master/sugestoes', '/master/novidades', '/master/comunicados', '/master/site'],
   finance: ['/master', '/master/busca', '/master/empresas', '/master/empresa', '/master/saude-clientes', '/master/assinaturas', '/master/pagamentos', '/master/conciliacao', '/master/comissoes', '/master/saques', '/master/cobranca', '/master/credito', '/master/metricas'],
-  sales: ['/master', '/master/busca', '/master/empresas', '/master/empresa', '/master/saude-clientes', '/master/revendedores', '/master/planos', '/master/leads', '/master/metricas', '/master/comunicados'],
+  sales: ['/master', '/master/busca', '/master/empresas', '/master/empresa', '/master/saude-clientes', '/master/revendedores', '/master/planos', '/master/leads', '/master/metricas', '/master/comunicados', '/master/site'],
 };
 
 module.exports = { PROFILES, allowed, MENU };

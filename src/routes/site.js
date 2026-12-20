@@ -172,11 +172,11 @@ function page({ title, desc, url, ld, body }) {
 </head>
 <body class="site">
   <nav class="lp-nav site-nav"><a class="lp-logo" href="/"><img src="/img/logo.svg" alt="">${BRAND}</a>
-    <div class="lp-links"><a href="/#/">Início</a><a href="/#/planos">Planos</a><a href="/seja-revendedor">Seja revendedor</a><a class="btn ghost sm" href="/#/login">Entrar</a><button class="btn green sm" data-demo>Testar agora</button></div></nav>
+    <div class="lp-links"><a href="/#/">Início</a><a href="/comparar-planos">Planos</a><a href="/blog">Blog</a><a href="/ajuda">Ajuda</a><a href="/seja-revendedor">Seja revendedor</a><a class="btn ghost sm" href="/#/login">Entrar</a><button class="btn green sm" data-demo>Testar agora</button></div></nav>
   ${body}
   <footer class="lp-foot lp-wrap"><div class="lp-logo"><img src="/img/logo.svg" alt="">${BRAND}</div>
     <div class="row">${Object.entries(SEGMENTS).map(([k, s]) => `<a href="/para/${k}">${esc(s.short[0].toUpperCase() + s.short.slice(1))}</a>`).join('')}</div>
-    <div class="row"><a href="/#/planos">Planos</a><a href="/seja-revendedor">Seja revendedor</a><a href="/seja-contador">Sou contador</a><a href="/#/contato">Contato</a><a href="/#/privacidade">Privacidade</a></div>
+    <div class="row"><a href="/comparar-planos">Planos</a><a href="/blog">Blog</a><a href="/ajuda">Ajuda</a><a href="/calculadora">Calculadora</a><a href="/status">Status</a><a href="/seja-revendedor">Seja revendedor</a><a href="/seja-contador">Sou contador</a><a href="/#/contato">Contato</a><a href="/#/privacidade">Privacidade</a></div>
     <span class="muted small">© ${new Date().getFullYear()} ${BRAND}</span></footer>
   <div id="toasts"></div>
   <script src="/js/site.js?v=${BUILD}" defer></script>
@@ -304,6 +304,135 @@ async function accountantPage() {
     ld: [{ '@context': 'https://schema.org', '@type': 'WebPage', name: 'Contador parceiro', url }] });
 }
 
+
+// ================= SITE PRO: blog, ajuda, calculadora, comparativo de planos, status =================
+const MODS = { products: 'Controle de produtos', stock: 'Estoque', sales: 'Vendas e PDV', cash: 'Caixa', customers: 'Clientes, cashback e crediário', finance: 'Financeiro e contas', reports: 'Relatórios',
+  purchases: 'Compras e nota do fornecedor', suppliers: 'Fornecedores', commissions: 'Metas e comissões', advanced_dashboard: 'Dashboard avançado', multi_company: 'Várias lojas', advanced_reports: 'Relatórios avançados (DRE, curva ABC)', integrations: 'Integrações', priority_support: 'Suporte prioritário' };
+const fmtDate = (d) => new Date(d).toLocaleDateString('pt-BR', { day: '2-digit', month: 'long', year: 'numeric', timeZone: 'America/Sao_Paulo' });
+/** Texto simples com ## titulos, - listas e **negrito** para HTML seguro. */
+function richText(src) {
+  const inline = (t) => esc(t).replace(/\*\*(.+?)\*\*/g, '<b>$1</b>');
+  return String(src || '').split(/\n{2,}/).map((blk) => {
+    const lines = blk.split('\n');
+    if (lines.every((l) => /^- /.test(l))) return `<ul>${lines.map((l) => `<li>${inline(l.slice(2))}</li>`).join('')}</ul>`;
+    if (/^## /.test(lines[0])) return `<h2>${inline(lines[0].slice(3))}</h2>${lines.length > 1 ? `<p>${inline(lines.slice(1).join(' '))}</p>` : ''}`;
+    return `<p>${inline(lines.join(' '))}</p>`;
+  }).join('\n');
+}
+const ctaBox = (t = 'Organize sua loja com o ARCA', d = 'Teste grátis, sem instalação. PDV, estoque, financeiro e relatórios no computador e no celular.') => `<section class="lp-wrap"><div class="lp-final"><div><h2>${esc(t)}</h2><p>${esc(d)}</p></div><div class="row"><button class="btn lg lp-white" data-demo>Testar agora</button><a class="btn lg lp-ghost" href="/#/cadastro">Criar conta grátis</a></div></div></section>`;
+
+async function blogIndex() {
+  const db = require('../db');
+  const posts = (await db.query('SELECT slug, title, summary, category, published_at FROM blog_posts WHERE published ORDER BY published_at DESC LIMIT 100')).rows;
+  const url = `${appUrl()}/blog`;
+  const body = `<header class="site-hero sm"><div class="lp-wrap"><span class="lp-pill"><span class="dot"></span> Blog ARCA</span><h1>Dicas de gestão para lojas</h1><p>Artigos curtos e práticos sobre vendas, estoque, financeiro e atendimento.</p></div></header>
+    <section class="lp-wrap lp-sec"><div class="blog-grid">${posts.map((p) => `<a class="blog-card" href="/blog/${esc(p.slug)}"><span class="blog-cat">${esc(p.category)}</span><h2>${esc(p.title)}</h2><p>${esc(p.summary)}</p><small>${fmtDate(p.published_at)}</small></a>`).join('') || '<p class="muted">Nenhum artigo publicado ainda.</p>'}</div></section>${ctaBox()}`;
+  return page({ title: `Blog: dicas de gestão para lojas | ${BRAND}`, desc: 'Dicas práticas de gestão para lojas físicas: lucro, estoque, fiado, preço de venda e atendimento.', url, body, ld: [{ '@context': 'https://schema.org', '@type': 'Blog', name: 'Blog ARCA', url }] });
+}
+async function blogPost(slug) {
+  const db = require('../db');
+  const p = (await db.query('SELECT * FROM blog_posts WHERE slug=$1 AND published', [slug])).rows[0];
+  if (!p) return null;
+  const more = (await db.query('SELECT slug, title FROM blog_posts WHERE published AND slug<>$1 ORDER BY published_at DESC LIMIT 3', [slug])).rows;
+  const url = `${appUrl()}/blog/${p.slug}`;
+  const body = `<article class="lp-wrap blog-post"><a class="small" href="/blog">← Blog</a><span class="blog-cat">${esc(p.category)}</span><h1>${esc(p.title)}</h1><p class="blog-sum">${esc(p.summary)}</p><small class="muted">${fmtDate(p.published_at)}</small>
+    <div class="blog-body">${richText(p.body)}</div>
+    ${more.length ? `<div class="blog-more"><b>Leia também</b>${more.map((m) => `<a href="/blog/${esc(m.slug)}">${esc(m.title)}</a>`).join('')}</div>` : ''}</article>${ctaBox()}`;
+  return page({ title: `${p.title} | ${BRAND}`, desc: p.summary, url, body,
+    ld: [{ '@context': 'https://schema.org', '@type': 'Article', headline: p.title, description: p.summary, datePublished: new Date(p.published_at).toISOString(), dateModified: new Date(p.updated_at).toISOString(), author: { '@type': 'Organization', name: BRAND }, publisher: { '@type': 'Organization', name: BRAND, logo: { '@type': 'ImageObject', url: `${appUrl()}/img/logo.svg` } }, mainEntityOfPage: url }] });
+}
+
+let helpCache = null;
+function helpContent() {
+  if (helpCache) return helpCache;
+  try {
+    const src = require('fs').readFileSync(require('path').join(__dirname, '..', '..', 'public', 'js', 'community.js'), 'utf8');
+    const i = src.indexOf('const TRAINING = ['); const j = src.indexOf('\n];', i);
+    helpCache = require('vm').runInNewContext('(' + src.slice(i + 'const TRAINING = '.length, j + 2) + ')', {}, { timeout: 500 });
+  } catch (e) { console.error('[ajuda]', e.message); helpCache = []; }
+  return helpCache;
+}
+function helpIndex() {
+  const mods = helpContent();
+  const url = `${appUrl()}/ajuda`;
+  const body = `<header class="site-hero sm"><div class="lp-wrap"><span class="lp-pill"><span class="dot"></span> Central de ajuda</span><h1>Como usar o ARCA</h1><p>Passo a passo de cada parte do sistema, do cadastro dos produtos ao fechamento do caixa.</p></div></header>
+    <section class="lp-wrap lp-sec"><div class="help-grid">${mods.map((m) => `<div class="help-mod"><h2>${esc(m.icon || '')} ${esc(m.title)}</h2>${m.lessons.map((l) => `<a href="/ajuda/${esc(l.id)}">${esc(l.title)}<span>${l.min || 3} min</span></a>`).join('')}</div>`).join('')}</div>
+    <p class="muted small" style="text-align:center;margin-top:20px">Não achou? Clientes falam com o suporte pelo próprio painel, em Suporte.</p></section>${ctaBox()}`;
+  return page({ title: `Central de ajuda | ${BRAND}`, desc: 'Passo a passo para usar o sistema ARCA: produtos, estoque, PDV, caixa, crediário, contas, relatórios e mais.', url, body, ld: [{ '@context': 'https://schema.org', '@type': 'WebPage', name: 'Central de ajuda ARCA', url }] });
+}
+function helpLesson(id) {
+  const mods = helpContent();
+  const all = mods.flatMap((m) => m.lessons.map((l) => ({ ...l, mod: m.title })));
+  const k = all.findIndex((l) => l.id === id);
+  if (k < 0) return null;
+  const l = all[k], url = `${appUrl()}/ajuda/${l.id}`;
+  const body = `<article class="lp-wrap blog-post"><a class="small" href="/ajuda">← Central de ajuda</a><span class="blog-cat">${esc(l.mod)}</span><h1>${esc(l.title)}</h1><small class="muted">Leitura de ${l.min || 3} minutos</small>
+    <ol class="help-steps">${l.steps.map((s) => `<li>${esc(s)}</li>`).join('')}</ol>
+    <div class="blog-more">${k > 0 ? `<a href="/ajuda/${esc(all[k - 1].id)}">← ${esc(all[k - 1].title)}</a>` : ''}${k < all.length - 1 ? `<a href="/ajuda/${esc(all[k + 1].id)}">${esc(all[k + 1].title)} →</a>` : ''}</div></article>${ctaBox('Quer ver isso funcionando?', 'Abra uma loja de demonstração com dados de exemplo, sem cadastro.')}`;
+  return page({ title: `${l.title} – Ajuda | ${BRAND}`, desc: l.steps[0].slice(0, 155), url, body,
+    ld: [{ '@context': 'https://schema.org', '@type': 'HowTo', name: l.title, totalTime: `PT${l.min || 3}M`, step: l.steps.map((s, i) => ({ '@type': 'HowToStep', position: i + 1, text: s })) }] });
+}
+
+function calculatorPage() {
+  const url = `${appUrl()}/calculadora`;
+  const body = `<header class="site-hero sm"><div class="lp-wrap"><span class="lp-pill"><span class="dot"></span> Calculadora</span><h1>Quanto custa não controlar a sua loja?</h1><p>Responda 5 perguntas e veja uma estimativa do dinheiro que escapa todo mês por falta de controle.</p></div></header>
+    <section class="lp-wrap lp-sec"><div class="calc-wrap" data-calc>
+      <form class="calc-form">
+        <label>Quanto a loja vende por mês? <b data-out="rev"></b><input type="range" name="rev" min="5000" max="500000" step="5000" value="40000"></label>
+        <label>Perda de estoque (produto vencido, quebrado ou que some) <b data-out="loss"></b><input type="range" name="loss" min="0" max="8" step="0.5" value="2"></label>
+        <label>Horas por semana fechando caixa e fazendo contas à mão <b data-out="hours"></b><input type="range" name="hours" min="0" max="30" step="1" value="6"></label>
+        <label>Quanto vale uma hora do seu tempo? <b data-out="hourv"></b><input type="range" name="hourv" min="10" max="200" step="5" value="30"></label>
+        <label>Vendas perdidas por falta de produto (por semana) <b data-out="miss"></b><input type="range" name="miss" min="0" max="50" step="1" value="5"></label>
+      </form>
+      <div class="calc-res"><small>Estimativa do que escapa por mês</small><b data-out="total">R$ 0</b><ul data-out="lines"></ul>
+        <p class="small">Estimativa ilustrativa, feita com os números que você informou. Não é uma promessa de resultado.</p>
+        <button class="btn green lg" data-demo>Ver o sistema funcionando</button><a class="btn ghost" href="/#/cadastro">Criar conta grátis</a></div></div></section>`;
+  return page({ title: `Calculadora: quanto custa não controlar a loja | ${BRAND}`, desc: 'Calcule quanto sua loja perde por mês com estoque sem controle, tempo gasto em contas e vendas perdidas por falta de produto.', url, body, ld: [{ '@context': 'https://schema.org', '@type': 'WebPage', name: 'Calculadora de perdas da loja', url }] });
+}
+
+async function comparePage() {
+  const db = require('../db');
+  const ps = (await db.query('SELECT id, name, description, price_monthly, setup_fee, trial_days, max_branches, max_users, modules FROM plans WHERE active AND NOT is_custom ORDER BY price_monthly')).rows;
+  const all = Object.keys(MODS).filter((k) => ps.some((p) => (p.modules || []).includes(k)));
+  const url = `${appUrl()}/comparar-planos`;
+  const body = `<header class="site-hero sm"><div class="lp-wrap"><span class="lp-pill"><span class="dot"></span> Planos</span><h1>Compare os planos</h1><p>Sem fidelidade. Teste grátis antes de pagar. Responda 3 perguntas e veja o plano indicado para a sua loja.</p></div></header>
+    <section class="lp-wrap lp-sec"><div class="quiz" data-quiz='${esc(JSON.stringify(ps.map((p) => ({ name: p.name, users: p.max_users, branches: p.max_branches, modules: p.modules || [] }))))}'>
+      <h2>Qual plano é para mim?</h2>
+      <div class="quiz-q"><b>1. Quantas lojas você tem?</b><div><label><input type="radio" name="q1" value="1" checked> Uma</label><label><input type="radio" name="q1" value="2"> Duas</label><label><input type="radio" name="q1" value="3"> Três ou mais</label></div></div>
+      <div class="quiz-q"><b>2. Quantas pessoas vão usar o sistema?</b><div><label><input type="radio" name="q2" value="2" checked> Até 2</label><label><input type="radio" name="q2" value="5"> De 3 a 5</label><label><input type="radio" name="q2" value="10"> Mais de 5</label></div></div>
+      <div class="quiz-q"><b>3. Do que você mais precisa?</b><div><label><input type="radio" name="q3" value="basic" checked> Vender e controlar o estoque</label><label><input type="radio" name="q3" value="finance"> Também compras, fornecedores e financeiro completo</label><label><input type="radio" name="q3" value="advanced"> Também relatórios avançados e várias lojas</label></div></div>
+      <div class="quiz-res" data-quiz-res></div></div>
+    <div class="tablewrap cmp"><table><thead><tr><th></th>${ps.map((p) => `<th>${esc(p.name)}<div class="pr">${brl(p.price_monthly)}<small>/mês</small></div></th>`).join('')}</tr></thead><tbody>
+      <tr><td>Lojas</td>${ps.map((p) => `<td>${p.max_branches}</td>`).join('')}</tr><tr><td>Usuários</td>${ps.map((p) => `<td>${p.max_users}</td>`).join('')}</tr>
+      <tr><td>Teste grátis</td>${ps.map((p) => `<td>${p.trial_days ? `${p.trial_days} dias` : '—'}</td>`).join('')}</tr><tr><td>Implantação</td>${ps.map((p) => `<td>${Number(p.setup_fee) ? brl(p.setup_fee) : 'Grátis'}</td>`).join('')}</tr>
+      ${all.map((k) => `<tr><td>${esc(MODS[k])}</td>${ps.map((p) => `<td>${(p.modules || []).includes(k) ? '<span class="ok">✓</span>' : '<span class="no">—</span>'}</td>`).join('')}</tr>`).join('')}
+      <tr><td></td>${ps.map((p) => `<td><a class="btn green sm" href="/#/cadastro?plan=${p.id}">Começar</a></td>`).join('')}</tr></tbody></table></div></section>${ctaBox()}`;
+  return page({ title: `Compare os planos | ${BRAND}`, desc: 'Compare os planos do ARCA lado a lado e descubra em 3 perguntas qual é o ideal para a sua loja.', url, body, ld: [{ '@context': 'https://schema.org', '@type': 'WebPage', name: 'Comparar planos', url }] });
+}
+
+async function statusData() {
+  const db = require('../db');
+  const t0 = Date.now();
+  let dbOk = true;
+  try { await db.query('SELECT 1'); } catch { dbOk = false; }
+  const ms = Date.now() - t0;
+  const n = (await db.query("SELECT value FROM system_settings WHERE key='status_notice'").catch(() => ({ rows: [] }))).rows[0]?.value || {};
+  const notice = n.active && n.message && (!n.until || new Date(n.until) > new Date()) ? { level: n.level || 'info', message: n.message, until: n.until || null } : null;
+  const items = [['Site e painel', 'ok', 'funcionando'], ['Banco de dados', dbOk ? (ms > 1500 ? 'warn' : 'ok') : 'error', dbOk ? (ms > 1500 ? 'lento no momento' : 'funcionando') : 'instável'], ['PDV e vendas', dbOk ? 'ok' : 'error', dbOk ? 'funcionando' : 'instável (o PDV guarda as vendas sem internet e envia depois)']];
+  const overall = items.some((i) => i[1] === 'error') ? 'error' : items.some((i) => i[1] === 'warn') || notice?.level === 'warning' ? 'warn' : 'ok';
+  return { overall, items: items.map(([name, status, text]) => ({ name, status, text })), notice, checked_at: new Date().toISOString() };
+}
+async function statusPage() {
+  const d = await statusData();
+  const T = { ok: ['Todos os sistemas funcionando', '✓'], warn: ['Funcionando com atenção', '!'], error: ['Instabilidade em andamento', '✕'] };
+  const body = `<header class="site-hero sm"><div class="lp-wrap"><span class="lp-pill"><span class="dot"></span> Status</span><h1>Status do sistema</h1><p>Situação dos serviços do ARCA agora.</p></div></header>
+    <section class="lp-wrap lp-sec status-wrap"><div class="st-big ${d.overall}"><span>${T[d.overall][1]}</span><b>${T[d.overall][0]}</b><small>Verificado em ${new Date(d.checked_at).toLocaleString('pt-BR', { timeZone: 'America/Sao_Paulo' })}</small></div>
+      ${d.notice ? `<div class="st-notice ${esc(d.notice.level)}"><b>${d.notice.level === 'warning' ? '🛠️ Manutenção / aviso' : 'ℹ️ Aviso'}</b><p>${esc(d.notice.message)}</p>${d.notice.until ? `<small>Previsão: até ${new Date(d.notice.until).toLocaleString('pt-BR', { timeZone: 'America/Sao_Paulo' })}</small>` : ''}</div>` : ''}
+      <div class="st-list">${d.items.map((i) => `<div class="${i.status}"><span></span><b>${esc(i.name)}</b><em>${esc(i.text)}</em></div>`).join('')}</div>
+      <p class="muted small" style="text-align:center">Esta página atualiza a cada vez que é aberta. Clientes recebem avisos de manutenção também no painel.</p></section>`;
+  return page({ title: `Status do sistema | ${BRAND}`, desc: 'Situação atual dos serviços do ARCA TROPICAL SISTEMAS PRO.', url: `${appUrl()}/status`, body });
+}
+
 // Pagina propria do revendedor: /r/<codigo>
 const visitHash = (ip) => require('crypto').createHash('sha256').update(String(ip) + (process.env.APP_ENCRYPTION_KEY || '')).digest('hex').slice(0, 32);
 async function trackVisit(resellerId, ip, source) {
@@ -352,6 +481,14 @@ ${on ? '' : '<meta name="robots" content="noindex">'}<meta name="theme-color" co
 }
 
 module.exports = function register(app) {
+  const html = (fn) => async (req, res, next) => { const h = await fn(req); if (!h) return next(); res.type('html').set('Cache-Control', 'public, max-age=300').send(h); };
+  app.get('/blog', html(() => blogIndex()));
+  app.get('/blog/:slug', html((req) => (/^[a-z0-9-]{3,120}$/.test(req.params.slug) ? blogPost(req.params.slug) : null)));
+  app.get('/ajuda', html(() => helpIndex()));
+  app.get('/ajuda/:id', html((req) => helpLesson(req.params.id)));
+  app.get('/calculadora', html(() => calculatorPage()));
+  app.get('/comparar-planos', html(() => comparePage()));
+  app.get('/status', async (_req, res) => res.type('html').set('Cache-Control', 'no-cache').send(await statusPage()));
   app.get('/r/:code', async (req, res, next) => {
     if (!/^[a-z0-9-]{3,30}$/i.test(req.params.code)) return next();
     const h = await resellerOwnPage(req.params.code, req.ip);
@@ -383,8 +520,9 @@ module.exports = function register(app) {
   app.get('/seja-revendedor', async (_req, res) => res.type('html').set('Cache-Control', 'public, max-age=600').send(await resellerPage()));
   app.get('/seja-contador', async (_req, res) => res.type('html').set('Cache-Control', 'public, max-age=600').send(await accountantPage()));
   app.get('/robots.txt', (_req, res) => res.type('text/plain').send(`User-agent: *\nAllow: /\nDisallow: /api/\n\nSitemap: ${appUrl()}/sitemap.xml\n`));
-  app.get('/sitemap.xml', (_req, res) => {
-    const urls = ['/', '/seja-revendedor', '/seja-contador', ...Object.keys(SEGMENTS).map((k) => `/para/${k}`)];
+  app.get('/sitemap.xml', async (_req, res) => {
+    const posts = (await require('../db').query('SELECT slug FROM blog_posts WHERE published').catch(() => ({ rows: [] }))).rows;
+    const urls = ['/', '/seja-revendedor', '/seja-contador', '/blog', '/ajuda', '/calculadora', '/comparar-planos', ...Object.keys(SEGMENTS).map((k) => `/para/${k}`), ...posts.map((p) => `/blog/${p.slug}`), ...helpContent().flatMap((m) => m.lessons.map((l) => `/ajuda/${l.id}`))];
     const today = require('../lib/day').localDay();
     res.type('application/xml').send(`<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n${urls.map((u) => `  <url><loc>${appUrl()}${u}</loc><lastmod>${today}</lastmod><changefreq>weekly</changefreq><priority>${u === '/' ? '1.0' : '0.8'}</priority></url>`).join('\n')}\n</urlset>\n`);
   });
@@ -392,3 +530,4 @@ module.exports = function register(app) {
 };
 module.exports.SEGMENTS = SEGMENTS;
 module.exports.renderIndex = renderIndex;
+module.exports.statusData = statusData;

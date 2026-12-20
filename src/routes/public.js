@@ -91,7 +91,7 @@ router.post('/contact', signupLimiter, async (req, res) => {
 });
 
 // Canal de vendas exibido no site (WhatsApp e e-mail)
-router.get('/site', async (_req, res) => { const s = await siteCfg(); res.json({ sales_whatsapp: s.sales_whatsapp || '', sales_email: s.sales_email || '', demo_hours: s.demo_hours }); });
+router.get('/site', async (_req, res) => { const s = await siteCfg(); res.json({ sales_whatsapp: s.sales_whatsapp || '', sales_email: s.sales_email || '', demo_hours: s.demo_hours, ga_id: s.ga_id || '', meta_pixel_id: s.meta_pixel_id || '' }); });
 
 // Captacao rapida (widget do WhatsApp e paginas por segmento)
 router.post('/leads', leadLimiter, async (req, res) => {
@@ -156,4 +156,6 @@ router.post('/accountant-apply', signupLimiter, async (req, res) => {
 });
 
 require('./store-pro').publicRoutes(router);
+router.get('/testimonials', async (_req, res) => res.set('Cache-Control', 'public, max-age=300').json((await db.query("SELECT author, role, store, city, body, rating FROM testimonials WHERE status='approved' AND consent ORDER BY approved_at DESC LIMIT 12")).rows));
+router.get('/status', async (_req, res) => res.set('Cache-Control', 'no-cache').json(await require('./site').statusData()));
 module.exports = router;

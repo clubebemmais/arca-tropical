@@ -528,6 +528,9 @@ route('/master/configuracoes', async () => {
     <label class="f c6">WhatsApp de vendas (com DDD)<input name="sales_whatsapp" value="${(s.site || {}).sales_whatsapp || ''}" placeholder="(19) 99999-0000"></label>
     <label class="f c6">E-mail de vendas<input name="sales_email" type="email" value="${(s.site || {}).sales_email || ''}"></label>
     <label class="f c6">Duração da loja de demonstração (horas)<input name="demo_hours" type="number" min="1" max="168" value="${(s.site || {}).demo_hours ?? 24}"></label>
+    <label class="f c6">Google Analytics (ID G-…)<input name="ga_id" value="${(s.site || {}).ga_id || ''}" placeholder="G-XXXXXXXXXX"></label>
+    <label class="f c6">Pixel da Meta (Facebook/Instagram)<input name="meta_pixel_id" value="${(s.site || {}).meta_pixel_id || ''}" placeholder="só números"></label>
+    <p class="small muted c12">Com Google Analytics ou Pixel preenchidos, o site mostra o aviso de cookies e só carrega a medição se o visitante aceitar (LGPD).</p>
     <p class="small muted c12">O WhatsApp aparece no botão flutuante do site. Sem número, o botão vira um formulário "quero que me chamem" e os contatos caem em Leads e funil.</p>
     <div><button class="btn green">Salvar</button></div></form></div>
     <div class="card"><h2>Minha conta</h2><button class="btn ghost" id="sess">Minhas sessões ativas</button></div>
@@ -570,7 +573,7 @@ route('/master/configuracoes', async () => {
   $('#fs').onsubmit = (e) => guard(async () => { e.preventDefault(); const f = e.target.elements; await PUT('/master/settings/subscription', { grace_days: Number(f.grace_days.value), warn_days_before: f.warn.value.split(',').map(Number).filter(Boolean), retention_days: Number(f.retention_days.value) }); toast('Salvo', 'ok'); });
   $('#fb').onsubmit = (e) => guard(async () => { e.preventDefault(); const f = e.target.elements; await PUT('/master/settings/backup_retention', Object.fromEntries(['daily', 'weekly', 'monthly', 'manual'].map((k) => [k, Number(f[k].value)]))); toast('Salvo', 'ok'); });
   $('#sess').onclick = () => guard(mySessions);
-  $('#fsite').onsubmit = (e) => guard(async () => { e.preventDefault(); const f = e.target.elements; await PUT('/master/settings/site', { sales_whatsapp: f.sales_whatsapp.value.trim(), sales_email: f.sales_email.value.trim(), demo_hours: Number(f.demo_hours.value) || 24 }); toast('Salvo', 'ok'); });
+  $('#fsite').onsubmit = (e) => guard(async () => { e.preventDefault(); const f = e.target.elements; await PUT('/master/settings/site', { sales_whatsapp: f.sales_whatsapp.value.trim(), sales_email: f.sales_email.value.trim(), demo_hours: Number(f.demo_hours.value) || 24, ga_id: f.ga_id.value.trim(), meta_pixel_id: f.meta_pixel_id.value.trim() }); toast('Salvo', 'ok'); });
 }, M);
 async function mySessions() {
   const rows = await GET('/auth/sessions'); const m = modal({ title: 'Sessões ativas' });

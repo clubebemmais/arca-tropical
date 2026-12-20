@@ -32,6 +32,7 @@ route('/loja/sugestoes', async () => {
       onSubmit: async (v) => { await POST('/store/suggestions', v); toast('Sugestão enviada. Obrigado! 💚', 'ok'); d = await GET('/store/suggestions'); tab = 1; draw(); } });
   };
   draw();
+  if (App.state.me.user.role === 'owner' && !demo && typeof spTestimonialCard === 'function') { const tc = document.createElement('div'); page.appendChild(tc); guard(() => spTestimonialCard(tc)); }
 }, { ...S });
 
 route('/master/sugestoes', async (q) => {

@@ -1,6 +1,6 @@
 // Service worker: app shell em cache para abrir sem internet (o PDV usa fila local de vendas).
 // A API nunca e servida do cache.
-const VERSION = 'arca-v23';
+const VERSION = 'arca-v24';
 const SHELL = [
   '/', '/index.html', '/css/app.css', '/manifest.webmanifest', '/img/logo.svg', '/img/icon-192.png',
   '/vendor/chart.umd.min.js', '/vendor/qrcode.js',

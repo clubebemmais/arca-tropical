@@ -12,6 +12,7 @@ const StoreBell = {
     b.onclick = (e) => { e.stopPropagation(); this.toggle(); };
     if (this.data) this.paint();
     if (!this.timer) { this.poll(); this.timer = setInterval(() => this.poll(), 60000); }
+    spStatusNotice();
   },
   stop() { clearInterval(this.timer); this.timer = null; this.data = null; this.seen = 0; },
   async poll() {
@@ -222,4 +223,30 @@ async function spLoyalty(d, m) {
   const kp = $('.kpis', m.body); if (kp) kp.after(box); else m.body.prepend(box);
   const r = $('#lred', box); if (r) r.onclick = () => guard(async () => { const x = await POST(`/store/customers/${d.id}/redeem-points`); toast(`${x.points_used} pontos trocados por ${brl(x.value)} de saldo`, 'ok'); m.close(); customerCard(d.id); });
   const w = $('#lwa', box); if (w) w.onclick = () => openWa(d.whatsapp || d.phone, `Olá, ${firstName(d.name)}! Você tem ${fmt.num(d.loyalty_points)} pontos na ${App.state.me.company.trade_name}. ${packs ? `Já dá para trocar por ${brl(packs * s.redeem_value)} de desconto na próxima compra!` : `Com ${s.redeem_points} pontos você ganha ${brl(s.redeem_value)} de desconto. Cada R$ 1 em compras vale 1 ponto.`}`);
+}
+
+// ---------------- DEPOIMENTO DA LOJA (vai para o site depois de aprovado) ----------------
+async function spTestimonialCard(el) {
+  const t = await GET('/store/testimonial');
+  const ST = { pending: ['Aguardando aprovação', 'amber'], approved: ['Publicado no site', 'green'], hidden: ['Não publicado', 'gray'] };
+  mount(el, html`<div class="card"><div class="row space"><h3 style="margin:0">⭐ Gostou do ARCA? Deixe seu depoimento</h3>${t ? html`<span class="badge ${ST[t.status][1]}">${ST[t.status][0]}</span>` : ''}</div>
+    <p class="small muted">Seu depoimento pode aparecer no site do ARCA com o nome da loja, se você autorizar. A equipe revisa antes de publicar.</p>
+    <form class="form" id="tsf"><label class="f c6">Seu nome<input name="author" required maxlength="80" value="${t?.author || App.state.me.user.name}"></label><label class="f c6">Cargo (opcional)<input name="role" maxlength="60" value="${t?.role || 'Proprietário(a)'}"></label>
+      <label class="f c6">Cidade<input name="city" maxlength="80" value="${t?.city || ''}"></label><label class="f c6">Nota<select name="rating">${[5, 4, 3, 2, 1].map((n) => html`<option value="${n}" ${Number(t?.rating || 5) === n ? raw('selected') : ''}>${'★'.repeat(n)}</option>`)}</select></label>
+      <label class="f c12">O que mudou na sua loja com o ARCA?<textarea name="body" rows="3" maxlength="600" required>${t?.body || ''}</textarea></label>
+      <label class="f c12"><span><input type="checkbox" name="consent"> Autorizo publicar este depoimento no site com meu nome, o nome e a cidade da loja</span></label>
+      <div class="c12"><button class="btn green">${t ? 'Enviar de novo' : 'Enviar depoimento'}</button></div></form></div>`);
+  $('#tsf', el).onsubmit = (e) => { e.preventDefault(); const f = e.target; guard(async () => { if (!f.consent.checked) throw new Error('Marque a autorização para publicar'); await POST('/store/testimonial', { author: f.author.value, role: f.role.value, city: f.city.value, body: f.body.value, rating: Number(f.rating.value), consent: true }); toast('Obrigado! A equipe vai revisar seu depoimento.', 'ok'); spTestimonialCard(el); }); };
+}
+
+// Aviso de manutencao/instabilidade publicado pela equipe (pagina de status)
+let spNoticeCache = null;
+async function spStatusNotice() {
+  try { if (!spNoticeCache || spNoticeCache.at < Date.now() - 300000) spNoticeCache = { at: Date.now(), d: await (await fetch('/api/public/status')).json() }; } catch { return; }
+  const n = spNoticeCache.d.notice, c = $('.content'); if (!n || !c || $('.sp-notice', c)) return;
+  if (sessionStorage.getItem('arca_notice_x') === n.message) return;
+  const b = document.createElement('div'); b.className = `banner ${n.level === 'warning' ? 'warn' : 'info'} sp-notice`;
+  mount(b, html`${n.level === 'warning' ? '🛠️' : 'ℹ️'} ${n.message}${n.until ? ` (até ${fmt.dt(n.until)})` : ''} <a href="/status" target="_blank" rel="noopener">Ver status</a> <button class="linkbtn" aria-label="Fechar">✕</button>`);
+  $('button', b).onclick = () => { sessionStorage.setItem('arca_notice_x', n.message); b.remove(); };
+  c.prepend(b);
 }

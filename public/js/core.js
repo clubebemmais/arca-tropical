@@ -252,9 +252,9 @@ function can(perm) { const u = App.state.me?.user; return u && (u.role === 'owne
 function hasModule(m) { return (App.state.me?.company?.modules || []).includes(m); }
 // Perfis da equipe administrativa: menus liberados (espelha src/lib/adminAccess.js)
 const ADMIN_MENU = {
-  support: ['/master', '/master/empresas', '/master/saude-clientes', '/master/usuarios', '/master/suporte', '/master/sugestoes', '/master/novidades', '/master/comunicados'],
+  support: ['/master', '/master/empresas', '/master/saude-clientes', '/master/usuarios', '/master/suporte', '/master/sugestoes', '/master/novidades', '/master/comunicados', '/master/site'],
   finance: ['/master', '/master/empresas', '/master/saude-clientes', '/master/assinaturas', '/master/pagamentos', '/master/conciliacao', '/master/comissoes', '/master/saques', '/master/cobranca', '/master/credito', '/master/metricas'],
-  sales: ['/master', '/master/empresas', '/master/saude-clientes', '/master/revendedores', '/master/planos', '/master/leads', '/master/metricas', '/master/comunicados'],
+  sales: ['/master', '/master/empresas', '/master/saude-clientes', '/master/revendedores', '/master/planos', '/master/leads', '/master/metricas', '/master/comunicados', '/master/site'],
 };
 const ADMIN_PROFILES = { full: 'Acesso total', support: 'Suporte', finance: 'Financeiro', sales: 'Comercial' };
 function menuFor(me) {
@@ -264,7 +264,7 @@ function menuFor(me) {
     ['/master/planos', 'Planos e cupons', 'layers'], ['/master/assinaturas', 'Assinaturas', 'repeat'], ['/master/pagamentos', 'Faturas', 'card'], ['/master/conciliacao', 'Conciliação financeira', 'scale'], ['/master/comissoes', 'Comissões', 'percent'],
     ['/master/saques', 'Saques', 'wallet'], ['/master/sugestoes', 'Sugestões dos clientes', 'bulb'], ['/master/relatorios', 'Relatórios', 'chart'], ['/master/backup', 'Central de Backup', 'db'], ['/master/configuracoes', 'Configurações', 'gear'],
     ['/master/aplicativos', 'Loja de aplicativos', 'apps'], ['/master/auditoria', 'Auditoria', 'shield'], ['/master/suporte', 'Suporte e chamados', 'help'],
-    ['/master/metricas', 'Métricas do SaaS', 'trend'], ['/master/leads', 'Leads e funil', 'funnel'], ['/master/cobranca', 'Cobrança', 'bell'], ['/master/credito', 'Crédito para lojistas', 'coin'], ['/master/comunicados', 'Comunicados', 'megaphone'], ['/master/novidades', 'Novidades do sistema', 'sparkle'], ['/master/saude', 'Saúde do sistema', 'pulse'],
+    ['/master/metricas', 'Métricas do SaaS', 'trend'], ['/master/leads', 'Leads e funil', 'funnel'], ['/master/cobranca', 'Cobrança', 'bell'], ['/master/credito', 'Crédito para lojistas', 'coin'], ['/master/comunicados', 'Comunicados', 'megaphone'], ['/master/novidades', 'Novidades do sistema', 'sparkle'], ['/master/site', 'Site: blog, depoimentos e status', 'file'], ['/master/saude', 'Saúde do sistema', 'pulse'],
   ]; const allow = ADMIN_MENU[me.user.admin_profile]; return allow ? ADM.filter(([h]) => allow.includes(h)) : ADM; }
   if (role === 'accountant') return [
     ['/contador', 'Meus clientes', 'building'], ['/contador/perfil', 'Meu cadastro', 'user'], ['/revenda/indicacoes', 'Indicar lojas', 'link'], ['/revenda/minha-pagina', 'Minha página', 'link'],

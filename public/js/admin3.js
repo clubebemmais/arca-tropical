@@ -241,3 +241,35 @@ route('/loja/novidades', async () => {
     ${d.rows.length ? html`<div class="ax-news">${d.rows.map((r) => html`<article class="${r.unread ? 'new' : ''}"><div class="ic">${AX_AREA_IC[r.area] || '✨'}</div><div class="grow"><div class="small muted">${fmt.date(r.published_at)}${r.area && d.areas[r.area] ? ` · ${d.areas[r.area]}` : ''}${r.unread ? html` <span class="badge green">Novo</span>` : ''}</div><h3>${r.title}</h3><p>${r.body}</p>${r.from_suggestion ? html`<span class="small muted">💡 Pedido pelos clientes${r.votes ? ` · ${r.votes} voto(s)` : ''}</span>` : ''}</div></article>`)}</div>` : html`<div class="card"><div class="empty">Nenhuma novidade publicada ainda.</div></div>`}`);
   if (d.unread) POST('/store/changelog/seen').catch(() => {});
 }, S);
+
+// ---------------- SITE: BLOG, DEPOIMENTOS E AVISO DE STATUS ----------------
+route('/master/site', async (q) => {
+  const page = layout('Site: blog, depoimentos e status');
+  mount(page, html`<div class="banner info small">Páginas do site: <a href="/blog" target="_blank">Blog</a> · <a href="/ajuda" target="_blank">Central de ajuda</a> · <a href="/calculadora" target="_blank">Calculadora</a> · <a href="/comparar-planos" target="_blank">Comparar planos</a> · <a href="/status" target="_blank">Status</a>. O WhatsApp de vendas e a medição de visitas ficam em Configurações.</div><div class="card" id="stb"></div>`);
+  tabs($('#stb'), ['📝 Blog', '⭐ Depoimentos', '🚦 Aviso de status'], async (i, body) => {
+    if (i === 0) return guard(async () => {
+      const rows = await GET('/master/blog-posts');
+      const form = (r) => openForm({ title: r ? 'Editar artigo' : 'Novo artigo', size: 'lg', fields: [{ name: 'title', label: 'Título', required: true }, { name: 'slug', label: 'Endereço (opcional)', col: 6, help: '/blog/<endereço>' }, { name: 'category', label: 'Categoria', col: 6 }, { name: 'summary', label: 'Resumo (aparece no Google)', type: 'textarea', required: true },
+        { name: 'body', label: 'Texto', type: 'textarea', required: true, help: 'Parágrafos separados por linha em branco. "## " no início vira título; "- " vira lista; **texto** vira negrito.' }, { name: 'published', label: 'Publicado', type: 'checkbox' }], values: r || { published: true, category: 'Gestão' },
+      onSubmit: async (v) => { const b = { ...v, slug: v.slug || undefined, published: !!v.published }; if (r) await PUT('/master/blog-posts/' + r.id, b); else await POST('/master/blog-posts', b); toast('Artigo salvo', 'ok'); renderRoute(); } });
+      dataTable(body, { rows, toolbar: html`<button class="btn green" id="bpn">${icon('plus')} Novo artigo</button>`, columns: [{ key: 'title', label: 'Artigo', fmt: (v, r) => html`<b>${v}</b><div class="small muted">/blog/${r.slug} · ${r.category}</div>` }, { key: 'published', label: 'Situação', fmt: (v) => (v ? html`<span class="badge green">Publicado</span>` : html`<span class="badge gray">Rascunho</span>`) }, { key: 'published_at', label: 'Data', fmt: fmt.date }],
+        actions: (r) => [{ label: 'Ver', onClick: () => window.open('/blog/' + r.slug, '_blank', 'noopener') }, { label: 'Editar', onClick: () => form(r) }, { label: 'Excluir', cls: 'danger', onClick: () => guard(async () => { if (await confirmBox(`Excluir o artigo "${r.title}"?`)) { await DEL('/master/blog-posts/' + r.id); renderRoute(); } }) }] });
+      $('#bpn', body).onclick = () => form(null);
+    });
+    if (i === 1) return guard(async () => {
+      const rows = await GET('/master/testimonials');
+      const ST = { pending: ['Aguardando', 'amber'], approved: ['Publicado', 'green'], hidden: ['Oculto', 'gray'] };
+      mount(body, html`<p class="small muted">As lojas enviam depoimentos em Sugestões de melhoria. Só aparecem no site depois que você publica, e apenas os que têm a autorização do cliente.</p><div id="tsl"></div>`);
+      dataTable($('#tsl', body), { rows, empty: 'Nenhum depoimento recebido ainda.', columns: [{ key: 'body', label: 'Depoimento', fmt: (v, r) => html`<div style="white-space:normal;max-width:520px">"${v}"</div><div class="small muted">${r.author}${r.role ? ` · ${r.role}` : ''} · ${r.store}${r.city ? ` · ${r.city}` : ''} · ${'★'.repeat(r.rating)}</div>` }, { key: 'consent', label: 'Autorizou', fmt: (v) => (v ? '✓' : '—') }, { key: 'status', label: 'Situação', fmt: (v) => html`<span class="badge ${ST[v][1]}">${ST[v][0]}</span>` }],
+        actions: (r) => [{ label: 'Publicar', cls: 'green', show: r.status !== 'approved', onClick: () => guard(async () => { await POST(`/master/testimonials/${r.id}/status`, { status: 'approved' }); renderRoute(); }) }, { label: 'Ocultar', show: r.status !== 'hidden', onClick: () => guard(async () => { await POST(`/master/testimonials/${r.id}/status`, { status: 'hidden' }); renderRoute(); }) }] });
+    });
+    if (i === 2) return guard(async () => {
+      const n = await GET('/master/status-notice');
+      const fields = [{ name: 'active', label: 'Mostrar aviso na página de status e no painel das lojas', type: 'checkbox' }, { name: 'level', label: 'Tipo', type: 'select', empty: false, options: [['info', 'Informação'], ['warning', 'Manutenção / instabilidade']], col: 6 }, { name: 'until', label: 'Até (opcional)', type: 'datetime-local', col: 6 }, { name: 'message', label: 'Mensagem', type: 'textarea', placeholder: 'Ex.: Manutenção programada domingo das 2h às 3h. O PDV continua vendendo sem internet.' }];
+      const form = document.createElement('form'); form.className = 'form';
+      mount(form, html`${fields.map((x) => fieldHtml(x, x.name === 'until' && n.until ? (() => { const d = new Date(n.until); return `${localISO(d)}T${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`; })() : n[x.name]))}<div class="c12"><button class="btn green">Salvar aviso</button> <a class="btn ghost" href="/status" target="_blank">Ver página de status</a></div>`);
+      body.appendChild(form);
+      form.onsubmit = (e) => { e.preventDefault(); guard(async () => { const v = readForm(form, fields); await PUT('/master/status-notice', { active: !!v.active, level: v.level, message: v.message || '', until: v.until ? new Date(v.until).toISOString() : null }); toast('Aviso salvo', 'ok'); }); };
+    });
+  }, q.t === 'depoimentos' ? 1 : 0);
+}, M);

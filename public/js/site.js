@@ -87,6 +87,59 @@
     window.addEventListener('hashchange', sync); sync();
   }
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', widget); else widget();
+
+  // ---------- Calculadora "quanto custa nao controlar a loja" ----------
+  const brlF = (v) => Number(v || 0).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL', maximumFractionDigits: 0 });
+  document.querySelectorAll('[data-calc]').forEach((box) => {
+    const f = box.querySelector('form'); const out = (k) => box.querySelector(`[data-out="${k}"]`);
+    const calc = () => {
+      const v = Object.fromEntries([...f.elements].filter((x) => x.name).map((x) => [x.name, Number(x.value)]));
+      out('rev').textContent = brlF(v.rev); out('loss').textContent = String(v.loss).replace('.', ',') + '% das vendas'; out('hours').textContent = v.hours + ' h'; out('hourv').textContent = brlF(v.hourv); out('miss').textContent = v.miss;
+      const ticket = Math.max(20, v.rev / 600);
+      const lines = [['Perdas de estoque', v.rev * v.loss / 100 * 0.6], ['Seu tempo com contas à mão', v.hours * 4.3 * v.hourv * 0.7], ['Vendas perdidas por falta de produto', v.miss * 4.3 * ticket * 0.3]];
+      const total = lines.reduce((t, l) => t + l[1], 0);
+      out('total').textContent = brlF(total) + ' /mês';
+      out('lines').innerHTML = lines.map(([k, x]) => `<li><span>${k}</span><b>${brlF(x)}</b></li>`).join('') + `<li class="y"><span>Em um ano</span><b>${brlF(total * 12)}</b></li>`;
+    };
+    f.addEventListener('input', calc); calc();
+  });
+
+  // ---------- Qual plano e para mim? ----------
+  document.querySelectorAll('[data-quiz]').forEach((box) => {
+    let plans = []; try { plans = JSON.parse(box.dataset.quiz); } catch { return; }
+    const res = box.querySelector('[data-quiz-res]');
+    const pick = () => {
+      const g = (n) => (box.querySelector(`input[name=${n}]:checked`) || {}).value;
+      const lojas = Number(g('q1')), users = Number(g('q2')), need = g('q3');
+      const want = need === 'advanced' ? ['advanced_reports'] : need === 'finance' ? ['finance', 'purchases'] : ['sales', 'stock'];
+      const fit = plans.find((p) => p.branches >= lojas && p.users >= users && want.every((m) => p.modules.includes(m))) || plans[plans.length - 1];
+      if (!fit) return;
+      res.innerHTML = `<span>Indicado para você:</span><b>${fit.name}</b><a class="btn green" href="/#/cadastro">Testar grátis o ${fit.name}</a>`;
+    };
+    box.addEventListener('change', pick); pick();
+  });
+
+  // ---------- Medicao de visitas (Google e Meta) so com consentimento ----------
+  (async () => {
+    let cfg; try { cfg = await (await fetch('/api/public/site')).json(); } catch { return; }
+    if (!cfg.ga_id && !cfg.meta_pixel_id) return;
+    if (inApp() && !isPublicView()) return;
+    const KEY = 'arca_consent';
+    const load = () => {
+      if (window.__arcaTags) return; window.__arcaTags = true;
+      if (cfg.ga_id) { const s1 = document.createElement('script'); s1.async = true; s1.src = 'https://www.googletagmanager.com/gtag/js?id=' + encodeURIComponent(cfg.ga_id); document.head.appendChild(s1);
+        window.dataLayer = window.dataLayer || []; window.gtag = function () { window.dataLayer.push(arguments); }; window.gtag('js', new Date()); window.gtag('config', cfg.ga_id, { anonymize_ip: true }); }
+      if (cfg.meta_pixel_id) { const n = window.fbq = function () { n.callMethod ? n.callMethod.apply(n, arguments) : n.queue.push(arguments); }; n.queue = []; n.loaded = true; n.version = '2.0'; window._fbq = n;
+        const s2 = document.createElement('script'); s2.async = true; s2.src = 'https://connect.facebook.net/en_US/fbevents.js'; document.head.appendChild(s2); window.fbq('init', cfg.meta_pixel_id); window.fbq('track', 'PageView'); }
+    };
+    const choice = localStorage.getItem(KEY);
+    if (choice === 'yes') return load();
+    if (choice === 'no') return;
+    const bar = document.createElement('div'); bar.className = 'consent';
+    bar.innerHTML = '<p>Usamos cookies de medição (Google e Meta) para entender as visitas e melhorar o site. Você escolhe. <a href="/#/privacidade">Saiba mais</a></p><div><button class="btn ghost sm" data-c="no">Recusar</button><button class="btn green sm" data-c="yes">Aceitar</button></div>';
+    document.body.appendChild(bar);
+    bar.addEventListener('click', (e) => { const b = e.target.closest('[data-c]'); if (!b) return; localStorage.setItem(KEY, b.dataset.c); bar.remove(); if (b.dataset.c === 'yes') load(); });
+  })();
 })();
 
 // Simulador de ganhos do revendedor

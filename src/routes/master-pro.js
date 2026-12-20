@@ -376,6 +376,40 @@ module.exports = function masterPro(router) {
   });
   router.get('/team', async (_req, res) => res.json((await db.query("SELECT id, name, admin_profile FROM users WHERE role='admin' AND status='active' ORDER BY name")).rows));
 
+  // ================= SITE: BLOG, DEPOIMENTOS E AVISO DE STATUS =================
+  const postSchema = z.object({ slug: z.string().trim().regex(/^[a-z0-9-]{3,120}$/, 'Endereço só com letras minúsculas, números e hífen').optional(), title: z.string().trim().min(5).max(140), summary: z.string().trim().min(10).max(300), body: z.string().trim().min(50).max(30000), category: z.string().trim().min(2).max(40).default('Gestão'), published: z.boolean().default(true) });
+  const slugOf = (s) => String(s).normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 100);
+  router.get('/blog-posts', async (_req, res) => res.json((await db.query('SELECT * FROM blog_posts ORDER BY published_at DESC')).rows));
+  router.post('/blog-posts', async (req, res) => {
+    const d = parse(postSchema, req.body);
+    const r = (await db.query('INSERT INTO blog_posts (slug, title, summary, body, category, published, created_by) VALUES ($1,$2,$3,$4,$5,$6,$7) RETURNING *', [d.slug || slugOf(d.title), d.title, d.summary, d.body, d.category, d.published, req.user.id])
+      .catch((e) => { if (e.code === '23505') throw new HttpError(409, 'Já existe um artigo com esse endereço'); throw e; })).rows[0];
+    await audit({ req, action: 'blog.created', entity: 'blog_posts', entityId: r.id }); res.status(201).json(r);
+  });
+  router.put('/blog-posts/:id', async (req, res) => {
+    const d = parse(postSchema, req.body);
+    const r = (await db.query('UPDATE blog_posts SET slug=COALESCE($2, slug), title=$3, summary=$4, body=$5, category=$6, published=$7, updated_at=now() WHERE id=$1 RETURNING *', [req.params.id, d.slug || null, d.title, d.summary, d.body, d.category, d.published])
+      .catch((e) => { if (e.code === '23505') throw new HttpError(409, 'Já existe um artigo com esse endereço'); throw e; })).rows[0];
+    if (!r) throw new HttpError(404, 'Artigo não encontrado'); res.json(r);
+  });
+  router.delete('/blog-posts/:id', async (req, res) => { await db.query('DELETE FROM blog_posts WHERE id=$1', [req.params.id]); await audit({ req, action: 'blog.deleted', entity: 'blog_posts', entityId: req.params.id }); res.json({ ok: true }); });
+  router.get('/testimonials', async (_req, res) => res.json((await db.query('SELECT t.*, c.trade_name AS company FROM testimonials t LEFT JOIN companies c ON c.id=t.company_id ORDER BY (t.status=$1) DESC, t.id DESC', ['pending'])).rows));
+  router.post('/testimonials/:id/status', async (req, res) => {
+    const { status } = parse(z.object({ status: z.enum(['pending', 'approved', 'hidden']) }), req.body);
+    const t = (await db.query('SELECT consent FROM testimonials WHERE id=$1', [req.params.id])).rows[0];
+    if (!t) throw new HttpError(404, 'Depoimento não encontrado');
+    if (status === 'approved' && !t.consent) throw new HttpError(400, 'O cliente não autorizou publicar este depoimento');
+    await db.query('UPDATE testimonials SET status=$2, approved_at=CASE WHEN $2=$3 THEN now() ELSE approved_at END WHERE id=$1', [req.params.id, status, 'approved']);
+    await audit({ req, action: 'testimonial.' + status, entity: 'testimonials', entityId: req.params.id }); res.json({ ok: true });
+  });
+  router.get('/status-notice', async (_req, res) => res.json((await db.query("SELECT value FROM system_settings WHERE key='status_notice'")).rows[0]?.value || {}));
+  router.put('/status-notice', async (req, res) => {
+    const d = parse(z.object({ active: z.boolean(), level: z.enum(['info', 'warning']), message: z.string().trim().max(500), until: z.string().datetime({ offset: true }).optional().nullable().or(z.literal('')) }), req.body);
+    if (d.active && !d.message) throw new HttpError(400, 'Escreva a mensagem do aviso');
+    await db.query("INSERT INTO system_settings (key, value) VALUES ('status_notice',$1) ON CONFLICT (key) DO UPDATE SET value=$1, updated_at=now()", [JSON.stringify({ ...d, until: d.until || null })]);
+    await audit({ req, action: 'settings.updated', entity: 'system_settings', entityId: 'status_notice', data: d }); res.json({ ok: true });
+  });
+
   // ================= A9 NOVIDADES =================
   router.get('/changelog', async (_req, res) => res.json((await db.query('SELECT ch.*, u.name AS author FROM changelog ch LEFT JOIN users u ON u.id=ch.created_by ORDER BY published_at DESC LIMIT 300')).rows));
   const chSchema = z.object({ title: z.string().trim().min(3).max(140), body: z.string().trim().min(3).max(4000), area: z.string().trim().max(30).optional().nullable(), notify: z.boolean().default(true) });

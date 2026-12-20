@@ -651,7 +651,7 @@ router.put('/settings/:key', async (req, res) => {
       min_amount: z.coerce.number().positive(), max_amount: z.coerce.number().positive(), terms: z.array(z.coerce.number().int().min(1).max(120)).min(1).max(12) })
       .refine((v) => v.max_amount >= v.min_amount, 'Valor máximo deve ser maior que o mínimo'), req.body)
     : req.params.key === 'site'
-    ? parse(z.object({ sales_whatsapp: z.string().trim().max(30).optional(), sales_email: z.string().email().optional().or(z.literal('')), demo_hours: z.coerce.number().int().min(1).max(168).optional() }), req.body)
+    ? parse(z.object({ sales_whatsapp: z.string().trim().max(30).optional(), sales_email: z.string().email().optional().or(z.literal('')), demo_hours: z.coerce.number().int().min(1).max(168).optional(), ga_id: z.string().trim().regex(/^(G-[A-Z0-9]{4,20})?$/, 'ID do Google Analytics começa com G-').optional(), meta_pixel_id: z.string().trim().regex(/^(\d{6,20})?$/, 'ID do Pixel da Meta tem só números').optional() }), req.body)
     : parse(z.record(z.string(), z.any()), req.body);
   await db.query(`INSERT INTO system_settings (key, value) VALUES ($1,$2) ON CONFLICT (key) DO UPDATE SET value=$2, updated_at=now()`, [req.params.key, JSON.stringify(value)]);
   await audit({ req, action: 'settings.updated', entity: 'system_settings', entityId: req.params.key, data: value });
