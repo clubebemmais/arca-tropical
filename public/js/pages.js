@@ -53,7 +53,7 @@ route('/loja/estoque', async (q) => {
     if (i === 0) {
       let f = q.f || 'all', br = '';
       const FL = [['all', 'Todos', stock.length], ['below', 'Abaixo do mínimo', stock.filter((r) => Number(r.min_stock) > 0 && Number(r.quantity) <= Number(r.min_stock)).length], ['zero', 'Zerados', stock.filter((r) => Number(r.quantity) <= 0).length], ['over', 'Acima do máximo', stock.filter((r) => r.max_stock != null && Number(r.max_stock) > 0 && Number(r.quantity) > Number(r.max_stock)).length]];
-      mount(body, html`<div class="row space" style="gap:10px">${pgChips('stf', FL, f)}${edit ? html`<button class="btn ghost" id="stscan">📷 Ler código e contar</button>` : ''}${branches.length > 1 ? html`<select id="stb"><option value="">Todas as lojas</option>${branches.map((b) => html`<option value="${b.id}">${b.name}</option>`)}</select>` : ''}</div><div id="stt"></div>`);
+      mount(body, html`<div class="row space" style="gap:10px">${pgChips('stf', FL, f)}${edit ? html`<button class="btn ghost" id="stscan">📷 Ler código e contar</button><button class="btn ghost" id="stqc">🔁 Conferência rápida</button>` : ''}${branches.length > 1 ? html`<select id="stb"><option value="">Todas as lojas</option>${branches.map((b) => html`<option value="${b.id}">${b.name}</option>`)}</select>` : ''}</div><div id="stt"></div>`);
       const draw = () => {
         const rows = stock.filter((r) => (!br || String(r.branch_id) === br) && (f === 'all' || (f === 'below' ? Number(r.min_stock) > 0 && Number(r.quantity) <= Number(r.min_stock) : f === 'zero' ? Number(r.quantity) <= 0 : r.max_stock != null && Number(r.max_stock) > 0 && Number(r.quantity) > Number(r.max_stock))));
         dataTable($('#stt', body), { rows, empty: 'Nada neste filtro. 👍',
@@ -64,6 +64,7 @@ route('/loja/estoque', async (q) => {
           actions: edit ? (r) => [{ label: '⬇️ Entrada', cls: 'ghost sm', onClick: () => moveForm('in', r.product_id) }, { label: '📋 Contar', cls: 'ghost sm', onClick: () => moveForm('inventory', r.product_id) }] : null });
       };
       pgBindChips('stf', (k) => { f = k; draw(); });
+      const qc = $('#stqc', body); if (qc) qc.onclick = () => apQuickCount(products.filter((x) => x.kind === 'simple' || !x.kind).map((x) => ({ ...x, stock: (stock.find((s) => s.product_id === x.id) || {}).quantity })), branches);
       const sc = $('#stscan', body); if (sc) sc.onclick = () => guard(async () => { const code = await scanBarcode('Aponte para o código de barras do produto'); if (!code) return; const p = products.find((x) => x.barcode === code || x.sku === code); if (!p) return toast(`Nenhum produto com o código ${code}`, 'err'); moveForm('inventory', p.id); });
       const sb = $('#stb', body); if (sb) sb.onchange = () => { br = sb.value; draw(); };
       draw();

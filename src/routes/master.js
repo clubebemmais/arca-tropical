@@ -641,8 +641,10 @@ router.get('/settings', async (_req, res) => {
   res.json(Object.fromEntries(rows.map((r) => [r.key, r.value])));
 });
 router.put('/settings/:key', async (req, res) => {
-  if (!['subscription', 'backup_retention', 'site', 'credit', 'invoice', 'reseller_levels'].includes(req.params.key)) throw new HttpError(400, 'Chave não editável');
-  const value = req.params.key === 'reseller_levels'
+  if (!['subscription', 'backup_retention', 'site', 'credit', 'invoice', 'reseller_levels', 'app_stores'].includes(req.params.key)) throw new HttpError(400, 'Chave não editável');
+  const value = req.params.key === 'app_stores'
+    ? parse(z.object({ android_package: z.string().trim().regex(/^([a-z][a-z0-9_]*\.)+[a-z][a-z0-9_]*$/, 'Nome do pacote inválido (ex.: online.arcasistemas.app)').or(z.literal('')), android_sha256: z.string().trim().max(2000).optional().default(''), play_url: z.string().url().or(z.literal('')).optional(), appstore_url: z.string().url().or(z.literal('')).optional() }), req.body)
+    : req.params.key === 'reseller_levels'
     ? parse(z.object({ enabled: z.boolean(), levels: z.array(z.object({ name: z.string().trim().min(2).max(20), min: z.coerce.number().int().min(0).max(100000), bonus: z.coerce.number().min(0).max(30) })).min(1).max(6) }), req.body)
     : req.params.key === 'invoice'
     ? parse(z.object({ split_enabled: z.boolean(), split_max: z.coerce.number().int().min(2).max(12), split_fee_pct: z.coerce.number().min(0).max(20), split_min_part: z.coerce.number().min(0).max(100000), split_interest_month: z.coerce.number().min(0).max(15).default(0) }), req.body)

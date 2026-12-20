@@ -482,6 +482,12 @@ ${on ? '' : '<meta name="robots" content="noindex">'}<meta name="theme-color" co
 
 module.exports = function register(app) {
   const html = (fn) => async (req, res, next) => { const h = await fn(req); if (!h) return next(); res.type('html').set('Cache-Control', 'public, max-age=300').send(h); };
+  // Liga o app publicado na Google Play (TWA) ao dominio do site
+  app.get('/.well-known/assetlinks.json', async (_req, res) => {
+    const v = (await require('../db').query("SELECT value FROM system_settings WHERE key='app_stores'").catch(() => ({ rows: [] }))).rows[0]?.value || {};
+    const fps = String(v.android_sha256 || '').split(/[\s,]+/).map((x) => x.trim().toUpperCase()).filter((x) => /^([0-9A-F]{2}:){31}[0-9A-F]{2}$/.test(x));
+    res.set('Cache-Control', 'public, max-age=3600').json(v.android_package && fps.length ? [{ relation: ['delegate_permission/common.handle_all_urls'], target: { namespace: 'android_app', package_name: v.android_package, sha256_cert_fingerprints: fps } }] : []);
+  });
   app.get('/blog', html(() => blogIndex()));
   app.get('/blog/:slug', html((req) => (/^[a-z0-9-]{3,120}$/.test(req.params.slug) ? blogPost(req.params.slug) : null)));
   app.get('/ajuda', html(() => helpIndex()));

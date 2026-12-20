@@ -51,6 +51,7 @@ async function api(method, path, body, opts = {}) {
     });
   } catch (e) { const err = new ApiError(0, { error: 'Sem conexão com o servidor' }); err.network = true; throw err; }
   const data = (res.headers.get('content-type') || '').includes('json') ? await res.json() : null;
+  const off = res.headers.get('X-Arca-Offline'); if (off) offlineBanner(off);
   if (!res.ok) {
     if (res.status === 401 && !opts.noRedirect && !path.startsWith('/auth/')) { App.state.me = null; go('/login'); }
     if (res.status === 403 && data?.details?.code === 'PASSWORD_CHANGE_REQUIRED') go('/trocar-senha');
@@ -59,6 +60,12 @@ async function api(method, path, body, opts = {}) {
   }
   return data;
 }
+function offlineBanner(at) {
+  let b = document.getElementById('offbar');
+  if (!b) { b = document.createElement('div'); b.id = 'offbar'; b.className = 'offbar'; document.body.appendChild(b); window.addEventListener('online', () => { const x = document.getElementById('offbar'); if (x) x.remove(); }, { once: true }); }
+  const d = new Date(at); b.textContent = `📴 Sem internet: mostrando os dados guardados neste aparelho${isNaN(d) ? '' : ` em ${d.toLocaleString('pt-BR', { dateStyle: 'short', timeStyle: 'short' })}`}. Vendas no PDV continuam e são enviadas depois.`;
+}
+function swClearApi() { try { navigator.serviceWorker?.controller?.postMessage({ type: 'clear-api' }); } catch { /* sem service worker */ } }
 const GET = (p) => api('GET', p); const POST = (p, b) => api('POST', p, b || {}); const PUT = (p, b) => api('PUT', p, b); const DEL = (p) => api('DELETE', p);
 function qs(obj) { const p = new URLSearchParams(); Object.entries(obj).forEach(([k, v]) => v != null && v !== '' && p.set(k, v)); const s = p.toString(); return s ? '?' + s : ''; }
 function download(path) { window.location.href = '/api' + path; }
@@ -305,7 +312,7 @@ function layout(title, body) {
   mount(app, html`<div class="shell ${collapsed ? 'collapsed' : ''}">
     <aside class="sidebar"><div class="brand"><img src="${App.state.brand?.logo_url || '/img/logo.svg'}" alt=""><span>${brand}<small>SISTEMAS PRO</small></span></div>
       <nav>${menuFor(me).map(([href, label, ic]) => html`<a href="#${href}" class="${path === href ? 'active' : ''}" title="${label}">${icon(ic)}<span class="label">${label}</span></a>`)}</nav>
-      <div class="foot">${me.user.name}<br><span style="color:#7fe0b8">${ROLE_NAMES[me.user.role]}</span>${co ? html`<br>${co.trade_name}` : ''}</div></aside>
+      <a class="foot" href="#/minha-conta" title="Minha conta: notificações, digital e senha">${me.user.name}<br><span style="color:#7fe0b8">${ROLE_NAMES[me.user.role]}</span>${co ? html`<br>${co.trade_name}` : ''}<br><span class="small" style="color:#9fb4cf">⚙ Minha conta</span></a></aside>
     <div class="scrim"></div>
     <div class="main"><div class="topbar"><button class="iconbtn" id="tg" aria-label="Menu">${icon('menu')}</button><div class="title">${title}</div>
       <span class="sync on hidden" id="netstate"></span>
@@ -321,13 +328,14 @@ function layout(title, body) {
   };
   $('.scrim').onclick = () => shell.classList.remove('mobile-open');
   $$('.sidebar nav a').forEach((a) => a.addEventListener('click', () => shell.classList.remove('mobile-open')));
-  $('#logout').onclick = async () => { const r = await guard(() => POST('/auth/logout')); if (window.AdminAlerts) AdminAlerts.stop(); if (typeof StoreBell !== 'undefined') StoreBell.stop(); if (typeof TeamChatBadge !== 'undefined') TeamChatBadge.stop(); App.state.me = null; if (r?.impersonation_ended) return go(sessionStorage.getItem('arca_imp_back') || '/master'); go('/login'); };
+  $('#logout').onclick = async () => { const r = await guard(() => POST('/auth/logout')); if (window.AdminAlerts) AdminAlerts.stop(); swClearApi(); if (typeof StoreBell !== 'undefined') StoreBell.stop(); if (typeof TeamChatBadge !== 'undefined') TeamChatBadge.stop(); App.state.me = null; if (r?.impersonation_ended) return go(sessionStorage.getItem('arca_imp_back') || '/master'); go('/login'); };
   const ie = $('#impEnd'); if (ie) ie.onclick = () => guard(async () => { await POST('/auth/impersonation/end'); App.state.me = null; go(sessionStorage.getItem('arca_imp_back') || '/master/empresas'); });
   if (co && !co.is_demo && !me.impersonation) showAnnouncements();
   document.title = `${title} · ${brand}`;
   if (window.AdminAlerts && me.user.role === 'admin') AdminAlerts.mount(path);
   if (typeof StoreBell !== 'undefined' && $('#spbell')) StoreBell.mount();
   if (typeof TeamChatBadge !== 'undefined') { TeamChatBadge.start(); TeamChatBadge.tick(); }
+  if (typeof apPromptBanner === 'function') setTimeout(() => apPromptBanner().catch(() => {}), 1500);
   const axs = $('#axs'); if (axs && typeof AxSearch !== 'undefined') axs.onclick = () => AxSearch.open();
   return $('#page');
 }

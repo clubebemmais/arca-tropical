@@ -246,7 +246,7 @@ route('/loja/novidades', async () => {
 route('/master/site', async (q) => {
   const page = layout('Site: blog, depoimentos e status');
   mount(page, html`<div class="banner info small">Páginas do site: <a href="/blog" target="_blank">Blog</a> · <a href="/ajuda" target="_blank">Central de ajuda</a> · <a href="/calculadora" target="_blank">Calculadora</a> · <a href="/comparar-planos" target="_blank">Comparar planos</a> · <a href="/status" target="_blank">Status</a>. O WhatsApp de vendas e a medição de visitas ficam em Configurações.</div><div class="card" id="stb"></div>`);
-  tabs($('#stb'), ['📝 Blog', '⭐ Depoimentos', '🚦 Aviso de status'], async (i, body) => {
+  tabs($('#stb'), ['📝 Blog', '⭐ Depoimentos', '🚦 Aviso de status', '📱 App nas lojas'], async (i, body) => {
     if (i === 0) return guard(async () => {
       const rows = await GET('/master/blog-posts');
       const form = (r) => openForm({ title: r ? 'Editar artigo' : 'Novo artigo', size: 'lg', fields: [{ name: 'title', label: 'Título', required: true }, { name: 'slug', label: 'Endereço (opcional)', col: 6, help: '/blog/<endereço>' }, { name: 'category', label: 'Categoria', col: 6 }, { name: 'summary', label: 'Resumo (aparece no Google)', type: 'textarea', required: true },
@@ -262,6 +262,20 @@ route('/master/site', async (q) => {
       mount(body, html`<p class="small muted">As lojas enviam depoimentos em Sugestões de melhoria. Só aparecem no site depois que você publica, e apenas os que têm a autorização do cliente.</p><div id="tsl"></div>`);
       dataTable($('#tsl', body), { rows, empty: 'Nenhum depoimento recebido ainda.', columns: [{ key: 'body', label: 'Depoimento', fmt: (v, r) => html`<div style="white-space:normal;max-width:520px">"${v}"</div><div class="small muted">${r.author}${r.role ? ` · ${r.role}` : ''} · ${r.store}${r.city ? ` · ${r.city}` : ''} · ${'★'.repeat(r.rating)}</div>` }, { key: 'consent', label: 'Autorizou', fmt: (v) => (v ? '✓' : '—') }, { key: 'status', label: 'Situação', fmt: (v) => html`<span class="badge ${ST[v][1]}">${ST[v][0]}</span>` }],
         actions: (r) => [{ label: 'Publicar', cls: 'green', show: r.status !== 'approved', onClick: () => guard(async () => { await POST(`/master/testimonials/${r.id}/status`, { status: 'approved' }); renderRoute(); }) }, { label: 'Ocultar', show: r.status !== 'hidden', onClick: () => guard(async () => { await POST(`/master/testimonials/${r.id}/status`, { status: 'hidden' }); renderRoute(); }) }] });
+    });
+    if (i === 3) return guard(async () => {
+      const st = await GET('/master/settings'); const v = (st.find ? st.find((x) => x.key === 'app_stores')?.value : st.app_stores) || {};
+      const fields = [{ name: 'android_package', label: 'Nome do pacote Android', placeholder: 'online.arcasistemas.app', col: 6 }, { name: 'play_url', label: 'Link na Google Play (depois de publicado)', col: 6 }, { name: 'android_sha256', label: 'Impressão digital SHA-256 do certificado (Play Console → Integridade do app)', type: 'textarea', placeholder: 'AA:BB:CC:…' }, { name: 'appstore_url', label: 'Link na App Store (depois de publicado)' }];
+      const form = document.createElement('form'); form.className = 'form';
+      mount(form, html`<div class="c12 ap-guide"><h4 style="margin:0 0 6px">Como publicar</h4><ol class="small">
+        <li><b>Google Play</b>: crie a conta de desenvolvedor (US$ 25, uma vez) em play.google.com/console, no nome da empresa.</li>
+        <li>Abra <b>pwabuilder.com</b>, digite <b>${location.origin}</b> e gere o pacote Android. Use o mesmo nome de pacote preenchido aqui.</li>
+        <li>Envie o pacote no Play Console. Em <b>Integridade do app</b>, copie a impressão digital SHA-256 e cole aqui: o site passa a publicar <a href="/.well-known/assetlinks.json" target="_blank">/.well-known/assetlinks.json</a> e o app abre sem a barra do navegador.</li>
+        <li><b>App Store</b>: precisa da conta Apple Developer (US$ 99 por ano) e de um Mac com Xcode. No PWABuilder, gere o pacote iOS e publique pelo Xcode. A Apple revisa cada versão.</li>
+        <li>Enquanto isso, qualquer pessoa já pode instalar pelo navegador em <b>Minha conta → Instalar o app</b>.</li></ol></div>
+        ${fields.map((x) => fieldHtml(x, v[x.name]))}<div class="c12"><button class="btn green">Salvar</button></div>`);
+      body.appendChild(form);
+      form.onsubmit = (e) => { e.preventDefault(); guard(async () => { const x = readForm(form, fields); await PUT('/master/settings/app_stores', { android_package: x.android_package || '', android_sha256: x.android_sha256 || '', play_url: x.play_url || '', appstore_url: x.appstore_url || '' }); toast('Salvo', 'ok'); }); };
     });
     if (i === 2) return guard(async () => {
       const n = await GET('/master/status-notice');

@@ -38,7 +38,7 @@ const maskCpf = (v) => (v ? String(v).replace(/\D/g, '').replace(/^(\d{3})\d{6}(
 async function sheetFor(companyId, user, month) {
   const p = await profileOf(db, companyId, user);
   const from = `${month}-01`;
-  const entries = (await db.query(`SELECT id, at, source, note FROM time_entries WHERE company_id=$1 AND user_id=$2 AND voided_at IS NULL
+  const entries = (await db.query(`SELECT id, at, source, note, lat, lng, accuracy_m FROM time_entries WHERE company_id=$1 AND user_id=$2 AND voided_at IS NULL
     AND at >= ($3::date - interval '1 day') AND at < ($3::date + interval '1 month' + interval '1 day') ORDER BY at`, [companyId, user.id, from])).rows;
   const notes = new Map((await db.query(`SELECT to_char(day,'YYYY-MM-DD') AS day, kind, note FROM time_day_notes WHERE company_id=$1 AND user_id=$2 AND day >= $3::date AND day < $3::date + interval '1 month'`,
     [companyId, user.id, from])).rows.map((r) => [r.day, { kind: r.kind, note: r.note }]));

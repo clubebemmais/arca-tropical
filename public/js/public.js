@@ -235,15 +235,18 @@ route('/login', async () => {
   authPage('Entrar', html`<form id="f" class="form"><label class="f">E-mail<input name="email" type="email" required autocomplete="username"></label>
     <label class="f">Senha<input name="password" type="password" required autocomplete="current-password"></label>
     <button class="btn green lg" style="justify-content:center">Entrar</button>
+    ${window.PublicKeyCredential ? html`<button type="button" class="btn ghost lg" id="pkl" style="justify-content:center">👆 Entrar com digital ou rosto</button>` : ''}
     <div class="row space small"><a href="#/esqueci-senha">Esqueci minha senha</a><a href="#/cadastro">Criar conta</a></div></form>
     <form id="mfa" class="form hidden"><p class="muted">Digite o código de 6 dígitos do seu aplicativo autenticador.</p>
     <label class="f">Código<input name="code" inputmode="numeric" maxlength="6" autocomplete="one-time-code"></label><button class="btn green lg">Verificar</button></form>`);
   $('#f').onsubmit = (e) => guard(async () => {
     e.preventDefault();
     const r = await POST('/auth/login', { email: e.target.email.value, password: e.target.password.value });
+    swClearApi();
     if (r.mfa_required) { $('#f').classList.add('hidden'); $('#mfa').classList.remove('hidden'); $('#mfa input').focus(); return; }
     App.state.me = null; go('/app');
   });
+  const pk = $('#pkl'); if (pk) pk.onclick = () => guard(async () => { await apPasskeyLogin(); swClearApi(); App.state.me = null; go('/app'); });
   $('#mfa').onsubmit = (e) => guard(async () => { e.preventDefault(); await POST('/auth/mfa', { code: e.target.code.value.trim() }); App.state.me = null; go('/app'); });
 });
 

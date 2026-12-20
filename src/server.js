@@ -16,7 +16,7 @@ async function main() {
   }
   const port = Number(process.env.PORT || 3000);
   createApp().listen(port, () => console.log(`ARCA TROPICAL SISTEMAS PRO rodando em http://localhost:${port}`));
-  if (process.env.DISABLE_SCHEDULER !== 'true') startScheduler();
+  if (process.env.DISABLE_SCHEDULER !== 'true') { startScheduler(); require('./services/push').startDispatcher(); }
 }
 
 main().catch((e) => { console.error(e); process.exit(1); });

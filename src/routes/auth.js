@@ -250,4 +250,98 @@ router.delete('/sessions/:id', requireAuth({ allowMfaSetup: true }), async (req,
   res.json({ ok: true });
 });
 
+// ================= ENTRAR COM DIGITAL / ROSTO (passkeys) =================
+const wa = require('../lib/webauthn');
+const rpIdOf = (req) => (process.env.APP_URL ? new URL(process.env.APP_URL).hostname : req.hostname);
+async function newChallenge(purpose, userId) {
+  const ch = wa.b64u(require('crypto').randomBytes(32));
+  await db.query("DELETE FROM webauthn_challenges WHERE expires_at < now()");
+  await db.query("INSERT INTO webauthn_challenges (challenge, user_id, purpose, expires_at) VALUES ($1,$2,$3, now() + interval '5 minutes')", [ch, userId || null, purpose]);
+  return ch;
+}
+async function takeChallenge(clientDataJSON, purpose) {
+  let c; try { c = JSON.parse(wa.unb64u(clientDataJSON).toString('utf8')).challenge; } catch { throw new HttpError(400, 'Resposta do aparelho inválida'); }
+  const row = (await db.query('DELETE FROM webauthn_challenges WHERE challenge=$1 AND purpose=$2 AND expires_at > now() RETURNING *', [String(c), purpose])).rows[0];
+  if (!row) throw new HttpError(400, 'O pedido expirou. Tente de novo.');
+  return row;
+}
+const credSchema = z.object({ id: z.string().min(10).max(1500), response: z.object({ clientDataJSON: z.string().max(5000), attestationObject: z.string().max(20000).optional(), authenticatorData: z.string().max(5000).optional(), signature: z.string().max(2000).optional(), userHandle: z.string().max(200).optional().nullable() }), transports: z.array(z.string().max(20)).max(8).optional() });
+
+router.post('/passkey/options', loginLimiter, async (req, res) => {
+  res.json({ challenge: await newChallenge('login'), rpId: rpIdOf(req), userVerification: 'required', timeout: 60000 });
+});
+router.post('/passkey/login', loginLimiter, async (req, res) => {
+  const d = parse(credSchema, req.body);
+  const ch = await takeChallenge(d.response.clientDataJSON, 'login');
+  const cred = (await db.query('SELECT * FROM webauthn_credentials WHERE credential_id=$1', [d.id])).rows[0];
+  if (!cred) { await logAccess(req, { success: false, reason: 'passkey_desconhecida' }); throw new HttpError(401, 'Esta digital não está cadastrada. Entre com e-mail e senha e cadastre em Minha conta.'); }
+  let r;
+  try { r = wa.verifyAssertion(d.response, { challenge: ch.challenge, rpId: rpIdOf(req), pem: cred.public_key, alg: cred.alg, prevCount: Number(cred.sign_count) }); }
+  catch (e) { await logAccess(req, { userId: cred.user_id, success: false, reason: 'passkey_invalida' }); throw new HttpError(401, 'Não foi possível confirmar: ' + e.message); }
+  const u = (await db.query('SELECT * FROM users WHERE id=$1', [cred.user_id])).rows[0];
+  if (!u || u.status !== 'active') throw new HttpError(403, 'Usuário sem acesso. Contate o administrador.');
+  if (u.company_id && (await db.query("SELECT 1 FROM companies WHERE id=$1 AND status='blocked'", [u.company_id])).rowCount) throw new HttpError(403, 'Acesso da empresa bloqueado. Contate o suporte.');
+  if (u.reseller_id && (await db.query("SELECT 1 FROM resellers WHERE id=$1 AND status <> 'active'", [u.reseller_id])).rowCount) throw new HttpError(403, 'Revendedor suspenso. Contate o administrador.');
+  await db.query('UPDATE webauthn_credentials SET sign_count=$2, last_used_at=now() WHERE id=$1', [cred.id, r.signCount]);
+  const token = sec.randomToken();
+  // A digital/rosto confirmada no aparelho vale como segundo fator
+  await db.query(`INSERT INTO user_sessions (user_id, token_hash, ip, user_agent, mfa_passed, expires_at) VALUES ($1,$2,$3,$4,true, now() + ($5 || ' hours')::interval)`,
+    [u.id, sec.sha256(token), req.ip, req.headers['user-agent'] || null, String(SESSION_HOURS)]);
+  await db.query('UPDATE users SET failed_logins = 0, locked_until = NULL, last_login_at = now() WHERE id = $1', [u.id]);
+  await logAccess(req, { userId: u.id, email: u.email, success: true, reason: 'passkey' });
+  setCookie(res, token);
+  res.json({ token, mfa_required: false, user: publicUser(u) });
+});
+router.get('/passkeys', requireAuth(), async (req, res) => {
+  res.json((await db.query('SELECT id, device, created_at, last_used_at FROM webauthn_credentials WHERE user_id=$1 ORDER BY id', [req.user.id])).rows);
+});
+router.post('/passkey/register-options', requireAuth(), async (req, res) => {
+  if (req.session?.impersonatorId) throw new HttpError(403, 'Indisponível no modo suporte');
+  const ex = (await db.query('SELECT credential_id FROM webauthn_credentials WHERE user_id=$1', [req.user.id])).rows;
+  res.json({ challenge: await newChallenge('register', req.user.id), rp: { name: 'ARCA TROPICAL SISTEMAS PRO', id: rpIdOf(req) },
+    user: { id: wa.b64u(Buffer.from('arca-user-' + req.user.id)), name: req.user.email, displayName: req.user.name },
+    pubKeyCredParams: [{ type: 'public-key', alg: -7 }, { type: 'public-key', alg: -257 }], timeout: 60000, attestation: 'none',
+    authenticatorSelection: { residentKey: 'required', requireResidentKey: true, userVerification: 'required' }, excludeCredentials: ex.map((c) => ({ type: 'public-key', id: c.credential_id })) });
+});
+router.post('/passkey/register', requireAuth(), async (req, res) => {
+  const d = parse(credSchema.extend({ device: z.string().trim().max(60).optional() }), req.body);
+  const ch = await takeChallenge(d.response.clientDataJSON, 'register');
+  if (Number(ch.user_id) !== Number(req.user.id)) throw new HttpError(400, 'Pedido de outro usuário');
+  let r;
+  try { r = wa.verifyRegistration(d.response, { challenge: ch.challenge, rpId: rpIdOf(req) }); } catch (e) { throw new HttpError(400, 'Não foi possível cadastrar: ' + e.message); }
+  const n = (await db.query('SELECT count(*)::int AS n FROM webauthn_credentials WHERE user_id=$1', [req.user.id])).rows[0].n;
+  if (n >= 10) throw new HttpError(400, 'Limite de 10 aparelhos. Remova um antes.');
+  await db.query('INSERT INTO webauthn_credentials (user_id, credential_id, public_key, alg, sign_count, device, transports) VALUES ($1,$2,$3,$4,$5,$6,$7)',
+    [req.user.id, r.credentialId, r.pem, r.alg, r.signCount, d.device || 'Aparelho', d.transports || null]).catch((e) => { if (e.code === '23505') throw new HttpError(409, 'Este aparelho já está cadastrado'); throw e; });
+  await audit({ req, action: 'user.passkey_added', entity: 'users', entityId: req.user.id, data: { device: d.device } });
+  res.status(201).json({ ok: true });
+});
+router.delete('/passkeys/:id', requireAuth(), async (req, res) => {
+  const r = await db.query('DELETE FROM webauthn_credentials WHERE id=$1 AND user_id=$2', [req.params.id, req.user.id]);
+  if (!r.rowCount) throw new HttpError(404, 'Aparelho não encontrado');
+  await audit({ req, action: 'user.passkey_removed', entity: 'users', entityId: req.user.id });
+  res.json({ ok: true });
+});
+
+// ================= NOTIFICACOES NO CELULAR =================
+const push = require('../services/push');
+router.get('/push/key', requireAuth(), async (_req, res) => res.json({ key: (await push.vapid()).publicKey }));
+router.post('/push/subscribe', requireAuth(), async (req, res) => {
+  if (req.session?.impersonatorId) throw new HttpError(403, 'Indisponível no modo suporte');
+  const d = parse(z.object({ endpoint: z.string().url().max(1000).refine((u) => u.startsWith('https://'), 'Endereço inválido'), keys: z.object({ p256dh: z.string().min(20).max(200), auth: z.string().min(8).max(100) }), device: z.string().max(80).optional() }), req.body);
+  await db.query(`INSERT INTO push_subscriptions (user_id, endpoint, p256dh, auth, device) VALUES ($1,$2,$3,$4,$5)
+    ON CONFLICT (endpoint) DO UPDATE SET user_id=$1, p256dh=$3, auth=$4, device=$5, failures=0`, [req.user.id, d.endpoint, d.keys.p256dh, d.keys.auth, d.device || null]);
+  res.status(201).json({ ok: true });
+});
+router.post('/push/unsubscribe', requireAuth(), async (req, res) => {
+  const { endpoint } = parse(z.object({ endpoint: z.string().max(1000) }), req.body);
+  await db.query('DELETE FROM push_subscriptions WHERE endpoint=$1 AND user_id=$2', [endpoint, req.user.id]);
+  res.json({ ok: true });
+});
+router.get('/push/devices', requireAuth(), async (req, res) => res.json((await db.query('SELECT id, device, created_at, last_ok_at, endpoint FROM push_subscriptions WHERE user_id=$1 ORDER BY id', [req.user.id])).rows.map((x) => ({ ...x, endpoint_tail: x.endpoint.slice(-12), endpoint: undefined, endpoint_hash: sec.sha256(x.endpoint).slice(0, 16) }))));
+router.post('/push/test', requireAuth(), async (req, res) => {
+  const n = await push.sendToUsers([req.user.id], { title: '🔔 Notificações ligadas', body: 'Pronto! Você vai receber os avisos do ARCA neste aparelho.', url: '/#/', tag: 'test' });
+  res.json({ sent: n });
+});
+
 module.exports = { router, publicUser };

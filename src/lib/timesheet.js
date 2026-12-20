@@ -26,7 +26,7 @@ function compute(profile, entries, notes, month, now = new Date()) {
   for (const e of [...entries].sort((a, b) => new Date(a.at) - new Date(b.at))) {
     const l = local(e.at);
     if (!byDay.has(l.day)) byDay.set(l.day, []);
-    byDay.get(l.day).push({ id: e.id, hhmm: l.hhmm, min: l.min, source: e.source, note: e.note });
+    byDay.get(l.day).push({ id: e.id, hhmm: l.hhmm, min: l.min, source: e.source, note: e.note, ...(e.lat != null ? { lat: Number(e.lat), lng: Number(e.lng), acc: e.accuracy_m } : {}) });
   }
   const [y, m] = month.split('-').map(Number);
   const last = new Date(Date.UTC(y, m, 0)).getUTCDate();
