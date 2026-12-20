@@ -260,15 +260,15 @@ function can(perm) { const u = App.state.me?.user; return u && (u.role === 'owne
 function hasModule(m) { return (App.state.me?.company?.modules || []).includes(m); }
 // Perfis da equipe administrativa: menus liberados (espelha src/lib/adminAccess.js)
 const ADMIN_MENU = {
-  support: ['/master', '/master/equipe', '/master/tarefas', '/master/uso', '/master/empresas', '/master/saude-clientes', '/master/usuarios', '/master/suporte', '/master/sugestoes', '/master/novidades', '/master/comunicados', '/master/site'],
+  support: ['/master', '/master/equipe', '/master/tarefas', '/master/uso', '/master/atendimento', '/master/empresas', '/master/saude-clientes', '/master/usuarios', '/master/suporte', '/master/sugestoes', '/master/novidades', '/master/comunicados', '/master/site'],
   finance: ['/master', '/master/equipe', '/master/tarefas', '/master/previsao', '/master/nfse', '/master/empresas', '/master/saude-clientes', '/master/assinaturas', '/master/pagamentos', '/master/conciliacao', '/master/comissoes', '/master/saques', '/master/cobranca', '/master/credito', '/master/metricas'],
-  sales: ['/master', '/master/equipe', '/master/tarefas', '/master/uso', '/master/campanhas', '/master/empresas', '/master/saude-clientes', '/master/revendedores', '/master/planos', '/master/leads', '/master/metricas', '/master/comunicados', '/master/site'],
+  sales: ['/master', '/master/equipe', '/master/tarefas', '/master/uso', '/master/campanhas', '/master/atendimento', '/master/empresas', '/master/saude-clientes', '/master/revendedores', '/master/planos', '/master/leads', '/master/metricas', '/master/comunicados', '/master/site'],
 };
 const ADMIN_PROFILES = { full: 'Acesso total', support: 'Suporte', finance: 'Financeiro', sales: 'Comercial' };
 function menuFor(me) {
   const role = me.user.role;
   if (role === 'admin') { const ADM = [
-    ['/master', 'Dashboard', 'home'], ['/master/empresas', 'Empresas e clientes', 'building'], ['/master/saude-clientes', 'Saúde dos clientes', 'heart'], ['/master/equipe', 'Chat da equipe', 'chat'], ['/master/usuarios', 'Usuários', 'users'], ['/master/revendedores', 'Revendedores e contadores', 'handshake'], ['/master/campanhas', 'Campanhas de revenda', 'trophy'],
+    ['/master', 'Dashboard', 'home'], ['/master/empresas', 'Empresas e clientes', 'building'], ['/master/saude-clientes', 'Saúde dos clientes', 'heart'], ['/master/equipe', 'Chat da equipe', 'chat'], ['/master/atendimento', 'Atendimento do site', 'megaphone'], ['/master/usuarios', 'Usuários', 'users'], ['/master/revendedores', 'Revendedores e contadores', 'handshake'], ['/master/campanhas', 'Campanhas de revenda', 'trophy'],
     ['/master/planos', 'Planos e cupons', 'layers'], ['/master/assinaturas', 'Assinaturas', 'repeat'], ['/master/pagamentos', 'Faturas', 'card'], ['/master/conciliacao', 'Conciliação financeira', 'scale'], ['/master/comissoes', 'Comissões', 'percent'],
     ['/master/saques', 'Saques', 'wallet'], ['/master/sugestoes', 'Sugestões dos clientes', 'bulb'], ['/master/relatorios', 'Relatórios', 'chart'], ['/master/backup', 'Central de Backup', 'db'], ['/master/configuracoes', 'Configurações', 'gear'],
     ['/master/aplicativos', 'Loja de aplicativos', 'apps'], ['/master/auditoria', 'Auditoria', 'shield'], ['/master/suporte', 'Suporte e chamados', 'help'],

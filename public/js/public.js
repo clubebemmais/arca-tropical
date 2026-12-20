@@ -193,7 +193,7 @@ route('/cadastro', async (q) => {
   const plans = await GET('/public/plans');
   if (q.ref) App.state.brand = await GET('/public/brand' + qs({ ref: q.ref }));
   mount($('#app'), html`${pubNav()}<section class="section" style="max-width:760px"><div class="card"><h1>Contratar ${brandName()}</h1>
-    <p class="muted">Crie sua conta e comece o teste grátis. Nenhum pagamento é cobrado agora.</p>
+    <p class="muted">Crie sua conta e comece o teste grátis, ou assine agora e pague por Pix ou cartão.</p>
     <form class="form" id="f">
       <div class="sec">Empresa</div>
       <label class="f c6">Razão social *<input name="legal_name" required></label><label class="f c6">Nome fantasia *<input name="trade_name" required></label>
@@ -207,18 +207,24 @@ route('/cadastro', async (q) => {
       <label class="f c6">Plano *<select name="plan_id">${plans.map((p) => html`<option value="${p.id}" ${String(p.id) === q.plan ? raw('selected') : ''}>${p.name} – ${fmt.money(p.price_monthly)}/mês</option>`)}</select></label>
       <label class="f c3">Cupom<input name="coupon"></label><label class="f c3">Código do revendedor<input name="ref" value="${q.ref || ''}"></label>
       <label class="c12" style="display:flex;gap:8px;align-items:flex-start;font-size:.9rem"><input type="checkbox" name="accept"> Li e aceito os termos de uso e a <a href="#/privacidade" target="_blank">política de privacidade</a> (LGPD).</label>
-      <div><button class="btn green lg">Criar conta e iniciar teste</button></div>
+      <div class="c12 su-pay"><label><input type="radio" name="mode" value="trial" ${q.pagar === '1' ? '' : raw('checked')}> <b>Começar o teste grátis</b><br><span class="small muted">Use tudo agora e pague só depois do teste.</span></label>
+        <label><input type="radio" name="mode" value="pay" ${q.pagar === '1' ? raw('checked') : ''}> <b>Assinar agora</b> (Pix ou cartão)<br><span class="small muted">Os dias de teste entram de bônus no seu primeiro período.</span></label></div>
+      <div><button class="btn green lg" id="sub">Criar conta e iniciar teste</button></div>
     </form></div></section>`);
+  const syncBtn = () => { $('#sub').textContent = $('#f').elements.mode.value === 'pay' ? 'Criar conta e ir para o pagamento' : 'Criar conta e iniciar teste'; };
+  $$('#f input[name=mode]').forEach((r) => r.onchange = syncBtn); syncBtn();
   $('#f').onsubmit = (e) => guard(async () => {
     e.preventDefault(); const f = e.target.elements;
     if (f.password.value !== f.password2.value) return toast('As senhas não conferem', 'err');
     if (!f.accept.checked) return toast('Aceite os termos para continuar', 'err');
-    await POST('/public/signup', {
+    const out = await POST('/public/signup', {
       company: { legal_name: f.legal_name.value, trade_name: f.trade_name.value, cnpj: f.cnpj.value || null, phone: f.phone.value || null, city: f.city.value || null, state: f.state.value.toUpperCase() || null },
-      owner: { name: f.name.value, email: f.email.value, password: f.password.value }, plan_id: Number(f.plan_id.value), coupon: f.coupon.value || null, ref: f.ref.value || null, accept_terms: true,
+      owner: { name: f.name.value, email: f.email.value, password: f.password.value }, plan_id: Number(f.plan_id.value), coupon: f.coupon.value || null, ref: f.ref.value || null, accept_terms: true, pay_now: f.mode.value === 'pay',
     });
     const r = await POST('/auth/login', { email: f.email.value, password: f.password.value });
-    App.state.me = null; toast('Conta criada! Bem-vindo.', 'ok'); void r; go('/app');
+    App.state.me = null; toast('Conta criada! Bem-vindo.', 'ok'); void r;
+    if (out.pay_now) return go('/loja/assinatura?pagar=1');
+    go('/app');
   });
 });
 

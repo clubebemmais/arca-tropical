@@ -172,14 +172,15 @@ function page({ title, desc, url, ld, body }) {
 </head>
 <body class="site">
   <nav class="lp-nav site-nav"><a class="lp-logo" href="/"><img src="/img/logo.svg" alt="">${BRAND}</a>
-    <div class="lp-links"><a href="/#/">Início</a><a href="/comparar-planos">Planos</a><a href="/blog">Blog</a><a href="/ajuda">Ajuda</a><a href="/seja-revendedor">Seja revendedor</a><a class="btn ghost sm" href="/#/login">Entrar</a><button class="btn green sm" data-demo>Testar agora</button></div></nav>
+    <div class="lp-links"><a href="/#/">Início</a><a href="/funcionalidades">Funcionalidades</a><a href="/comparar-planos">Planos</a><a href="/blog">Blog</a><a href="/ajuda">Ajuda</a><a href="/seja-revendedor">Seja revendedor</a><a href="/agendar-demonstracao">Agendar demonstração</a><a class="btn ghost sm" href="/#/login">Entrar</a><button class="btn green sm" data-demo>Testar agora</button></div></nav>
   ${body}
   <footer class="lp-foot lp-wrap"><div class="lp-logo"><img src="/img/logo.svg" alt="">${BRAND}</div>
     <div class="row">${Object.entries(SEGMENTS).map(([k, s]) => `<a href="/para/${k}">${esc(s.short[0].toUpperCase() + s.short.slice(1))}</a>`).join('')}</div>
-    <div class="row"><a href="/comparar-planos">Planos</a><a href="/blog">Blog</a><a href="/ajuda">Ajuda</a><a href="/calculadora">Calculadora</a><a href="/status">Status</a><a href="/seja-revendedor">Seja revendedor</a><a href="/seja-contador">Sou contador</a><a href="/#/contato">Contato</a><a href="/#/privacidade">Privacidade</a></div>
+    <div class="row"><a href="/funcionalidades">Funcionalidades</a><a href="/casos-de-sucesso">Casos de sucesso</a><a href="/agendar-demonstracao">Agendar demonstração</a><a href="/comparar-planos">Planos</a><a href="/blog">Blog</a><a href="/ajuda">Ajuda</a><a href="/calculadora">Calculadora</a><a href="/status">Status</a><a href="/seja-revendedor">Seja revendedor</a><a href="/seja-contador">Sou contador</a><a href="/#/contato">Contato</a><a href="/#/privacidade">Privacidade</a></div>
     <span class="muted small">© ${new Date().getFullYear()} ${BRAND}</span></footer>
   <div id="toasts"></div>
   <script src="/js/site.js?v=${BUILD}" defer></script>
+  <script src="/js/site-extra.js?v=${BUILD}" defer></script>
 </body>
 </html>`;
 }
@@ -488,6 +489,7 @@ module.exports = function register(app) {
     const fps = String(v.android_sha256 || '').split(/[\s,]+/).map((x) => x.trim().toUpperCase()).filter((x) => /^([0-9A-F]{2}:){31}[0-9A-F]{2}$/.test(x));
     res.set('Cache-Control', 'public, max-age=3600').json(v.android_package && fps.length ? [{ relation: ['delegate_permission/common.handle_all_urls'], target: { namespace: 'android_app', package_name: v.android_package, sha256_cert_fingerprints: fps } }] : []);
   });
+  require('./site-ops').pages(app, { page, plans, appUrl });
   app.get('/blog', html(() => blogIndex()));
   app.get('/blog/:slug', html((req) => (/^[a-z0-9-]{3,120}$/.test(req.params.slug) ? blogPost(req.params.slug) : null)));
   app.get('/ajuda', html(() => helpIndex()));
@@ -535,7 +537,7 @@ module.exports = function register(app) {
   app.get('/robots.txt', (_req, res) => res.type('text/plain').send(`User-agent: *\nAllow: /\nDisallow: /api/\n\nSitemap: ${appUrl()}/sitemap.xml\n`));
   app.get('/sitemap.xml', async (_req, res) => {
     const posts = (await require('../db').query('SELECT slug FROM blog_posts WHERE published').catch(() => ({ rows: [] }))).rows;
-    const urls = ['/', '/seja-revendedor', '/seja-contador', '/blog', '/ajuda', '/calculadora', '/comparar-planos', ...Object.keys(SEGMENTS).map((k) => `/para/${k}`), ...posts.map((p) => `/blog/${p.slug}`), ...helpContent().flatMap((m) => m.lessons.map((l) => `/ajuda/${l.id}`))];
+    const urls = ['/', '/funcionalidades', ...Object.keys(require('./site-ops').FEATURES).map((k) => `/funcionalidades/${k}`), '/agendar-demonstracao', '/casos-de-sucesso', '/seja-revendedor', '/seja-contador', '/blog', '/ajuda', '/calculadora', '/comparar-planos', ...Object.keys(SEGMENTS).map((k) => `/para/${k}`), ...posts.map((p) => `/blog/${p.slug}`), ...helpContent().flatMap((m) => m.lessons.map((l) => `/ajuda/${l.id}`))];
     const today = require('../lib/day').localDay();
     res.type('application/xml').send(`<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n${urls.map((u) => `  <url><loc>${appUrl()}${u}</loc><lastmod>${today}</lastmod><changefreq>weekly</changefreq><priority>${u === '/' ? '1.0' : '0.8'}</priority></url>`).join('\n')}\n</urlset>\n`);
   });

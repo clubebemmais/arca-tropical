@@ -121,3 +121,69 @@ async function axHelpSuggest(ticketId, container, textarea) {
   mount(container, html`<div class="ax-help">💡 <b>Artigos que podem resolver:</b> ${list.map((a) => html`<span class="ax-hl"><a href="${a.url}" target="_blank" rel="noopener">${a.title}</a> <button type="button" class="linkbtn" data-ins="${a.url}" data-t="${a.title}">inserir na resposta</button></span>`)}</div>`);
   $$('[data-ins]', container).forEach((b) => b.onclick = () => { textarea.value = `${textarea.value ? textarea.value.trim() + '\n\n' : ''}Este passo a passo explica: ${b.dataset.t} – ${location.origin}${b.dataset.ins}`; textarea.focus(); });
 }
+
+// ---------------- ATENDIMENTO DO SITE: chat ao vivo e demonstracoes ----------------
+const DB_ST = { scheduled: ['Agendada', 'blue'], done: ['Feita', 'green'], cancelled: ['Cancelada', 'gray'], no_show: ['Não compareceu', 'red'] };
+route('/master/atendimento', async (q) => {
+  const page = layout('Atendimento do site');
+  const tab = Number(q.t || 0);
+  mount(page, html`${pgHero({ pill: '💬 Atendimento', title: 'Chat do site e demonstrações', text: 'Converse ao vivo com quem está no site e acompanhe as demonstrações agendadas. Cada nova mensagem ou agendamento avisa a equipe no painel e no celular.' })}<div id="atb"></div>`);
+  let stop = false; new MutationObserver((_, ob) => { if (!document.body.contains(page)) { stop = true; ob.disconnect(); } }).observe(document.body, { childList: true, subtree: true });
+  tabs($('#atb'), ['💬 Conversas', '📅 Demonstrações', '⚙ Configurações'], async (i, body) => {
+    history.replaceState(null, '', '#/master/atendimento?t=' + i);
+    if (i === 0) {
+      let st = 'open', cur = null, lastLen = -1;
+      mount(body, html`<div class="at-wrap"><div class="at-list"><div class="row" style="gap:6px;margin-bottom:8px"><button class="btn sm on" data-s="open">Abertas</button><button class="btn ghost sm" data-s="closed">Encerradas</button></div><div id="atl"></div></div><div class="at-conv" id="atc"><div class="empty">Escolha uma conversa.</div></div></div>`);
+      const list = async () => {
+        const rows = await GET('/master/site-chats?status=' + st);
+        mount($('#atl', body), rows.length ? html`${rows.map((r) => html`<button class="at-item ${cur === r.id ? 'on' : ''}" data-c="${r.id}"><b>${r.name}</b>${r.unread ? html` <span class="badge red">${r.unread}</span>` : ''}<small>${(r.last_body || '').slice(0, 70)}</small><em>${fmt.dt(r.last_msg_at)}</em></button>`)}` : html`<div class="empty small">Nenhuma conversa.</div>`);
+        $$('[data-c]', body).forEach((b) => b.onclick = () => { cur = Number(b.dataset.c); lastLen = -1; conv(); list(); });
+      };
+      const conv = async () => {
+        if (!cur) return;
+        const c = await GET('/master/site-chats/' + cur);
+        if (c.messages.length === lastLen) return; lastLen = c.messages.length;
+        const phone = /@/.test(c.contact || '') ? null : c.contact;
+        mount($('#atc', body), html`<div class="row space"><div><b>${c.name}</b> <span class="small muted">${c.contact || ''}${c.page ? ' · veio de ' + c.page : ''}</span></div><div class="row" style="gap:6px">${phone ? html`<button class="btn wa sm" id="atwa">WhatsApp</button>` : ''}${c.status === 'open' ? html`<button class="btn ghost sm" id="atx">Encerrar</button>` : ''}</div></div>
+          <div class="at-msgs">${c.messages.map((m) => html`<div class="tk-msg ${m.from_admin ? 'adm' : 'cli'}"><div class="tk-meta"><b>${m.from_admin ? m.author || 'Equipe' : c.name}</b> · ${fmt.dt(m.created_at)}</div><div class="tk-body">${m.body}</div></div>`)}</div>
+          <form class="row" id="atf" style="gap:6px"><input name="b" placeholder="Responder…" style="flex:1" autocomplete="off"><button class="btn green">Enviar</button></form>`);
+        const ms = $('.at-msgs', body); ms.scrollTop = ms.scrollHeight;
+        const wa = $('#atwa', body); if (wa) wa.onclick = () => waOpen(phone, `Olá, ${firstName(c.name)}! Aqui é ${firstName(App.state.me.user.name)}, da equipe ARCA PRO. Vi sua mensagem no site.`);
+        const x = $('#atx', body); if (x) x.onclick = () => guard(async () => { await POST(`/master/site-chats/${c.id}/close`); cur = null; mount($('#atc', body), html`<div class="empty">Conversa encerrada.</div>`); list(); });
+        $('#atf', body).onsubmit = (e) => { e.preventDefault(); const v = e.target.b.value.trim(); if (!v) return; guard(async () => { await POST(`/master/site-chats/${c.id}/messages`, { body: v }); e.target.b.value = ''; lastLen = -1; await conv(); list(); setTimeout(() => $('#atf input', body)?.focus(), 30); }); };
+      };
+      $$('[data-s]', body).forEach((b) => b.onclick = () => { st = b.dataset.s; $$('[data-s]', body).forEach((x) => { x.classList.toggle('on', x === b); x.classList.toggle('ghost', x !== b); }); list(); });
+      await list();
+      const tick = async () => { if (stop || !$('#atl', body)) return; await list().catch(() => {}); await conv().catch(() => {}); setTimeout(tick, 5000); };
+      setTimeout(tick, 5000);
+    }
+    if (i === 1) {
+      const [up, past] = await Promise.all([GET('/master/demo-bookings'), GET('/master/demo-bookings?past=1')]);
+      mount(body, html`<h3>Próximas</h3><div id="dbu"></div><h3 style="margin-top:18px">Anteriores</h3><div id="dbp"></div>`);
+      const cols = [{ key: 'starts_at', label: 'Quando', fmt: fmt.dt }, { key: 'name', label: 'Pessoa', fmt: (v, r) => html`<b>${v}</b><br><small class="muted">${[r.company, r.segment].filter(Boolean).join(' · ')}</small>` }, { key: 'phone', label: 'Contato', fmt: (v, r) => html`${v}${r.email ? html`<br><small>${r.email}</small>` : ''}` },
+        { key: 'notes', label: 'Quer ver' }, { key: 'status', label: 'Situação', fmt: (v) => html`<span class="badge ${DB_ST[v][1]}">${DB_ST[v][0]}</span>` }];
+      const acts = (r) => [{ label: 'WhatsApp', cls: 'wa sm', onClick: () => waOpen(r.phone, `Olá, ${firstName(r.name)}! Aqui é ${firstName(App.state.me.user.name)}, da equipe ARCA PRO. Confirmando nossa demonstração em ${fmt.dt(r.starts_at)}.${r.meeting_link ? ' Link: ' + r.meeting_link : ''}`) },
+        { label: 'Atualizar', onClick: () => openForm({ title: 'Demonstração com ' + r.name, size: 'sm', fields: [{ name: 'status', label: 'Situação', type: 'select', empty: false, options: Object.entries(DB_ST).map(([k, [l]]) => [k, l]) }, { name: 'meeting_link', label: 'Link da chamada' }, { name: 'notes', label: 'Anotações', type: 'textarea' }], values: r, onSubmit: async (v) => { await PUT('/master/demo-bookings/' + r.id, v); toast('Salvo', 'ok'); renderRoute(); } }) }];
+      dataTable($('#dbu', body), { rows: up, columns: cols, actions: acts, empty: 'Nenhuma demonstração agendada.' });
+      dataTable($('#dbp', body), { rows: past, columns: cols, actions: acts, empty: 'Nenhuma ainda.' });
+    }
+    if (i === 2) {
+      const s = await GET('/master/site-ops/settings');
+      const WDN = ['Dom', 'Seg', 'Ter', 'Qua', 'Qui', 'Sex', 'Sáb'];
+      const daysBox = (name, sel) => html`<div class="row wrap" style="gap:8px">${WDN.map((n, k) => html`<label class="row" style="gap:4px"><input type="checkbox" name="${name}" value="${k}" ${sel.includes(k) ? raw('checked') : ''}>${n}</label>`)}</div>`;
+      mount(body, html`<form class="grid2" id="aso"><div class="card"><h3>Agenda de demonstrações</h3><label class="ax-sw"><input type="checkbox" name="d_en" ${s.demo.enabled ? raw('checked') : ''}> <span class="grow">Agenda aberta no site (<a href="/agendar-demonstracao" target="_blank">ver página</a>)</span></label>
+          <p class="small muted">Dias de atendimento</p>${daysBox('d_days', s.demo.days)}
+          <div class="form" style="margin-top:8px"><label class="f c4">Das<input type="time" name="d_start" value="${s.demo.start}"></label><label class="f c4">Até<input type="time" name="d_end" value="${s.demo.end}"></label><label class="f c4">Duração<select name="d_min">${[15, 20, 30, 45, 60].map((m) => html`<option value="${m}" ${Number(s.demo.minutes) === m ? raw('selected') : ''}>${m} min</option>`)}</select></label>
+          <label class="f c6">Antecedência mínima (horas)<input type="number" name="d_notice" value="${s.demo.min_notice_hours}"></label><label class="f c6">Agenda aberta por (dias)<input type="number" name="d_adv" value="${s.demo.advance_days}"></label>
+          <label class="f c12">Link fixo da chamada (Meet, Zoom… opcional)<input name="d_link" value="${s.demo.meeting_link || ''}"></label></div></div>
+        <div class="card"><h3>Chat do site</h3><label class="ax-sw"><input type="checkbox" name="c_en" ${s.chat.enabled ? raw('checked') : ''}> <span class="grow">Mostrar o botão de chat no site</span></label>
+          <p class="small muted">Horário de atendimento (fora dele o chat recebe recados)</p>${daysBox('c_days', s.chat.hours.days)}
+          <div class="form" style="margin-top:8px"><label class="f c6">Das<input type="time" name="c_start" value="${s.chat.hours.start}"></label><label class="f c6">Até<input type="time" name="c_end" value="${s.chat.hours.end}"></label>
+          <label class="f c12">Saudação<input name="c_greet" value="${s.chat.greeting}"></label><label class="f c12">Mensagem fora do horário<input name="c_off" value="${s.chat.offline_text}"></label></div>
+          <button class="btn green">Salvar</button></div></form>`);
+      $('#aso', body).onsubmit = (e) => { e.preventDefault(); const f = e.target; const days = (n) => $$(`input[name=${n}]:checked`, f).map((x) => Number(x.value));
+        guard(async () => { await PUT('/master/site-ops/settings', { demo: { enabled: f.d_en.checked, days: days('d_days'), start: f.d_start.value, end: f.d_end.value, minutes: Number(f.d_min.value), min_notice_hours: Number(f.d_notice.value), advance_days: Number(f.d_adv.value), meeting_link: f.d_link.value.trim() },
+          chat: { enabled: f.c_en.checked, greeting: f.c_greet.value.trim(), offline_text: f.c_off.value.trim(), hours: { days: days('c_days'), start: f.c_start.value, end: f.c_end.value } } }); toast('Salvo', 'ok'); }); };
+    }
+  }, tab);
+}, M);

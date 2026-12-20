@@ -20,6 +20,7 @@ async function tick(now = new Date()) {
     await require('./demo').purgeExpired().catch((e) => console.error('[demo]', e.message));
     await require('./health').alert(day).catch((e) => console.error('[saude]', e.message));
     await require('../routes/store-ops').runAll(now).then((r) => (r.charges || r.paid || r.reminders || r.summaries) && console.log('[agendador] lojas', r)).catch((e) => console.error('[lojas]', e.message));
+    await require('../routes/site-ops').runAll().catch((e) => console.error('[site]', e.message));
     await require('../routes/reseller-ops').runAll(now).catch((e) => console.error('[revenda]', e.message));
     await require('../routes/master-ops').taskReminders().catch((e) => console.error('[tarefas]', e.message));
     await require('../services/nfse').run().then((r) => r.created && console.log('[agendador] NFS-e', r)).catch((e) => console.error('[nfse]', e.message));

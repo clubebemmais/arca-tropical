@@ -38,6 +38,7 @@ function createApp() {
   // Mercado Pago: valida assinatura HMAC, responde 200 e processa (fonte da verdade: consulta à API do MP)
   app.post('/api/webhooks/mercadopago', express.json({ limit: '1mb' }), require('./services/mercadopago').webhookHandler);
 
+  app.use(require('./lib/compress').dynamic());
   app.use(express.json({ limit: '2mb' }));
   app.use('/api', rateLimit({ windowMs: 60 * 1000, limit: Number(process.env.API_RATE_LIMIT || 600), standardHeaders: true, legacyHeaders: false }));
   app.use('/api', loadSession);
@@ -55,7 +56,10 @@ function createApp() {
   app.use('/api', (_req, _res, next) => next(new HttpError(404, 'Rota não encontrada')));
 
   require('./routes/site')(app); // paginas indexaveis, sitemap, robots e metatags da pagina inicial
-  app.use(express.static(path.join(__dirname, '..', 'public'), { maxAge: process.env.NODE_ENV === 'production' ? '1h' : 0, index: false }));
+  const pub = path.join(__dirname, '..', 'public');
+  app.use(require('./lib/compress').staticCompressed(pub));
+  app.use(express.static(pub, { maxAge: process.env.NODE_ENV === 'production' ? '1h' : 0, index: false,
+    setHeaders: (res, file) => { if (/[/\\](video|img)[/\\]/.test(file)) res.setHeader('Cache-Control', 'public, max-age=604800'); } }));
   const site = require('./routes/site');
   app.get(/^\/(?!api).*/, async (_req, res) => res.type('html').set('Cache-Control', 'no-cache').send(await site.renderIndex()));
 

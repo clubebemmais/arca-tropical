@@ -326,7 +326,7 @@ async function invoicePix(p) {
   setTimeout(poll, 5000);
 }
 
-route('/loja/assinatura', async () => {
+route('/loja/assinatura', async (q) => {
   const page = layout('Minha assinatura');
   const d = await GET('/store/subscription');
   const s = d.subscription;
@@ -356,6 +356,7 @@ route('/loja/assinatura', async () => {
           <div class="pg-tags">${p.kind === 'split' ? html`<span class="part">Parcela ${p.installment_no}/${p.installment_count} da fatura nº ${p.parent_id}</span>` : ''}${p.items.some((i) => i.kind === 'plan') ? html`<span>Plano</span>` : ''}${loan.length ? html`<span class="loan">💰 Crédito ${fmt.money(loan.reduce((t, i) => t + i.amount, 0))}</span>` : ''}</div></div>
         ${p.nfse?.pdf ? html`<a class="btn ghost sm" href="${p.nfse.pdf}" target="_blank" rel="noopener" data-nf="1">🧾 NFS-e ${p.nfse.number || ''}</a>` : ''}${badge(st === 'overdue' ? 'overdue' : p.status)}${d.gateway_enabled && ['pending', 'failed'].includes(p.status) ? html`<button class="btn green sm" data-pix="${p.id}">⚡ Pix</button><button class="btn ghost sm" data-pay="${p.id}">💳 Cartão</button>` : ''}</div>`; })}</div>` : html`<p class="muted">Nenhuma fatura ainda.</p>`}</div></div>`);
   const pn = $('#paynow'); if (pn) pn.onclick = () => guard(() => invoicePix(next));
+  if (q?.pagar === '1' && next && d.gateway_enabled && App.state.me.user.role === 'owner') { history.replaceState(null, '', '#/loja/assinatura'); setTimeout(() => guard(() => invoicePix(next)), 300); }
   const pc = $('#paycard'); if (pc) pc.onclick = () => pay(next);
   $$('[data-pay]').forEach((b) => b.onclick = (e) => { e.stopPropagation(); pay(d.payments.find((p) => String(p.id) === b.dataset.pay)); });
   $$('[data-nf]').forEach((a) => a.addEventListener('click', (e) => e.stopPropagation()));

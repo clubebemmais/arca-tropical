@@ -74,6 +74,7 @@ async function sendToUsers(userIds, data) {
   return ok;
 }
 
+const ADMIN_KIND = { site_chat: ['💬 Chat do site', '/master/atendimento'], demo_booking: ['📅 Demonstração', '/master/atendimento'], ticket: ['🎫 Chamado', '/master/suporte'], sla: ['⏱️ Prazo de chamado', '/master/suporte'], withdrawal: ['💸 Saque', '/master/saques'], signup: ['🏪 Nova loja', '/master/empresas'] };
 const STORE_KIND = { support_reply: ['💬 Resposta do suporte', '/loja/suporte'], catalog_order: ['🛍️ Pedido no catálogo', '/loja/catalogo'], invoice: ['🧾 Fatura', '/loja/assinatura'], message: ['📣 Recado da equipe ARCA', '/loja'], credit: ['💰 Crédito', '/loja/credito'], suggestion: ['💡 Sugestão', '/loja/sugestoes'], accounting: ['📚 Contabilidade', '/loja/contabilidade'], service_order: ['🛠️ Ordem de serviço', '/loja/servicos'], daily_summary: ['📊 Resumo do dia', '/loja'], plan_charge: ['💳 Mensalidades', '/loja/mensalidades'], tab: ['🍽️ Comandas', '/loja/comandas'], security: ['🔐 Segurança', '/minha-conta'], admin_task: ['✅ Tarefa', '/master/tarefas'], reseller: ['🤝 Revenda', '/revenda'] };
 
 /** Le notificacoes e mensagens do chat novas e envia para os aparelhos (chamado a cada poucos segundos). */
@@ -94,8 +95,8 @@ async function dispatch() {
     else if (n.company_id) users = (await db.query("SELECT id FROM users WHERE company_id=$1 AND status='active' AND role IN ('owner','manager')", [n.company_id])).rows.map((r) => r.id);
     else users = (await db.query("SELECT id FROM users WHERE role='admin' AND status='active'")).rows.map((r) => r.id);
     const isAdmin = !n.company_id && !n.user_id;
-    const [label, url] = isAdmin ? ['ARCA · Painel', '/master'] : STORE_KIND[n.kind] || ['🔔 Aviso', '/'];
-    sent += await sendToUsers(users, { title: n.title || label, body: n.body || label, url: '/#' + url, tag: 'n' + n.kind, urgent: ['ticket', 'sla', 'withdrawal', 'catalog_order'].includes(n.kind) });
+    const [label, url] = isAdmin ? (ADMIN_KIND[n.kind] || ['ARCA · Painel', '/master']) : STORE_KIND[n.kind] || ['🔔 Aviso', '/'];
+    sent += await sendToUsers(users, { title: n.title || label, body: n.body || label, url: '/#' + url, tag: 'n' + n.kind, urgent: ['ticket', 'sla', 'withdrawal', 'catalog_order', 'site_chat', 'demo_booking'].includes(n.kind) });
   }
   const msgs = (await db.query(`SELECT m.id, m.body, m.user_id, u.name, c.id AS channel_id, c.scope, c.company_id, c.kind, c.name AS channel, c.direct_key
     FROM chat_messages m JOIN chat_channels c ON c.id=m.channel_id JOIN users u ON u.id=m.user_id WHERE m.id > $1 AND m.id <= $2 AND m.deleted_at IS NULL ORDER BY m.id LIMIT 300`, [cur.c, maxC])).rows;

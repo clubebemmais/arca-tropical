@@ -45,6 +45,7 @@ router.post('/signup', signupLimiter, async (req, res) => {
     coupon: z.string().optional().nullable(),
     ref: z.string().optional().nullable(),
     accept_terms: z.literal(true, { message: 'É necessário aceitar os termos e a política de privacidade' }),
+    pay_now: z.boolean().optional(),
   }), req.body);
   let resellerId = null, refKind = null;
   if (d.ref) {
@@ -68,7 +69,21 @@ router.post('/signup', signupLimiter, async (req, res) => {
     await db.query("INSERT INTO accountant_links (accountant_id, company_id, source, created_by) VALUES ($1,$2,'referral',$3) ON CONFLICT DO NOTHING", [resellerId, out.company.id, out.owner_user_id]);
     await db.query("INSERT INTO audit_logs (company_id, action, entity, data, ip) VALUES ($1,'accounting.access_granted','accountant_links',$2,$3)", [out.company.id, JSON.stringify({ accountant_id: resellerId, source: 'referral' }), req.ip]);
   }
-  res.status(201).json({ company_id: out.company.id, subscription_status: out.subscription.status, trial_until: out.subscription.current_period_end });
+  // Assinar agora: a primeira fatura vence hoje; os dias de teste continuam valendo e entram como bonus no periodo pago
+  let payNow = null;
+  if (d.pay_now) {
+    payNow = await db.tx(async (c) => {
+      const sub = (await c.query("SELECT * FROM subscriptions WHERE company_id=$1 AND status NOT IN ('cancelled','ended') ORDER BY id DESC LIMIT 1", [out.company.id])).rows[0];
+      if (!sub) return null;
+      if (!sub.current_period_end) await c.query('UPDATE subscriptions SET current_period_end=CURRENT_DATE WHERE id=$1', [sub.id]);
+      let p = (await c.query("SELECT * FROM subscription_payments WHERE subscription_id=$1 AND status='pending' ORDER BY id LIMIT 1", [sub.id])).rows[0];
+      if (!p) p = await billing.ensureRenewalInvoice(c, { ...sub, current_period_end: typeof sub.current_period_end === 'string' ? sub.current_period_end : require('../lib/day').localDay(sub.current_period_end || new Date()) });
+      if (!p) return null;
+      await c.query('UPDATE subscription_payments SET due_date=CURRENT_DATE, is_first=true WHERE id=$1', [p.id]);
+      return { payment_id: p.id, amount: Number(p.amount) };
+    });
+  }
+  res.status(201).json({ company_id: out.company.id, subscription_status: out.subscription.status, trial_until: out.subscription.current_period_end, pay_now: payNow });
 });
 
 // Codigo de indicacao: quem indicou (para o cadastro mostrar que o contador tera acesso)
@@ -157,6 +172,7 @@ router.post('/accountant-apply', signupLimiter, async (req, res) => {
 
 require('./store-pro').publicRoutes(router);
 require('./store-ops').publicRoutes(router);
+require('./site-ops').publicRoutes(router);
 router.get('/testimonials', async (_req, res) => res.set('Cache-Control', 'public, max-age=300').json((await db.query("SELECT author, role, store, city, body, rating FROM testimonials WHERE status='approved' AND consent ORDER BY approved_at DESC LIMIT 12")).rows));
 router.get('/status', async (_req, res) => res.set('Cache-Control', 'no-cache').json(await require('./site').statusData()));
 module.exports = router;

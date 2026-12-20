@@ -723,6 +723,7 @@ require('./master-growth')(router);
 require('./master-pro')(router);
 require('./master-ops')(router);
 require('./reseller-ops').adminRoutes(router);
+require('./site-ops').adminRoutes(router);
 require('./team-chat')(router, (req) => ({ scope: 'admin', companyId: null, canManage: (req.user.admin_profile || 'full') === 'full' }));
 require('./credit').masterRoutes(router);
 require('./store-community').masterRoutes(router);
