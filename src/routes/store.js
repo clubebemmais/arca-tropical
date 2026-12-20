@@ -1076,7 +1076,7 @@ router.post('/apps/requests/:id/cancel', async (req, res) => {
 router.get('/subscription', async (req, res) => {
   const sub = (await db.query(`SELECT s.*, p.name AS plan, p.max_users, p.max_branches, p.modules FROM subscriptions s JOIN plans p ON p.id=s.plan_id WHERE s.company_id=$1 ORDER BY s.id DESC LIMIT 1`, [cid(req)])).rows[0];
   const payments = (await db.query(`SELECT sp.id, sp.amount, to_char(sp.due_date,'YYYY-MM-DD') AS due_date, sp.paid_at, sp.method, sp.status, sp.gateway_status, sp.kind, sp.parent_id,
-      sp.installment_no, sp.installment_count,
+      sp.installment_no, sp.installment_count, (SELECT json_build_object('number', pi.number, 'pdf', pi.pdf_url, 'test', pi.environment='homologacao') FROM platform_invoices pi WHERE pi.subscription_payment_id=sp.id AND pi.status='authorized') AS nfse,
       COALESCE((SELECT json_agg(json_build_object('kind', i.kind, 'description', i.description, 'amount', i.amount) ORDER BY i.id) FROM invoice_items i WHERE i.payment_id=sp.id), '[]') AS items
     FROM subscription_payments sp WHERE sp.company_id=$1 ORDER BY sp.due_date DESC, sp.id DESC`, [cid(req)])).rows;
   payments.forEach((p) => p.items.forEach((i) => { i.amount = Number(i.amount); }));
@@ -1109,7 +1109,7 @@ router.post('/subscription/payments/:id/checkout', async (req, res) => {
   res.json(r);
 });
 router.get('/notifications', async (req, res) => {
-  res.json((await db.query('SELECT * FROM notifications WHERE company_id=$1 ORDER BY id DESC LIMIT 50', [cid(req)])).rows);
+  res.json((await db.query('SELECT * FROM notifications WHERE company_id=$1 AND (user_id IS NULL OR user_id=$2) ORDER BY id DESC LIMIT 50', [cid(req), req.user.id])).rows);
 });
 // Exportacao dos dados da propria empresa (disponivel inclusive em modo somente leitura)
 router.get('/export', async (req, res) => {

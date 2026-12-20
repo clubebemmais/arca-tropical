@@ -181,6 +181,9 @@ function storeRoutes(router, { cid }) {
     res.json({ service_order_id: o.id, label: `ordem de serviço nº ${o.number}`, customer_id: o.customer_id, items });
   });
 
+  // Sugestao de artigos da Central de ajuda enquanto o cliente escreve o chamado
+  router.get('/support/help-suggest', async (req, res) => res.json(require('../lib/helpSearch').suggest(String(req.query.q || '').slice(0, 400), 3)));
+
   // ================= U2 COMANDAS E MESAS =================
   router.get('/tables', async (req, res) => {
     const rows = (await db.query(`SELECT t.*, tb.id AS tab_id, tb.label AS tab_label, tb.opened_at, tb.people, tb.customer_name,

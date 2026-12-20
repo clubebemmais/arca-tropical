@@ -26,7 +26,7 @@ function readToken(req) {
 const READ_ONLY_ALLOWED = ['/api/auth/impersonation/end', '/api/auth/logout'];
 
 // Carrega a sessao (se houver). Nao bloqueia.
-const SESSION_SQL = `SELECT s.id AS session_id, s.mfa_passed, s.read_only, s.impersonator_id, u.*
+const SESSION_SQL = `SELECT s.id AS session_id, s.mfa_passed, s.read_only, s.impersonator_id, u.*, EXISTS (SELECT 1 FROM webauthn_credentials w WHERE w.user_id = u.id) AS has_passkey
        FROM user_sessions s JOIN users u ON u.id = s.user_id
       WHERE s.token_hash = $1 AND s.revoked_at IS NULL AND s.expires_at > now()`;
 async function loadSession(req, _res, next) {
@@ -51,13 +51,14 @@ async function loadSession(req, _res, next) {
 
 // Exige usuario autenticado, MFA concluido e (exceto rotas liberadas) senha ja trocada.
 function requireAuth({ allowPasswordChange = false, allowMfaSetup = false } = {}) {
-  return (req, _res, next) => {
+  return async (req, _res, next) => {
     if (!req.user) throw new HttpError(401, 'Não autenticado');
     if (!req.session.mfaPassed) throw new HttpError(401, 'Verificação em dois fatores pendente');
     if (req.user.must_change_password && !allowPasswordChange)
       throw new HttpError(403, 'Troca de senha obrigatória', { code: 'PASSWORD_CHANGE_REQUIRED' });
-    if (req.user.role === 'admin' && !req.user.totp_enabled && !allowMfaSetup && !allowPasswordChange)
-      throw new HttpError(403, 'Ative a autenticação em dois fatores', { code: 'MFA_SETUP_REQUIRED' });
+    // modo suporte (somente leitura) nao exige a configuracao do cliente
+    if (!allowMfaSetup && !allowPasswordChange && !req.session.readOnly && await require('../lib/securityPolicy').mustSetup2fa(req.user))
+      throw new HttpError(403, 'Ative a verificação em duas etapas', { code: 'MFA_SETUP_REQUIRED' });
     next();
   };
 }

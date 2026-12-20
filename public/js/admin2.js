@@ -105,6 +105,7 @@ async function adminTicket(id) {
     <div class="row" style="gap:8px;margin-bottom:8px;flex-wrap:wrap">${axSla(t)}<span class="small muted">Responsável:</span><select id="tas"><option value="">— ninguém —</option></select></div>
     ${ticketThread(t, { admin: true })}<form class="form" id="rp"><label class="f c12"><span class="row space">Resposta <button type="button" class="linkbtn" id="tcan">⚡ Respostas prontas</button></span><textarea name="body" rows="4" required placeholder="Escreva a resposta para o cliente…"></textarea></label></form>` });
   $('#tcan', m.body).onclick = () => guard(() => axCannedPicker($('#rp textarea', m.body), t));
+  { const hb = document.createElement('div'); $('#rp', m.body).before(hb); if (typeof axHelpSuggest === 'function') axHelpSuggest(t.id, hb, $('#rp textarea', m.body)); }
   GET('/master/team').then((team) => { const sel = $('#tas', m.body); if (!sel) return; mount(sel, html`<option value="">— ninguém —</option>${team.map((u) => html`<option value="${u.id}" ${String(u.id) === String(t.assigned_to) ? raw('selected') : ''}>${u.name}</option>`)}`);
     sel.onchange = () => guard(async () => { await POST(`/master/tickets/${t.id}/assign`, { user_id: sel.value ? Number(sel.value) : null }); toast('Responsável atualizado', 'ok'); }); }).catch(() => {});
   mount(m.footer, html`${t.phone ? html`<button class="btn wa" id="tw">WhatsApp</button>` : ''}<button class="btn ghost" id="tv">👁️ Ver como cliente</button><div class="grow"></div>

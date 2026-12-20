@@ -354,10 +354,11 @@ route('/loja/assinatura', async () => {
         <div class="pg-bd"><b>${fmt.date(p.due_date).slice(0, 5)}</b><small>${String(p.due_date).slice(0, 4)}</small></div>
         <div class="grow"><b>Fatura nº ${p.id} · ${fmt.money(p.amount)}</b><div class="small muted">${p.status === 'split' ? `parcelada em ${d.payments.filter((x) => x.parent_id === p.id).length}x` : p.paid_at ? `paga em ${fmt.dt(p.paid_at)}` : st === 'overdue' ? `vencida há ${-dd} dia(s)` : `vence em ${fmt.date(p.due_date)}`}${p.method ? ` · ${PAY_NAMES[p.method] || p.method}` : ''}${['in_process', 'pending'].includes(p.gateway_status) ? ' · aguardando compensação' : ''}</div>
           <div class="pg-tags">${p.kind === 'split' ? html`<span class="part">Parcela ${p.installment_no}/${p.installment_count} da fatura nº ${p.parent_id}</span>` : ''}${p.items.some((i) => i.kind === 'plan') ? html`<span>Plano</span>` : ''}${loan.length ? html`<span class="loan">💰 Crédito ${fmt.money(loan.reduce((t, i) => t + i.amount, 0))}</span>` : ''}</div></div>
-        ${badge(st === 'overdue' ? 'overdue' : p.status)}${d.gateway_enabled && ['pending', 'failed'].includes(p.status) ? html`<button class="btn green sm" data-pix="${p.id}">⚡ Pix</button><button class="btn ghost sm" data-pay="${p.id}">💳 Cartão</button>` : ''}</div>`; })}</div>` : html`<p class="muted">Nenhuma fatura ainda.</p>`}</div></div>`);
+        ${p.nfse?.pdf ? html`<a class="btn ghost sm" href="${p.nfse.pdf}" target="_blank" rel="noopener" data-nf="1">🧾 NFS-e ${p.nfse.number || ''}</a>` : ''}${badge(st === 'overdue' ? 'overdue' : p.status)}${d.gateway_enabled && ['pending', 'failed'].includes(p.status) ? html`<button class="btn green sm" data-pix="${p.id}">⚡ Pix</button><button class="btn ghost sm" data-pay="${p.id}">💳 Cartão</button>` : ''}</div>`; })}</div>` : html`<p class="muted">Nenhuma fatura ainda.</p>`}</div></div>`);
   const pn = $('#paynow'); if (pn) pn.onclick = () => guard(() => invoicePix(next));
   const pc = $('#paycard'); if (pc) pc.onclick = () => pay(next);
   $$('[data-pay]').forEach((b) => b.onclick = (e) => { e.stopPropagation(); pay(d.payments.find((p) => String(p.id) === b.dataset.pay)); });
+  $$('[data-nf]').forEach((a) => a.addEventListener('click', (e) => e.stopPropagation()));
   $$('[data-pix]').forEach((b) => b.onclick = (e) => { e.stopPropagation(); guard(() => invoicePix(d.payments.find((p) => String(p.id) === b.dataset.pix))); });
   $$('[data-inv]').forEach((b) => b.onclick = () => invoiceModal(d, d.payments.find((p) => String(p.id) === b.dataset.inv), pay));
 }, { ...S, roles: ['owner'] });
@@ -431,7 +432,15 @@ route('/loja/suporte', async (q) => {
     { name: 'priority', label: 'Urgência', type: 'select', empty: false, col: 6, options: [['normal', 'Normal'], ['baixa', 'Baixa'], ['alta', 'Alta'], ['urgente', 'Urgente – loja parada']] },
     { name: 'body', label: 'Descreva o que aconteceu', type: 'textarea', required: true }], values: { category, priority: category === 'problema' ? 'alta' : 'normal' }, submitLabel: 'Enviar chamado',
     onSubmit: async (v) => { const t = await POST('/store/support/tickets', v); toast(`Chamado #${t.id} aberto. Responderemos em breve.`, 'ok'); renderRoute(); } });
-  const nt = $('#nt'); if (nt) nt.onclick = () => open();
-  $$('[data-topic]').forEach((b) => b.onclick = () => open(b.dataset.topic));
+  const helpHook = () => setTimeout(() => {
+    const subj = $('.modal-bg:last-child input[name=subject]'); const body = $('.modal-bg:last-child textarea[name=body]'); if (!subj) return;
+    const box = document.createElement('div'); box.className = 'c12 ax-help'; box.hidden = true; $('.modal-bg:last-child form').appendChild(box);
+    let tm = 0; const run = () => { clearTimeout(tm); tm = setTimeout(async () => { const q = `${subj.value} ${body?.value || ''}`.trim(); if (q.length < 6) { box.hidden = true; return; }
+      const list = await GET('/store/support/help-suggest?q=' + encodeURIComponent(q.slice(0, 300))).catch(() => []);
+      box.hidden = !list.length; mount(box, html`💡 <b>Talvez isto resolva agora:</b> ${list.map((a) => html`<a href="${a.url}" target="_blank" rel="noopener">${a.title}</a>`)}`); }, 450); };
+    subj.addEventListener('input', run); body?.addEventListener('input', run);
+  }, 60);
+  const nt = $('#nt'); if (nt) nt.onclick = () => { open(); helpHook(); };
+  $$('[data-topic]').forEach((b) => b.onclick = () => { open(b.dataset.topic); helpHook(); });
   if (q.id) storeTicket(q.id).catch(fail);
 }, S);

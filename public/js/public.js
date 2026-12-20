@@ -283,7 +283,10 @@ async function twoFactorSetup(container, done) {
   $('#f2', container).onsubmit = (e) => guard(async () => { e.preventDefault(); await POST('/auth/2fa/enable', { code: e.target.code.value.trim() }); toast('Autenticação em dois fatores ativada', 'ok'); done(); });
 }
 route('/ativar-2fa', async () => {
-  authPage('Ative a autenticação em dois fatores', html`<p class="muted">Obrigatório para administradores.</p><div id="tf"></div>`);
+  const me = App.state.me;
+  authPage('Ative a verificação em duas etapas', html`<p class="muted">${me?.user.role === 'admin' ? 'Obrigatório para administradores.' : 'A administração do sistema tornou a verificação em duas etapas obrigatória para proteger os dados da sua empresa.'}</p><div id="tf"></div>
+    ${me?.user.role !== 'admin' && window.PublicKeyCredential ? html`<p class="small" style="margin-top:14px">Prefere não usar aplicativo de código? <button class="linkbtn" id="tfpk">👆 Cadastrar a digital ou o rosto deste aparelho</button></p>` : ''}`);
+  const pk = $('#tfpk'); if (pk) pk.onclick = () => guard(async () => { await apPasskeyRegister(); toast('Aparelho cadastrado', 'ok'); App.state.me = null; go('/app'); });
   await twoFactorSetup($('#tf'), () => { App.state.me = null; go('/app'); });
 }, { auth: true });
 

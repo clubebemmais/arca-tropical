@@ -248,7 +248,7 @@ async function renderRoute() {
     const me = App.state.me || (await loadMe());
     if (!me) return go('/login');
     if (me.user.must_change_password && path !== '/trocar-senha') return go('/trocar-senha');
-    if (me.user.role === 'admin' && !me.user.totp_enabled && !['/trocar-senha', '/ativar-2fa'].includes(path)) return go('/ativar-2fa');
+    if ((me.user.mfa_setup_required ?? (me.user.role === 'admin' && !me.user.totp_enabled)) && !['/trocar-senha', '/ativar-2fa'].includes(path)) return go('/ativar-2fa');
     if (r.roles && !r.roles.includes(me.user.role)) return go(homeFor(me));
     if (r.can && !r.can(me)) return go(homeFor(me));
   }
@@ -260,9 +260,9 @@ function can(perm) { const u = App.state.me?.user; return u && (u.role === 'owne
 function hasModule(m) { return (App.state.me?.company?.modules || []).includes(m); }
 // Perfis da equipe administrativa: menus liberados (espelha src/lib/adminAccess.js)
 const ADMIN_MENU = {
-  support: ['/master', '/master/equipe', '/master/empresas', '/master/saude-clientes', '/master/usuarios', '/master/suporte', '/master/sugestoes', '/master/novidades', '/master/comunicados', '/master/site'],
-  finance: ['/master', '/master/equipe', '/master/empresas', '/master/saude-clientes', '/master/assinaturas', '/master/pagamentos', '/master/conciliacao', '/master/comissoes', '/master/saques', '/master/cobranca', '/master/credito', '/master/metricas'],
-  sales: ['/master', '/master/equipe', '/master/empresas', '/master/saude-clientes', '/master/revendedores', '/master/planos', '/master/leads', '/master/metricas', '/master/comunicados', '/master/site'],
+  support: ['/master', '/master/equipe', '/master/tarefas', '/master/uso', '/master/empresas', '/master/saude-clientes', '/master/usuarios', '/master/suporte', '/master/sugestoes', '/master/novidades', '/master/comunicados', '/master/site'],
+  finance: ['/master', '/master/equipe', '/master/tarefas', '/master/previsao', '/master/nfse', '/master/empresas', '/master/saude-clientes', '/master/assinaturas', '/master/pagamentos', '/master/conciliacao', '/master/comissoes', '/master/saques', '/master/cobranca', '/master/credito', '/master/metricas'],
+  sales: ['/master', '/master/equipe', '/master/tarefas', '/master/uso', '/master/empresas', '/master/saude-clientes', '/master/revendedores', '/master/planos', '/master/leads', '/master/metricas', '/master/comunicados', '/master/site'],
 };
 const ADMIN_PROFILES = { full: 'Acesso total', support: 'Suporte', finance: 'Financeiro', sales: 'Comercial' };
 function menuFor(me) {
@@ -272,7 +272,7 @@ function menuFor(me) {
     ['/master/planos', 'Planos e cupons', 'layers'], ['/master/assinaturas', 'Assinaturas', 'repeat'], ['/master/pagamentos', 'Faturas', 'card'], ['/master/conciliacao', 'Conciliação financeira', 'scale'], ['/master/comissoes', 'Comissões', 'percent'],
     ['/master/saques', 'Saques', 'wallet'], ['/master/sugestoes', 'Sugestões dos clientes', 'bulb'], ['/master/relatorios', 'Relatórios', 'chart'], ['/master/backup', 'Central de Backup', 'db'], ['/master/configuracoes', 'Configurações', 'gear'],
     ['/master/aplicativos', 'Loja de aplicativos', 'apps'], ['/master/auditoria', 'Auditoria', 'shield'], ['/master/suporte', 'Suporte e chamados', 'help'],
-    ['/master/metricas', 'Métricas do SaaS', 'trend'], ['/master/leads', 'Leads e funil', 'funnel'], ['/master/cobranca', 'Cobrança', 'bell'], ['/master/credito', 'Crédito para lojistas', 'coin'], ['/master/comunicados', 'Comunicados', 'megaphone'], ['/master/novidades', 'Novidades do sistema', 'sparkle'], ['/master/site', 'Site: blog, depoimentos e status', 'file'], ['/master/saude', 'Saúde do sistema', 'pulse'],
+    ['/master/tarefas', 'Tarefas da equipe', 'clipboard'], ['/master/metricas', 'Métricas do SaaS', 'trend'], ['/master/previsao', 'Previsão do próximo mês', 'calendar'], ['/master/uso', 'Uso por função', 'chart'], ['/master/leads', 'Leads e funil', 'funnel'], ['/master/cobranca', 'Cobrança', 'bell'], ['/master/credito', 'Crédito para lojistas', 'coin'], ['/master/comunicados', 'Comunicados', 'megaphone'], ['/master/novidades', 'Novidades do sistema', 'sparkle'], ['/master/site', 'Site: blog, depoimentos e status', 'file'], ['/master/nfse', 'NFS-e das mensalidades', 'file'], ['/master/seguranca', 'Segurança', 'shield'], ['/master/saude', 'Saúde do sistema', 'pulse'],
   ]; const allow = ADMIN_MENU[me.user.admin_profile]; return allow ? ADM.filter(([h]) => allow.includes(h)) : ADM; }
   if (role === 'accountant') return [
     ['/contador', 'Meus clientes', 'building'], ['/contador/perfil', 'Meu cadastro', 'user'], ['/revenda/indicacoes', 'Indicar lojas', 'link'], ['/revenda/minha-pagina', 'Minha página', 'link'],

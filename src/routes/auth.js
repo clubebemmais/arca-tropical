@@ -97,6 +97,7 @@ router.post('/login', loginLimiter, async (req, res) => {
   );
   await db.query('UPDATE users SET failed_logins = 0, locked_until = NULL, last_login_at = now() WHERE id = $1', [u.id]);
   await logAccess(req, { userId: u.id, email: em, success: true, reason: u.totp_enabled ? 'senha_ok_aguardando_2fa' : null });
+  await require('../lib/securityPolicy').checkDevice(req, u).catch((e) => console.error('[seguranca]', e.message));
   setCookie(res, token);
   res.json({ token, mfa_required: u.totp_enabled, user: publicUser(u) });
 });
@@ -154,7 +155,10 @@ router.get('/me', requireAuth({ allowPasswordChange: true, allowMfaSetup: true }
   if (req.user.reseller_id) {
     reseller = (await db.query('SELECT id, full_name, code, white_label FROM resellers WHERE id=$1', [req.user.reseller_id])).rows[0];
   }
-  res.json({ user: publicUser(req.user), company, reseller, impersonation });
+  const user = publicUser(req.user);
+  user.mfa_setup_required = !req.session.readOnly && await require('../lib/securityPolicy').mustSetup2fa(req.user);
+  user.has_passkey = !!req.user.has_passkey;
+  res.json({ user, company, reseller, impersonation });
 });
 
 router.post('/change-password', requireAuth({ allowPasswordChange: true, allowMfaSetup: true }), async (req, res) => {
@@ -289,13 +293,14 @@ router.post('/passkey/login', loginLimiter, async (req, res) => {
     [u.id, sec.sha256(token), req.ip, req.headers['user-agent'] || null, String(SESSION_HOURS)]);
   await db.query('UPDATE users SET failed_logins = 0, locked_until = NULL, last_login_at = now() WHERE id = $1', [u.id]);
   await logAccess(req, { userId: u.id, email: u.email, success: true, reason: 'passkey' });
+  await require('../lib/securityPolicy').checkDevice(req, u).catch((e) => console.error('[seguranca]', e.message));
   setCookie(res, token);
   res.json({ token, mfa_required: false, user: publicUser(u) });
 });
-router.get('/passkeys', requireAuth(), async (req, res) => {
+router.get('/passkeys', requireAuth({ allowMfaSetup: true }), async (req, res) => {
   res.json((await db.query('SELECT id, device, created_at, last_used_at FROM webauthn_credentials WHERE user_id=$1 ORDER BY id', [req.user.id])).rows);
 });
-router.post('/passkey/register-options', requireAuth(), async (req, res) => {
+router.post('/passkey/register-options', requireAuth({ allowMfaSetup: true }), async (req, res) => {
   if (req.session?.impersonatorId) throw new HttpError(403, 'Indisponível no modo suporte');
   const ex = (await db.query('SELECT credential_id FROM webauthn_credentials WHERE user_id=$1', [req.user.id])).rows;
   res.json({ challenge: await newChallenge('register', req.user.id), rp: { name: 'ARCA TROPICAL SISTEMAS PRO', id: rpIdOf(req) },
@@ -303,7 +308,7 @@ router.post('/passkey/register-options', requireAuth(), async (req, res) => {
     pubKeyCredParams: [{ type: 'public-key', alg: -7 }, { type: 'public-key', alg: -257 }], timeout: 60000, attestation: 'none',
     authenticatorSelection: { residentKey: 'required', requireResidentKey: true, userVerification: 'required' }, excludeCredentials: ex.map((c) => ({ type: 'public-key', id: c.credential_id })) });
 });
-router.post('/passkey/register', requireAuth(), async (req, res) => {
+router.post('/passkey/register', requireAuth({ allowMfaSetup: true }), async (req, res) => {
   const d = parse(credSchema.extend({ device: z.string().trim().max(60).optional() }), req.body);
   const ch = await takeChallenge(d.response.clientDataJSON, 'register');
   if (Number(ch.user_id) !== Number(req.user.id)) throw new HttpError(400, 'Pedido de outro usuário');
