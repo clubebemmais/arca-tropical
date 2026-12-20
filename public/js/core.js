@@ -208,6 +208,7 @@ const ICONS = {
   tag: 'M20.6 13.4l-7.2 7.2a2 2 0 0 1-2.8 0L2 12V2h10l8.6 8.6a2 2 0 0 1 0 2.8zM7 7h.01', clipboard: 'M9 2h6v4H9zM16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2M8 12h8M8 16h5',
   coin: 'M12 22a10 10 0 1 0 0-20 10 10 0 0 0 0 20zM15 8.5c-.6-.9-1.7-1.5-3-1.5-1.9 0-3 1-3 2.3 0 3 6 1.7 6 4.7 0 1.3-1.2 2.5-3 2.5-1.4 0-2.6-.6-3.2-1.6M12 5.5v1.5M12 17v1.5', trend: 'M3 17l6-6 4 4 8-8M15 7h6v6', funnel: 'M3 4h18l-7 8v6l-4 2v-8z', megaphone: 'M3 11v2a1 1 0 0 0 1 1h2l5 4V6L6 10H4a1 1 0 0 0-1 1zM15.5 8.5a5 5 0 0 1 0 7M18.4 5.6a9 9 0 0 1 0 12.8', pulse: 'M3 12h4l3-8 4 16 3-8h4',
   menu: 'M3 6h18M3 12h18M3 18h18', x: 'M18 6 6 18M6 6l12 12', logout: 'M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4M16 17l5-5-5-5M21 12H9', plus: 'M12 5v14M5 12h14',
+  chat: 'M21 12a8 8 0 0 1-11.6 7.1L4 20l1.1-4.4A8 8 0 1 1 21 12zM8 11h.01M12 11h.01M16 11h.01',
   search: 'M11 19a8 8 0 1 0 0-16 8 8 0 0 0 0 16zM21 21l-4.35-4.35', heart: 'M20.8 4.6a5.5 5.5 0 0 0-7.8 0L12 5.7l-1-1.1a5.5 5.5 0 0 0-7.8 7.8L12 21l8.8-8.6a5.5 5.5 0 0 0 0-7.8z', scale: 'M12 3v18M5 7h14M5 7l-3 7a4 4 0 0 0 6 0L5 7zM19 7l-3 7a4 4 0 0 0 6 0l-3-7M8 21h8', sparkle: 'M12 3l1.9 5.6L19.5 10l-5.6 1.9L12 17.5l-1.9-5.6L4.5 10l5.6-1.4zM19 15l.9 2.1L22 18l-2.1.9L19 21l-.9-2.1L16 18l2.1-.9z',
   download: 'M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4M7 10l5 5 5-5M12 15V3', upload: 'M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4M17 8l-5-5-5 5M12 3v12', bell: 'M18 8a6 6 0 0 0-12 0c0 7-3 9-3 9h18s-3-2-3-9M13.7 21a2 2 0 0 1-3.4 0',
 };
@@ -252,15 +253,15 @@ function can(perm) { const u = App.state.me?.user; return u && (u.role === 'owne
 function hasModule(m) { return (App.state.me?.company?.modules || []).includes(m); }
 // Perfis da equipe administrativa: menus liberados (espelha src/lib/adminAccess.js)
 const ADMIN_MENU = {
-  support: ['/master', '/master/empresas', '/master/saude-clientes', '/master/usuarios', '/master/suporte', '/master/sugestoes', '/master/novidades', '/master/comunicados', '/master/site'],
-  finance: ['/master', '/master/empresas', '/master/saude-clientes', '/master/assinaturas', '/master/pagamentos', '/master/conciliacao', '/master/comissoes', '/master/saques', '/master/cobranca', '/master/credito', '/master/metricas'],
-  sales: ['/master', '/master/empresas', '/master/saude-clientes', '/master/revendedores', '/master/planos', '/master/leads', '/master/metricas', '/master/comunicados', '/master/site'],
+  support: ['/master', '/master/equipe', '/master/empresas', '/master/saude-clientes', '/master/usuarios', '/master/suporte', '/master/sugestoes', '/master/novidades', '/master/comunicados', '/master/site'],
+  finance: ['/master', '/master/equipe', '/master/empresas', '/master/saude-clientes', '/master/assinaturas', '/master/pagamentos', '/master/conciliacao', '/master/comissoes', '/master/saques', '/master/cobranca', '/master/credito', '/master/metricas'],
+  sales: ['/master', '/master/equipe', '/master/empresas', '/master/saude-clientes', '/master/revendedores', '/master/planos', '/master/leads', '/master/metricas', '/master/comunicados', '/master/site'],
 };
 const ADMIN_PROFILES = { full: 'Acesso total', support: 'Suporte', finance: 'Financeiro', sales: 'Comercial' };
 function menuFor(me) {
   const role = me.user.role;
   if (role === 'admin') { const ADM = [
-    ['/master', 'Dashboard', 'home'], ['/master/empresas', 'Empresas e clientes', 'building'], ['/master/saude-clientes', 'Saúde dos clientes', 'heart'], ['/master/usuarios', 'Usuários', 'users'], ['/master/revendedores', 'Revendedores e contadores', 'handshake'],
+    ['/master', 'Dashboard', 'home'], ['/master/empresas', 'Empresas e clientes', 'building'], ['/master/saude-clientes', 'Saúde dos clientes', 'heart'], ['/master/equipe', 'Chat da equipe', 'chat'], ['/master/usuarios', 'Usuários', 'users'], ['/master/revendedores', 'Revendedores e contadores', 'handshake'],
     ['/master/planos', 'Planos e cupons', 'layers'], ['/master/assinaturas', 'Assinaturas', 'repeat'], ['/master/pagamentos', 'Faturas', 'card'], ['/master/conciliacao', 'Conciliação financeira', 'scale'], ['/master/comissoes', 'Comissões', 'percent'],
     ['/master/saques', 'Saques', 'wallet'], ['/master/sugestoes', 'Sugestões dos clientes', 'bulb'], ['/master/relatorios', 'Relatórios', 'chart'], ['/master/backup', 'Central de Backup', 'db'], ['/master/configuracoes', 'Configurações', 'gear'],
     ['/master/aplicativos', 'Loja de aplicativos', 'apps'], ['/master/auditoria', 'Auditoria', 'shield'], ['/master/suporte', 'Suporte e chamados', 'help'],
@@ -277,7 +278,7 @@ function menuFor(me) {
     ['/revenda/ranking', 'Ranking', 'trophy'], ['/revenda/treinamento', 'Treinamento', 'book'], ['/revenda/contrato', 'Termo de parceria', 'file'], ['/revenda/configuracoes', 'Configurações', 'gear'],
   ];
   return [
-    ['/loja', 'Dashboard', 'home'], can('sales.create') && ['/loja/pdv', 'PDV – Frente de caixa', 'cart'], ['/loja/produtos', 'Produtos', 'box'],
+    ['/loja', 'Dashboard', 'home'], ['/loja/equipe', 'Chat da equipe', 'chat'], can('sales.create') && ['/loja/pdv', 'PDV – Frente de caixa', 'cart'], ['/loja/produtos', 'Produtos', 'box'],
     can('stock.view') && ['/loja/estoque', 'Estoque', 'boxes'], can('sales.view') && ['/loja/vendas', 'Vendas', 'receipt'], can('sales.create') && ['/loja/orcamentos', 'Orçamentos', 'clipboard'], ['/loja/catalogo', 'Catálogo online', 'tag'], ['/loja/clientes', 'Clientes', 'users'], ['/loja/metas', 'Metas e comissões', 'target'],
     hasModule('suppliers') && ['/loja/fornecedores', 'Fornecedores', 'truck'], hasModule('purchases') && ['/loja/compras', 'Compras', 'bag'],
     hasModule('finance') && can('finance.view') && ['/loja/contas', 'Contas a pagar e receber', 'wallet'], hasModule('finance') && can('finance.view') && ['/loja/financeiro', 'Financeiro', 'money'], ['/loja/relatorios', 'Relatórios', 'chart'], ['owner', 'manager', 'finance'].includes(me.user.role) && ['/loja/resumo', 'Resumo do mês', 'trend'],
@@ -320,12 +321,13 @@ function layout(title, body) {
   };
   $('.scrim').onclick = () => shell.classList.remove('mobile-open');
   $$('.sidebar nav a').forEach((a) => a.addEventListener('click', () => shell.classList.remove('mobile-open')));
-  $('#logout').onclick = async () => { const r = await guard(() => POST('/auth/logout')); if (window.AdminAlerts) AdminAlerts.stop(); if (typeof StoreBell !== 'undefined') StoreBell.stop(); App.state.me = null; if (r?.impersonation_ended) return go(sessionStorage.getItem('arca_imp_back') || '/master'); go('/login'); };
+  $('#logout').onclick = async () => { const r = await guard(() => POST('/auth/logout')); if (window.AdminAlerts) AdminAlerts.stop(); if (typeof StoreBell !== 'undefined') StoreBell.stop(); if (typeof TeamChatBadge !== 'undefined') TeamChatBadge.stop(); App.state.me = null; if (r?.impersonation_ended) return go(sessionStorage.getItem('arca_imp_back') || '/master'); go('/login'); };
   const ie = $('#impEnd'); if (ie) ie.onclick = () => guard(async () => { await POST('/auth/impersonation/end'); App.state.me = null; go(sessionStorage.getItem('arca_imp_back') || '/master/empresas'); });
   if (co && !co.is_demo && !me.impersonation) showAnnouncements();
   document.title = `${title} · ${brand}`;
   if (window.AdminAlerts && me.user.role === 'admin') AdminAlerts.mount(path);
   if (typeof StoreBell !== 'undefined' && $('#spbell')) StoreBell.mount();
+  if (typeof TeamChatBadge !== 'undefined') { TeamChatBadge.start(); TeamChatBadge.tick(); }
   const axs = $('#axs'); if (axs && typeof AxSearch !== 'undefined') axs.onclick = () => AxSearch.open();
   return $('#page');
 }

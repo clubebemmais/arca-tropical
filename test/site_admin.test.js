@@ -110,6 +110,7 @@ test('modo suporte: admin vê a loja somente leitura, tudo auditado, e volta à 
   assert.ok((await raw('GET', '/api/store/products', { cookie: both })).data.some((p) => p.name === 'Produto do cliente'));
   const w = await raw('POST', '/api/store/products', { cookie: both, body: { name: 'X', price: 1 } });
   assert.equal(w.status, 403); assert.equal(w.data.details.code, 'SUPPORT_READ_ONLY');
+  assert.equal((await raw('GET', '/api/store/chat', { cookie: both })).status, 403, 'chat interno da loja fica fechado no modo suporte');
   assert.equal((await raw('GET', '/api/master/dashboard', { cookie: both })).status, 403, 'no modo suporte não usa o painel admin');
   const end = await raw('POST', '/api/auth/impersonation/end', { cookie: both });
   assert.equal(end.status, 200);
