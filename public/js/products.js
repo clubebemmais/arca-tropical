@@ -15,7 +15,8 @@ const pdImgs = (root) => $$('.pd-av img', root).forEach((i) => { const kill = ()
 const pdSafeUrl = (u) => (/^(https:\/\/|\/api\/store\/products\/\d+\/photo)/i.test(u || '') ? u : '');
 const pdDays = (d) => Math.round((new Date(d + 'T12:00:00') - new Date(today() + 'T12:00:00')) / 864e5);
 function pdAvatar(p, size = '') {
-  const url = pdSafeUrl(p.photo_url);
+  let url = pdSafeUrl(p.photo_url);
+  if (url.startsWith('/api/') && size !== 'xl') url += (url.includes('?') ? '&' : '?') + 'size=thumb';
   return html`<div class="pd-av ${size}" style="--h:${pdHue(p.category || p.name)}">${url ? html`<img src="${url}" alt="" loading="lazy" referrerpolicy="no-referrer">` : ''}<span>${pdInitials(p.name)}</span></div>`;
 }
 
@@ -99,9 +100,26 @@ function pdBadges(p) {
 }
 const pdPrice = (p, edit, sm = '') => html`<button class="pd-pv ${sm}" data-qp="${p.id}" ${edit && p.kind !== 'group' ? '' : raw('disabled')} title="${edit && p.kind !== 'group' ? 'Clique para alterar o preço' : ''}">${p.promoOn ? html`<s>${fmt.money(p.price)}</s>${fmt.money(p.promo_price)}` : fmt.money(p.price)}</button>`;
 
+/** Gera, em segundo plano, miniaturas das fotos antigas (listas e catalogo ficam mais leves). Uma vez por sessao. */
+let pdThumbsDone = false;
+async function pdThumbBackfill() {
+  if (pdThumbsDone || !can('products.edit') || !writable() || App.state.me.impersonation) return;
+  pdThumbsDone = true;
+  const ids = await GET('/store/products-photos/missing-thumbs').catch(() => []);
+  for (const id of ids) {
+    try {
+      const r = await fetch(`/api/store/products/${id}/photo`, { credentials: 'same-origin', headers: App.state.token ? { Authorization: 'Bearer ' + App.state.token } : {} });
+      if (!r.ok) continue;
+      const blob = await r.blob();
+      await api('POST', `/store/products/${id}/photo?kind=thumb`, await resizeImage(new File([blob], 'f', { type: blob.type || 'image/jpeg' }), 240, 0.8), { raw: true });
+    } catch { /* tenta de novo na proxima sessao */ }
+    await new Promise((ok) => setTimeout(ok, 150));
+  }
+}
 route('/loja/produtos', async (q) => {
   const page = layout('Produtos');
   const edit = can('products.edit') && writable();
+  setTimeout(() => pdThumbBackfill(), 3000);
   const data = await GET('/store/products-overview');
   const list = pdEnrich(data.products);
   const st = { q: '', filter: q.low ? 'low' : q.inactive ? 'inactive' : q.f && pdMatch[q.f] ? q.f : 'all', cat: '', sort: pdStore.get('sort', 'name'), view: pdStore.get('view', 'grid'), shown: 48, sel: new Set() };

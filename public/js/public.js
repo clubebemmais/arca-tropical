@@ -110,7 +110,7 @@ route('/', async () => {
       ${p.trial_days ? html`<div class="small muted">${p.trial_days} dias grátis</div>` : ''}<a class="btn ${i === 1 ? 'green' : ''} lg" href="#/cadastro?plan=${p.id}">Começar agora</a></div>`)}</div></section>
 
   <section class="lp-wrap lp-sec" id="tour"><div class="lp-head reveal"><span class="lp-kicker">Tour</span><h2>Veja o sistema em 1 minuto</h2><p>Uma venda no PDV, o estoque, o financeiro e o catálogo online, gravados direto do sistema.</p></div>
-    <div class="lp-video reveal"><video controls preload="none" playsinline poster="/video/tour-poster.jpg"><source src="/video/tour.mp4" type="video/mp4"></video></div>
+    <div class="lp-video reveal"><video controls preload="none" playsinline data-poster="/video/tour-poster.webp"><source src="/video/tour.mp4" type="video/mp4"></video></div>
     <div class="lp-tools reveal"><a href="/calculadora">🧮 Quanto custa não controlar a loja?</a><a href="/comparar-planos">📊 Comparar planos e descobrir o ideal</a><a href="/ajuda">📚 Central de ajuda</a><a href="/blog">📝 Blog com dicas de gestão</a></div></section>
   <section class="lp-wrap lp-sec" id="depoimentos" hidden></section>
 
@@ -162,6 +162,9 @@ function landingFx(plans) {
 
   // Revelar ao rolar + contadores
   const count = (el) => { const to = Number(el.dataset.to), suf = el.dataset.suf || ''; const t0 = performance.now(); const run = (t) => { const k = Math.min(1, (t - t0) / 1200); el.textContent = Math.round(to * (1 - Math.pow(1 - k, 3))) + suf; if (k < 1) requestAnimationFrame(run); }; requestAnimationFrame(run); };
+  // capa do video so carrega quando a pessoa chega perto dele
+  const vid = $('video[data-poster]');
+  if (vid) new IntersectionObserver((ents, ob) => { if (ents[0].isIntersecting) { vid.poster = vid.dataset.poster; ob.disconnect(); } }, { rootMargin: '400px' }).observe(vid);
   const io = new IntersectionObserver((ents) => ents.forEach((en) => { if (en.isIntersecting) { en.target.classList.add('in'); $$('.lp-count', en.target).forEach(count); io.unobserve(en.target); } }), { threshold: 0.15 });
   $$('.reveal').forEach((el) => io.observe(el));
 

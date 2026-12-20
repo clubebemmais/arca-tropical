@@ -449,6 +449,9 @@ async function resizeImage(file, max = 900, quality = 0.82) {
     const k = Math.min(1, max / Math.max(img.naturalWidth, img.naturalHeight));
     const cv = document.createElement('canvas'); cv.width = Math.round(img.naturalWidth * k); cv.height = Math.round(img.naturalHeight * k);
     const cx = cv.getContext('2d'); cx.fillStyle = '#fff'; cx.fillRect(0, 0, cv.width, cv.height); cx.drawImage(img, 0, 0, cv.width, cv.height);
+    // WebP fica bem menor; navegadores que nao geram WebP recebem JPEG
+    const webp = await new Promise((ok) => cv.toBlob(ok, 'image/webp', quality));
+    if (webp && webp.type === 'image/webp') return webp;
     return await new Promise((ok) => cv.toBlob(ok, 'image/jpeg', quality));
   } finally { URL.revokeObjectURL(url); }
 }

@@ -181,9 +181,14 @@ function storeRoutes(router, { cid }) {
   const sniff = (b) => (b[0] === 0xff && b[1] === 0xd8 ? 'image/jpeg' : b[0] === 0x89 && b[1] === 0x50 ? 'image/png'
     : b.slice(0, 4).toString() === 'RIFF' && b.slice(8, 12).toString() === 'WEBP' ? 'image/webp' : null);
   router.get('/products/:id/photo', async (req, res) => {
-    const r = (await db.query('SELECT mime, data FROM product_photos WHERE product_id=$1 AND company_id=$2', [Number(req.params.id) || 0, cid(req)])).rows[0];
+    const thumb = req.query.size === 'thumb';
+    const r = (await db.query(`SELECT ${thumb ? 'COALESCE(thumb_mime, mime) AS mime, COALESCE(thumb_data, data) AS data' : 'mime, data'} FROM product_photos WHERE product_id=$1 AND company_id=$2`, [Number(req.params.id) || 0, cid(req)])).rows[0];
     if (!r) throw new HttpError(404, 'Foto não encontrada');
     res.set({ 'Content-Type': r.mime, 'Cache-Control': 'private, max-age=604800', 'X-Content-Type-Options': 'nosniff' }).send(r.data);
+  });
+  // Fotos antigas ainda sem miniatura (o navegador gera e envia aos poucos)
+  router.get('/products-photos/missing-thumbs', requirePermission('products.edit'), async (req, res) => {
+    res.json((await db.query('SELECT product_id AS id FROM product_photos WHERE company_id=$1 AND thumb_data IS NULL ORDER BY product_id LIMIT 40', [cid(req)])).rows.map((r) => Number(r.id)));
   });
   router.post('/products/:id/photo', requirePermission('products.edit'), express.raw({ type: '*/*', limit: '2mb' }), async (req, res) => {
     const id = Number(req.params.id) || 0;
@@ -192,11 +197,17 @@ function storeRoutes(router, { cid }) {
     if (buf.length > 1.5 * 1024 * 1024) throw new HttpError(400, 'Imagem muito grande (máx. 1,5 MB)');
     const mime = sniff(buf);
     if (!mime) throw new HttpError(400, 'Formato não suportado: use JPG, PNG ou WEBP');
+    if (req.query.kind === 'thumb') {
+      if (buf.length > 300 * 1024) throw new HttpError(400, 'Miniatura muito grande');
+      const r = await db.query('UPDATE product_photos SET thumb_mime=$3, thumb_data=$4 WHERE product_id=$1 AND company_id=$2', [id, cid(req), mime, buf]);
+      if (!r.rowCount) throw new HttpError(404, 'Envie a foto do produto primeiro');
+      return res.json({ ok: true });
+    }
     const url = await db.tx(async (c) => {
       const p = (await c.query('SELECT id FROM products WHERE id=$1 AND company_id=$2', [id, cid(req)])).rows[0];
       if (!p) throw new HttpError(404, 'Produto não encontrado');
       await c.query(`INSERT INTO product_photos (product_id, company_id, mime, data) VALUES ($1,$2,$3,$4)
-        ON CONFLICT (product_id) DO UPDATE SET mime=EXCLUDED.mime, data=EXCLUDED.data, updated_at=now()`, [id, cid(req), mime, buf]);
+        ON CONFLICT (product_id) DO UPDATE SET mime=EXCLUDED.mime, data=EXCLUDED.data, thumb_mime=NULL, thumb_data=NULL, updated_at=now()`, [id, cid(req), mime, buf]);
       const u = `/api/store/products/${id}/photo?v=${Date.now()}`;
       await c.query('UPDATE products SET photo_url=$3, updated_at=now() WHERE id=$1 AND company_id=$2', [id, cid(req), u]);
       await audit({ client: c, req, action: 'product.photo', entity: 'products', entityId: id, data: { bytes: buf.length } });

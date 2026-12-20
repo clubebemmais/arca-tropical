@@ -52,7 +52,7 @@ async function productForm(p, { dup = false, onSaved, fresh = false } = {}) {
       if ((v.wholesale_price != null) !== (v.wholesale_min_qty != null)) throw new Error('Para o preço de atacado, informe o preço e a quantidade mínima');
       if (v.promo_price != null && v.promo_price >= v.price) toast('Atenção: o preço promocional não é menor que o preço normal', 'err');
       const saved = isNew ? await POST('/store/products', v) : await PUT('/store/products/' + p.id, v);
-      if (photoBlob) await api('POST', `/store/products/${saved.id}/photo`, photoBlob, { raw: true });
+      if (photoBlob) { await api('POST', `/store/products/${saved.id}/photo`, photoBlob, { raw: true }); await api('POST', `/store/products/${saved.id}/photo?kind=thumb`, await resizeImage(photoBlob, 240, 0.8), { raw: true }).catch(() => {}); }
       else if (photoRemove && !isNew && p.photo_url?.startsWith('/api/')) await DEL(`/store/products/${saved.id}/photo`).catch(() => {});
       toast(isNew ? 'Produto cadastrado' : 'Produto salvo', 'ok');
       if (onSaved) await onSaved(saved); else renderRoute();

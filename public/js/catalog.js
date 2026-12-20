@@ -28,7 +28,7 @@
   function card(p) {
     const qty = cart[p.id] || 0;
     return `<article class="ct-p ${p.featured ? 'feat' : ''}">
-      <div class="ct-img">${p.photo ? `<img loading="lazy" src="/api/public/catalog/${esc(slug)}/photo/${p.id}" alt="${esc(p.name)}">` : `<span>${esc(p.name.slice(0, 1).toUpperCase())}</span>`}${p.promo ? '<em class="ct-tag">Oferta</em>' : p.featured ? '<em class="ct-tag dest">Destaque</em>' : ''}</div>
+      <div class="ct-img">${p.photo ? `<img loading="lazy" decoding="async" src="/api/public/catalog/${esc(slug)}/photo/${p.id}?size=thumb&v=${p.photo}" alt="${esc(p.name)}">` : `<span>${esc(p.name.slice(0, 1).toUpperCase())}</span>`}${p.promo ? '<em class="ct-tag">Oferta</em>' : p.featured ? '<em class="ct-tag dest">Destaque</em>' : ''}</div>
       <div class="ct-b"><h3>${esc(p.name)}</h3>${p.description ? `<p class="ct-d">${esc(p.description.slice(0, 120))}</p>` : ''}
         <div class="ct-pr">${p.promo ? `<s>${brl(p.regular)}</s>` : ''}<b>${brl(p.price)}</b><small>${p.unit === 'UN' ? '' : '/' + esc(p.unit.toLowerCase())}</small></div>
         ${p.wholesale ? `<div class="ct-w">${brl(p.wholesale.price)} a partir de ${qtyTxt(p.wholesale.min, p.unit)}</div>` : ''}

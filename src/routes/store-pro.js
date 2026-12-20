@@ -185,7 +185,7 @@ async function loadCatalog(slug) {
 }
 async function catalogProducts(companyId, s) {
   const rows = (await db.query(`SELECT p.id, p.name, p.description, p.price, p.promo_price, p.promo_start, p.promo_end, p.wholesale_price, p.wholesale_min_qty, p.unit, p.catalog_featured, c.name AS category,
-      EXISTS (SELECT 1 FROM product_photos ph WHERE ph.product_id=p.id) AS has_photo, (SELECT COALESCE(sum(quantity),0) FROM stock st WHERE st.product_id=p.id) AS stock, p.kind
+      (SELECT floor(extract(epoch FROM ph.updated_at))::bigint FROM product_photos ph WHERE ph.product_id=p.id) AS photo_v, (SELECT COALESCE(sum(quantity),0) FROM stock st WHERE st.product_id=p.id) AS stock, p.kind
     FROM products p LEFT JOIN categories c ON c.id=p.category_id
     WHERE p.company_id=$1 AND p.active AND NOT p.catalog_hidden AND p.kind <> 'group' AND p.price > 0 ORDER BY p.catalog_featured DESC, p.name LIMIT 2000`, [companyId])).rows;
   return rows.filter((p) => !s.catalog.only_in_stock || p.kind === 'kit' || Number(p.stock) > 0);
@@ -198,14 +198,16 @@ function publicRoutes(router) {
     res.json({
       store: { name: co.trade_name, city: co.city, state: co.state, address: [co.street, co.number, co.district].filter(Boolean).join(', '), slug: co.catalog_slug, demo: co.is_demo },
       settings: { message: s.catalog.message || '', pickup: s.catalog.pickup !== false, delivery: !!s.catalog.delivery, delivery_fee: Number(s.catalog.delivery_fee || 0), min_order: Number(s.catalog.min_order || 0), delivery_area: s.catalog.delivery_area || '', payments: s.catalog.payments || ['pix', 'cash', 'debit', 'credit'], show_stock: !!s.catalog.show_stock, color: s.catalog.color || '#13a36e' },
-      products: prods.map((p) => { const up = unitPrice(p, 1); return { id: Number(p.id), name: p.name, description: p.description || '', category: p.category || 'Outros', unit: p.unit, price: up.price, regular: Number(p.price), promo: up.rule === 'promo', photo: p.has_photo, featured: p.catalog_featured, stock: s.catalog.show_stock ? Number(p.stock) : undefined, wholesale: p.wholesale_price != null && p.wholesale_min_qty != null ? { price: Number(p.wholesale_price), min: Number(p.wholesale_min_qty) } : null }; }),
+      products: prods.map((p) => { const up = unitPrice(p, 1); return { id: Number(p.id), name: p.name, description: p.description || '', category: p.category || 'Outros', unit: p.unit, price: up.price, regular: Number(p.price), promo: up.rule === 'promo', photo: p.photo_v ? Number(p.photo_v) : false, featured: p.catalog_featured, stock: s.catalog.show_stock ? Number(p.stock) : undefined, wholesale: p.wholesale_price != null && p.wholesale_min_qty != null ? { price: Number(p.wholesale_price), min: Number(p.wholesale_min_qty) } : null }; }),
     });
   });
   router.get('/catalog/:slug/photo/:id', async (req, res) => {
     const { co } = await loadCatalog(req.params.slug);
-    const ph = (await db.query('SELECT ph.mime, ph.data, ph.updated_at FROM product_photos ph JOIN products p ON p.id=ph.product_id WHERE ph.product_id=$1 AND ph.company_id=$2 AND p.active AND NOT p.catalog_hidden', [req.params.id, co.id])).rows[0];
+    const thumb = req.query.size === 'thumb';
+    const ph = (await db.query(`SELECT ${thumb ? 'COALESCE(ph.thumb_mime, ph.mime) AS mime, COALESCE(ph.thumb_data, ph.data) AS data' : 'ph.mime, ph.data'}, ph.updated_at FROM product_photos ph JOIN products p ON p.id=ph.product_id WHERE ph.product_id=$1 AND ph.company_id=$2 AND p.active AND NOT p.catalog_hidden`, [req.params.id, co.id])).rows[0];
     if (!ph) throw new HttpError(404, 'Foto não encontrada');
-    res.set('Cache-Control', 'public, max-age=3600').type(ph.mime).send(ph.data);
+    // endereco com ?v= muda quando a foto muda: pode ficar guardado no aparelho por muito tempo
+    res.set('Cache-Control', req.query.v ? 'public, max-age=2592000, immutable' : 'public, max-age=3600').type(ph.mime).send(ph.data);
   });
   router.post('/catalog/:slug/orders', async (req, res) => {
     const { co, s } = await loadCatalog(req.params.slug);
