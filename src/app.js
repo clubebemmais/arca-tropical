@@ -38,6 +38,8 @@ function createApp() {
   // Mercado Pago: valida assinatura HMAC, responde 200 e processa (fonte da verdade: consulta à API do MP)
   app.post('/api/webhooks/mercadopago', express.json({ limit: '1mb' }), require('./services/mercadopago').webhookHandler);
 
+  // Requisicoes lentas (mais de 3 s) ficam registradas para investigar demora
+  app.use((req, res, next) => { const t = Date.now(); res.on('finish', () => { const ms = Date.now() - t; if (ms > 3000) console.warn('[lento]', req.method, req.originalUrl.split('?')[0], res.statusCode, ms + 'ms', String(req.headers['user-agent'] || '').slice(0, 80)); }); next(); });
   app.use(require('./lib/compress').dynamic());
   app.use(express.json({ limit: '2mb' }));
   app.use('/api', rateLimit({ windowMs: 60 * 1000, limit: Number(process.env.API_RATE_LIMIT || 600), standardHeaders: true, legacyHeaders: false }));

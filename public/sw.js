@@ -1,6 +1,6 @@
 // Service worker: app shell em cache para abrir sem internet (o PDV usa fila local de vendas).
 // Da API, so algumas leituras ficam guardadas para consulta sem internet (veja API_OFFLINE).
-const VERSION = 'arca-v32';
+const VERSION = 'arca-v33';
 const SHELL = [
   '/', '/index.html', '/css/app.css', '/manifest.webmanifest', '/img/logo.svg', '/img/icon-192.png',
   '/vendor/chart.umd.min.js', '/vendor/qrcode.js', '/js/app.bundle.js', '/js/guard.js',
@@ -16,13 +16,15 @@ self.addEventListener('activate', (e) => {
 // O cache e apagado ao sair da conta e ao entrar com outro usuario.
 const API_CACHE = 'arca-api-v1';
 const API_OFFLINE = [/^\/api\/auth\/me$/, /^\/api\/store\/products(\?|$)/, /^\/api\/store\/customers(\?|$)/, /^\/api\/store\/stock(\/|\?|$)/, /^\/api\/store\/categories(\?|$)/, /^\/api\/store\/settings$/, /^\/api\/store\/sales(\?|$)/];
+// Rede com prazo: se a internet travar, usa a copia guardada em vez de ficar carregando para sempre
+const timed = (req, ms) => Promise.race([fetch(req), new Promise((_, no) => setTimeout(() => no(new Error('tempo esgotado')), ms))]);
 self.addEventListener('fetch', (e) => {
   const url = new URL(e.request.url);
   if (e.request.method !== 'GET' || url.origin !== location.origin) return;
   if (url.pathname.startsWith('/api/')) {
     const key = url.pathname + url.search;
     if (!API_OFFLINE.some((r) => r.test(key))) return;
-    e.respondWith(fetch(e.request).then((res) => {
+    e.respondWith(timed(e.request, 20000).then((res) => {
       if (res.ok) { const copy = res.clone(); caches.open(API_CACHE).then((c) => c.put(e.request, new Response(copy.body, { status: 200, headers: { 'Content-Type': 'application/json', 'X-Arca-Cached-At': new Date().toISOString() } }))); }
       return res;
     }).catch(() => caches.open(API_CACHE).then((c) => c.match(e.request)).then((r) => {
@@ -34,7 +36,7 @@ self.addEventListener('fetch', (e) => {
   }
   // Rede primeiro (atualizacoes controladas), cache como reserva
   e.respondWith(
-    fetch(e.request).then((res) => {
+    timed(e.request, e.request.mode === 'navigate' ? 10000 : 20000).then((res) => {
       // servidor reiniciando ou fora do ar (502/503/504): usa a copia guardada em vez de uma pagina de erro
       if (res.status >= 500) throw new Error('servidor indisponível');
       if (res.ok) { const copy = res.clone(); caches.open(VERSION).then((c) => c.put(e.request, copy)); }

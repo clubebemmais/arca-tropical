@@ -44,13 +44,20 @@ const daysAgo = (n) => { const d = new Date(); d.setDate(d.getDate() - n); retur
 class ApiError extends Error { constructor(status, data) { super(data?.error || 'Erro ' + status); this.status = status; this.data = data; } }
 async function api(method, path, body, opts = {}) {
   let res;
+  // Nunca fica "carregando" para sempre: sem resposta em 30 s (envio de arquivo: 2 min), avisa e libera a tela
+  const ctl = typeof AbortController !== 'undefined' ? new AbortController() : null;
+  const tm = ctl ? setTimeout(() => ctl.abort(), opts.raw ? 120000 : 30000) : 0;
   try {
     res = await fetch('/api' + path, {
-      method, credentials: 'same-origin',
+      method, credentials: 'same-origin', signal: ctl?.signal,
       headers: body && !opts.raw ? { 'Content-Type': 'application/json' } : opts.raw ? { 'Content-Type': opts.type || 'application/octet-stream' } : {},
       body: opts.raw ? body : body ? JSON.stringify(body) : undefined,
     });
-  } catch (e) { const err = new ApiError(0, { error: 'Sem conexão com o servidor' }); err.network = true; throw err; }
+  } catch (e) {
+    const slow = e?.name === 'AbortError';
+    if (slow && typeof arcaDiag === 'function') arcaDiag('timeout', method + ' ' + path);
+    const err = new ApiError(0, { error: slow ? 'O servidor demorou para responder. Verifique a internet e tente de novo.' : 'Sem conexão com o servidor' }); err.network = true; throw err;
+  } finally { clearTimeout(tm); }
   const data = (res.headers.get('content-type') || '').includes('json') ? await res.json() : null;
   const off = res.headers.get('X-Arca-Offline'); if (off) offlineBanner(off);
   if (!res.ok) {
@@ -390,7 +397,7 @@ let chartLoading = null;
 /** Biblioteca de graficos: carregada so nas telas do sistema (a pagina inicial fica mais leve). */
 function loadChartLib() {
   if (window.Chart) return Promise.resolve();
-  if (!chartLoading) chartLoading = new Promise((ok) => { const sc = document.createElement('script'); sc.src = '/vendor/chart.umd.min.js'; sc.onload = ok; sc.onerror = () => { chartLoading = null; ok(); }; document.head.appendChild(sc); });
+  if (!chartLoading) chartLoading = new Promise((ok) => { const sc = document.createElement('script'); sc.src = '/vendor/chart.umd.min.js'; sc.onload = ok; sc.onerror = () => { chartLoading = null; ok(); }; setTimeout(ok, 8000); document.head.appendChild(sc); });
   return chartLoading;
 }
 function loadZxing() {

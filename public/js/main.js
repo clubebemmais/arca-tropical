@@ -11,5 +11,6 @@
   } catch { /* offline: usa marca padrao */ }
   window.addEventListener('hashchange', renderRoute);
   await renderRoute();
+  if (typeof arcaDiag === 'function') arcaDiag('ready', location.hash || '/');
   if ('serviceWorker' in navigator) navigator.serviceWorker.register('/sw.js').catch(() => {});
 })();
