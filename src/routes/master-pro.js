@@ -131,7 +131,7 @@ module.exports = function masterPro(router) {
   router.post('/companies/bulk', async (req, res) => {
     const d = parse(z.object({
       ids: z.array(z.coerce.number().int().positive()).min(1, 'Selecione pelo menos um cliente').max(1000),
-      action: z.enum(['message', 'coupon', 'postpone']),
+      action: z.enum(['message', 'coupon', 'postpone', 'business_type']), business_type: z.string().max(40).optional(),
       title: z.string().trim().min(3).max(120).optional(), body: z.string().trim().min(3).max(3000).optional(), email: z.boolean().optional(),
       code: z.string().trim().max(40).optional(), days: z.coerce.number().int().min(1).max(90).optional(), reason: z.string().trim().max(300).optional(),
     }), req.body);
@@ -139,7 +139,11 @@ module.exports = function masterPro(router) {
     const cos = (await db.query('SELECT id, trade_name, owner_email FROM companies WHERE id = ANY($1) AND NOT is_demo', [ids])).rows;
     if (!cos.length) throw new HttpError(404, 'Nenhum cliente encontrado');
     const out = { companies: cos.length, done: 0, skipped: [] };
-    if (d.action === 'message') {
+    if (d.action === 'business_type') {
+      const { TYPES, applyBusinessType } = require('../lib/businessTypes');
+      if (!TYPES[d.business_type]) throw new HttpError(400, 'Escolha o tipo de comércio');
+      for (const c of cos) { await applyBusinessType(c.id, d.business_type); out.done++; }
+    } else if (d.action === 'message') {
       if (!d.title || !d.body) throw new HttpError(400, 'Informe o título e a mensagem');
       for (const c of cos) {
         await db.query("INSERT INTO notifications (company_id, kind, title, body) VALUES ($1,'message',$2,$3)", [c.id, d.title, d.body]);
@@ -177,7 +181,7 @@ module.exports = function masterPro(router) {
         }
       });
     }
-    await audit({ req, action: 'companies.bulk_' + d.action, entity: 'companies', data: { ids: cos.map((c) => c.id), title: d.title, code: d.code, days: d.days, result: out } });
+    await audit({ req, action: 'companies.bulk_' + d.action, entity: 'companies', data: { ids: cos.map((c) => c.id), title: d.title, code: d.code, days: d.days, business_type: d.business_type, result: out } });
     res.json(out);
   });
 

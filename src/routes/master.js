@@ -117,10 +117,10 @@ router.get('/dashboard', async (req, res) => {
 
 // ================= EMPRESAS / CLIENTES =================
 router.get('/companies', async (req, res) => {
-  const { status, q, reseller_id } = req.query;
+  const { status, q, reseller_id, business_type } = req.query;
   const { rows } = await db.query(
     `SELECT c.id, c.trade_name, c.legal_name, c.cnpj, c.city, c.state, c.status, c.created_at, c.owner_name, c.owner_email,
-            p.name AS plan, s.status AS subscription_status, s.current_period_end, r.full_name AS reseller
+            p.name AS plan, s.status AS subscription_status, s.current_period_end, r.full_name AS reseller, c.business_type
        FROM companies c
        LEFT JOIN subscriptions s ON s.company_id = c.id AND s.status NOT IN ('cancelled','ended')
        LEFT JOIN plans p ON p.id = s.plan_id
@@ -128,8 +128,9 @@ router.get('/companies', async (req, res) => {
       WHERE ($1::text IS NULL OR c.status = $1) AND NOT c.is_demo
         AND ($2::text IS NULL OR c.trade_name ILIKE '%'||$2||'%' OR c.legal_name ILIKE '%'||$2||'%' OR c.cnpj ILIKE '%'||$2||'%')
         AND ($3::bigint IS NULL OR c.reseller_id = $3)
+        AND ($4::text IS NULL OR COALESCE(c.business_type,'none') = $4)
       ORDER BY c.created_at DESC LIMIT 500`,
-    [status || null, q || null, reseller_id || null]);
+    [status || null, q || null, reseller_id || null, business_type || null]);
   res.json(rows);
 });
 
@@ -166,6 +167,19 @@ router.put('/companies/:id', async (req, res) => {
   }
   await audit({ req, companyId: rows[0].id, action: 'company.updated', entity: 'companies', entityId: rows[0].id, data: d });
   res.json(rows[0]);
+});
+
+// Tipo de comercio do cliente (muda menu e painel da loja; nenhum dado e apagado).
+router.put('/companies/:id/business-type', async (req, res) => {
+  const { KEYS, TYPES, applyBusinessType } = require('../lib/businessTypes');
+  const d = parse(z.object({ type: z.enum(KEYS).nullable(), show_all: z.boolean().optional() }), req.body);
+  const co = (await db.query('SELECT id, business_type FROM companies WHERE id=$1', [req.params.id])).rows[0];
+  if (!co) throw new HttpError(404, 'Empresa não encontrada');
+  await applyBusinessType(co.id, d.type, d.show_all);
+  await audit({ req, companyId: co.id, action: 'company.business_type', entity: 'companies', entityId: co.id, data: { from: co.business_type, to: d.type, show_all: d.show_all } });
+  if (d.type && d.type !== co.business_type) await db.query("INSERT INTO notifications (company_id, kind, title, body) VALUES ($1,'message',$2,$3)",
+    [co.id, `Painel ajustado para ${TYPES[d.type].label}`, 'A equipe ARCA ajustou o tipo de comércio da sua loja. O menu e o painel inicial mostram primeiro as funções do seu ramo. Você pode trocar no Dashboard.']);
+  res.json({ ok: true, business_type: d.type });
 });
 
 // Acoes de status: ativar, suspender, bloquear, cancelar. Nunca apagam dados.

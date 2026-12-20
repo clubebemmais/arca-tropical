@@ -69,7 +69,7 @@ router.put('/brand', async (req, res) => {
 router.get('/plans', async (_req, res) => res.json((await db.query('SELECT id, name, description, price_monthly, setup_fee, trial_days, max_branches, max_users, modules FROM plans WHERE active AND NOT is_custom ORDER BY price_monthly')).rows));
 
 router.get('/clients', async (req, res) => {
-  const { rows } = await db.query(`SELECT co.id, co.trade_name, co.cnpj, co.city, co.state, co.status, co.owner_name, co.owner_email, co.created_at,
+  const { rows } = await db.query(`SELECT co.id, co.trade_name, co.cnpj, co.city, co.state, co.status, co.owner_name, co.owner_email, co.created_at, co.business_type,
       p.name AS plan, s.status AS subscription_status, s.current_period_end
     FROM reseller_clients rc JOIN companies co ON co.id=rc.company_id
     LEFT JOIN subscriptions s ON s.company_id=co.id AND s.status NOT IN ('cancelled','ended') LEFT JOIN plans p ON p.id=s.plan_id

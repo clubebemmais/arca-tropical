@@ -35,7 +35,7 @@ route('/revenda/clientes', async () => {
   const rows = await GET('/reseller/clients');
   const box = document.createElement('div'); box.className = 'card'; page.appendChild(box);
   dataTable(box, { rows, toolbar: html`<button class="btn green" id="new">${icon('plus')} Cadastrar cliente</button>`,
-    columns: [{ key: 'trade_name', label: 'Empresa' }, { key: 'owner_name', label: 'Responsável' }, { key: 'owner_email', label: 'E-mail' }, { key: 'city', label: 'Cidade' }, { key: 'plan', label: 'Plano' }, { key: 'status', label: 'Status', fmt: badge }, { key: 'current_period_end', label: 'Vencimento', fmt: fmt.date }] });
+    columns: [{ key: 'trade_name', label: 'Empresa' }, { key: 'business_type', label: 'Tipo de comércio', fmt: (v) => (BIZ[v] ? `${BIZ[v].icon} ${BIZ[v].label}` : '—') }, { key: 'owner_name', label: 'Responsável' }, { key: 'owner_email', label: 'E-mail' }, { key: 'city', label: 'Cidade' }, { key: 'plan', label: 'Plano' }, { key: 'status', label: 'Status', fmt: badge }, { key: 'current_period_end', label: 'Vencimento', fmt: fmt.date }] });
   $('#new').onclick = () => guard(async () => {
     const plans = await GET('/reseller/plans');
     await openForm({ title: 'Cadastrar cliente', intro: html`<p class="muted small">O cliente recebe a senha temporária por e-mail. O acesso é liberado após a confirmação do pagamento (ou no teste grátis).</p>`, fields: [

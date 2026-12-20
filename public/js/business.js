@@ -20,6 +20,26 @@ const BIZ = {
   conveniencia: { label: 'Conveniência / distribuidora', icon: '🥤', desc: 'Caixa por turno, comandas, estoque e pedidos pelo catálogo.', use: ['/loja/comandas', '/loja/catalogo'], first: ['/loja/pdv', '/loja/estoque', '/loja/comandas'] },
   servicos: { label: 'Prestação de serviços', icon: '🧰', desc: 'Agenda, ordens de serviço, orçamentos e mensalidades.', use: ['/loja/servicos', '/loja/orcamentos', '/loja/mensalidades'], first: ['/loja/servicos', '/loja/orcamentos', '/loja/mensalidades'] },
 };
+const bizLabel = (k) => (BIZ[k] ? `${BIZ[k].icon} ${BIZ[k].label}` : 'Não escolhido');
+const bizOpts = () => Object.entries(BIZ).map(([k, b]) => [k, `${b.icon} ${b.label}`]);
+/** Escolha do tipo de comercio para o administrador (um cliente ou varios). */
+function bizAdminPick({ title, cur, onPick }) {
+  const m = modal({ title, size: 'lg', footer: true, body: html`<p class="muted">O menu e o painel inicial da loja mostram primeiro as funções do ramo. Nenhum dado é apagado.</p>
+    <div class="biz-grid">${Object.entries(BIZ).map(([k, b]) => html`<button class="biz-opt ${k === cur ? 'on' : ''}" data-b="${k}"><span>${b.icon}</span><b>${b.label}</b><small>${b.desc}</small></button>`)}</div>` });
+  mount(m.footer, html`${cur ? html`<button class="btn ghost" id="bzclr">Deixar a loja escolher</button>` : ''}<div class="grow"></div><button class="btn ghost" data-close>Cancelar</button>`);
+  $('[data-close]', m.footer).onclick = m.close;
+  const clr = $('#bzclr', m.footer); if (clr) clr.onclick = () => guard(async () => { await onPick(null); m.close(); });
+  $$('[data-b]', m.body).forEach((b) => b.onclick = () => guard(async () => { await onPick(b.dataset.b); m.close(); }));
+}
+/** Cartao "Tipo de comercio" usado em Configuracoes e Minha conta (app). */
+function bizCard() {
+  const co = App.state.me?.company; if (!co) return '';
+  const canEdit = ['owner', 'manager'].includes(App.state.me.user.role);
+  return html`<div class="card biz-card"><h3>🏪 Tipo de comércio</h3><p class="biz-cur">${bizLabel(co.business_type)}</p>
+    <p class="small muted">${co.business_type ? 'O menu, os nomes e o painel inicial seguem este ramo.' : 'Escolha o ramo para o menu e o painel mostrarem primeiro o que você usa.'}${co.business_show_all ? ' Todas as funções aparecem no menu.' : ''}</p>
+    ${canEdit ? html`<button class="btn green" data-bizch>${co.business_type ? 'Mudar tipo de comércio' : 'Escolher tipo de comércio'}</button>` : html`<p class="small muted">Só o proprietário ou o gerente pode mudar.</p>`}</div>`;
+}
+function bizCardBind(root) { const b = $('[data-bizch]', root); if (b) b.onclick = () => bizPicker(); }
 const bizCur = () => BIZ[App.state.me?.company?.business_type] || null;
 
 /** Ajusta o menu da loja ao tipo de comercio (ordem, nomes e funcoes que nao se aplicam). */

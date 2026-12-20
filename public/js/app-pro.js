@@ -69,6 +69,7 @@ route('/minha-conta', async () => {
   const [keys, devices, ps] = await Promise.all([GET('/auth/passkeys'), GET('/auth/push/devices'), AppPush.status(), App.state.me.company && !App.state.me.impersonation ? Store.settings().catch(() => null) : null]);
   const PS = { on: ['Ativadas neste aparelho', 'green'], off: ['Desligadas neste aparelho', 'gray'], denied: ['Bloqueadas no navegador', 'red'], unsupported: ['Este navegador não suporta', 'gray'] };
   mount(page, html`<div class="grid2">
+    ${App.state.me.company && !App.state.me.impersonation && typeof bizCard === 'function' ? bizCard() : ''}
     <div class="card"><h3>🔔 Notificações no celular</h3><p class="small muted">Avisos de mensagens da equipe, pedidos do catálogo, faturas, chamados e estoque baixo chegam no aparelho mesmo com o app fechado.</p>
       <p><span class="badge ${PS[ps][1]}">${PS[ps][0]}</span></p>
       ${ps === 'on' ? html`<button class="btn ghost" id="pt">Enviar um teste</button> <button class="btn ghost" id="poff">Desligar neste aparelho</button>` : ps === 'off' ? html`<button class="btn green" id="pon">Ativar neste aparelho</button>` : ps === 'denied' ? html`<p class="small">Libere as notificações deste site nas configurações do navegador e recarregue a página.</p>` : apIOS() && !apStandalone() ? html`<p class="small">No iPhone, primeiro instale o app (Compartilhar → <b>Adicionar à Tela de Início</b>) e abra pelo ícone.</p>` : ''}
@@ -85,6 +86,7 @@ route('/minha-conta', async () => {
   GET('/auth/sessions').then((ss) => { const box = $('#apss'); if (!box) return; mount(box, html`<ul class="ap-list">${ss.map((x) => html`<li>${x.current ? '🟢' : '⚪'} ${apUaLabel(x.user_agent)} <span class="small muted">· ${x.ip || ''} · último uso ${fmt.dt(x.last_seen_at)}${x.current ? ' · este aparelho' : ''}</span> ${x.current ? '' : html`<button class="linkbtn" data-ss="${x.id}">encerrar</button>`}</li>`)}</ul>`);
     $$('[data-ss]', box).forEach((b) => b.onclick = () => guard(async () => { await DEL('/auth/sessions/' + b.dataset.ss); toast('Sessão encerrada', 'ok'); renderRoute(); })); }).catch(() => {});
   const dsf = $('#dsf'); if (dsf) dsf.onsubmit = (e) => { e.preventDefault(); guard(async () => { await PUT('/store/settings', { daily_summary: { enabled: dsf.en.checked, hour: Number(dsf.h.value) } }); await Store.settings(true); toast('Salvo', 'ok'); }); };
+  if (typeof bizCardBind === 'function') bizCardBind(page);
   const on = $('#pon'); if (on) on.onclick = () => guard(async () => { await AppPush.enable(); await POST('/auth/push/test'); toast('Notificações ativadas', 'ok'); renderRoute(); });
   const off = $('#poff'); if (off) off.onclick = () => guard(async () => { await AppPush.disable(); toast('Notificações desligadas neste aparelho', 'ok'); renderRoute(); });
   const pt = $('#pt'); if (pt) pt.onclick = () => guard(async () => { const r = await POST('/auth/push/test'); toast(r.sent ? 'Teste enviado. Deve chegar em alguns segundos.' : 'Nenhum aparelho recebeu. Desligue e ative de novo.', r.sent ? 'ok' : 'err'); });

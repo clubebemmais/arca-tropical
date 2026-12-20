@@ -123,7 +123,7 @@ async function axTimeline(body, companyId) {
 // ---------------- A4 ACOES EM MASSA ----------------
 function axBulk(ids, rows, done) {
   const sel = rows.filter((r) => ids.has(r.id));
-  const m = modal({ title: `Ações em massa · ${sel.length} cliente(s)`, size: 'sm', footer: true, body: html`<div class="ax-bulk">${[['message', '📣', 'Enviar comunicado', 'Aparece no sino do painel da loja e, se quiser, vai por e-mail.'], ['coupon', '🏷️', 'Aplicar cupom', 'Dá o desconto do cupom nas próximas faturas.'], ['postpone', '📅', 'Adiar vencimento', 'Empurra o vencimento da assinatura e das faturas em aberto.'], ['export', '⬇', 'Exportar planilha', 'Baixa a lista dos clientes selecionados (CSV).']]
+  const m = modal({ title: `Ações em massa · ${sel.length} cliente(s)`, size: 'sm', footer: true, body: html`<div class="ax-bulk">${[['message', '📣', 'Enviar comunicado', 'Aparece no sino do painel da loja e, se quiser, vai por e-mail.'], ['coupon', '🏷️', 'Aplicar cupom', 'Dá o desconto do cupom nas próximas faturas.'], ['postpone', '📅', 'Adiar vencimento', 'Empurra o vencimento da assinatura e das faturas em aberto.'], ['business_type', '🏪', 'Mudar tipo de comércio', 'Ajusta o menu e o painel das lojas para o ramo escolhido.'], ['export', '⬇', 'Exportar planilha', 'Baixa a lista dos clientes selecionados (CSV).']]
     .map(([k, ic, t, s]) => html`<button class="ax-bk" data-b="${k}"><span>${ic}</span><div><b>${t}</b><small>${s}</small></div></button>`)}</div>
     <p class="small muted">${sel.slice(0, 8).map((r) => r.trade_name).join(', ')}${sel.length > 8 ? ` e mais ${sel.length - 8}` : ''}</p>` });
   mount(m.footer, html`<button class="btn ghost" data-close>Fechar</button>`); $('[data-close]', m.footer).onclick = m.close;
@@ -131,11 +131,12 @@ function axBulk(ids, rows, done) {
   $$('[data-b]', m.body).forEach((b) => b.onclick = () => {
     const k = b.dataset.b; m.close();
     if (k === 'export') {
-      const head = ['Empresa', 'CNPJ', 'Cidade', 'UF', 'Plano', 'Status', 'Assinatura', 'Vencimento', 'Revendedor'];
+      const head = ['Empresa', 'Tipo de comércio', 'CNPJ', 'Cidade', 'UF', 'Plano', 'Status', 'Assinatura', 'Vencimento', 'Revendedor'];
       const esc = (v) => `"${String(v ?? '').replace(/"/g, '""')}"`;
-      const csv = '\ufeff' + [head, ...sel.map((r) => [r.trade_name, r.cnpj, r.city, r.state, r.plan, STATUS[r.status]?.[0] || r.status, STATUS[r.subscription_status]?.[0] || r.subscription_status || '', r.current_period_end ? fmt.date(r.current_period_end) : '', r.reseller])].map((l) => l.map(esc).join(';')).join('\r\n');
+      const csv = '\ufeff' + [head, ...sel.map((r) => [r.trade_name, BIZ[r.business_type]?.label || '', r.cnpj, r.city, r.state, r.plan, STATUS[r.status]?.[0] || r.status, STATUS[r.subscription_status]?.[0] || r.subscription_status || '', r.current_period_end ? fmt.date(r.current_period_end) : '', r.reseller])].map((l) => l.map(esc).join(';')).join('\r\n');
       const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([csv], { type: 'text/csv;charset=utf-8' })); a.download = `clientes-${today()}.csv`; a.click(); return;
     }
+    if (k === 'business_type') return bizAdminPick({ title: `Tipo de comércio de ${sel.length} cliente(s)`, onPick: async (t) => { if (!t) return; await run({ action: 'business_type', business_type: t }); } });
     if (k === 'message') return openForm({ title: `Comunicado para ${sel.length} cliente(s)`, fields: [{ name: 'title', label: 'Título', required: true }, { name: 'body', label: 'Mensagem', type: 'textarea', required: true }, { name: 'email', label: 'Enviar também por e-mail para o responsável', type: 'checkbox' }], submitLabel: 'Enviar', onSubmit: (v) => run({ action: 'message', ...v, email: !!v.email }) });
     if (k === 'coupon') return guard(async () => { const cps = (await GET('/master/coupons')).filter((c) => c.active); if (!cps.length) return toast('Cadastre um cupom ativo em Planos e cupons', 'err');
       openForm({ title: 'Aplicar cupom', size: 'sm', fields: [{ name: 'code', label: 'Cupom', type: 'select', required: true, options: cps.map((c) => [c.code, `${c.code} · ${c.percent_off != null ? fmt.pct(c.percent_off) : fmt.money(c.amount_off)} de desconto`]) }], submitLabel: 'Aplicar', onSubmit: (v) => run({ action: 'coupon', code: v.code }) }); });

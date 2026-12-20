@@ -14,6 +14,7 @@ const RULES = [
   ['*', /^\/companies\/\d+\/impersonate$/, ['support', 'sales']],
   ['POST', /^\/companies$/, ['sales', 'finance']],
   ['PUT', /^\/companies\/\d+$/, ['sales', 'finance', 'support']],
+  ['PUT', /^\/companies\/\d+\/business-type$/, ['sales', 'finance', 'support']],
   ['*', /^\/companies\/\d+\/(status|renew|plan|subscriptions)$/, ['finance']],
   ['GET', /^\/users(\/\d+\/sessions)?$/, ['support']],
   ['*', /^\/users\/\d+\/reset-password$/, ['support']],

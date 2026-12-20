@@ -1436,3 +1436,5 @@ table.mini { width: 100%; border-collapse: collapse; font-size: 14px; } table.mi
 .biz-panel { border-left: 4px solid #13a36e; } .biz-ks { display: grid; grid-template-columns: repeat(auto-fill, minmax(160px, 1fr)); gap: 8px; margin-top: 10px; }
 .biz-k { display: block; text-decoration: none; color: inherit; background: #f6f9fc; border-radius: 12px; padding: 10px 12px; border: 1px solid var(--line); } .biz-k small { display: block; color: #66758a; font-size: 12px; } .biz-k b { font-size: 18px; }
 .biz-k.red { background: #fff4f4; border-color: #f3c4c4; } .biz-k.red b { color: #b42318; } .biz-k.green b { color: #0b7a50; } .biz-k.amber { background: #fff9ec; border-color: #f0dca6; }
+.biz-line{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-top:8px}
+.biz-card .biz-cur{font-size:1.15rem;font-weight:700;margin:4px 0}

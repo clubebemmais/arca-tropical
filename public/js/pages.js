@@ -379,6 +379,7 @@ route('/loja/configuracoes', async () => {
         <div class="pg-sec"><div class="${me.totp_enabled ? 'ok' : ''}">${me.totp_enabled ? '✓' : '!'} Verificação em 2 etapas ${me.totp_enabled ? 'ativa' : 'desativada'}</div><div class="ok">✓ Senha pessoal definida</div><div class="ok">✓ Conexão segura (HTTPS)</div></div>
         <div class="small">Segurança da conta: <b>${score === 3 ? 'forte' : 'pode melhorar'}</b></div></div></section>
     <div class="pg-tiles">
+      <button class="pg-tile" id="bizt"><span>${BIZ[co.business_type]?.icon || '🏪'}</span><b>Tipo de comércio</b><small>${BIZ[co.business_type]?.label || 'Escolha o seu ramo'}</small></button>
       ${['owner', 'manager', 'finance'].includes(me.role) ? html`<a class="pg-tile" href="#/loja/fiscal"><span>🧾</span><b>Dados da empresa e nota fiscal</b><small>CNPJ, endereço, regime tributário</small></a>` : ''}
       ${can('staff.manage') ? html`<a class="pg-tile" href="#/loja/funcionarios"><span>👥</span><b>Funcionários</b><small>Logins e permissões da equipe</small></a>` : ''}
       ${owner ? html`<a class="pg-tile" href="#/loja/assinatura"><span>⭐</span><b>Minha assinatura</b><small>Plano, uso e cobranças</small></a>` : ''}
@@ -390,6 +391,7 @@ route('/loja/configuracoes', async () => {
       <div class="pg-branches">${branches.map((b) => html`<div class="${b.active ? '' : 'off'}"><span>🏬</span><div><b>${b.name}</b><div class="small muted">${b.address || 'Endereço não informado'}</div></div>${badge(b.active ? 'active' : 'cancelled')}</div>`)}</div></div></div>`);
   const nb = $('#nb'); if (nb) nb.onclick = () => openForm({ title: 'Nova loja', size: 'sm', fields: [{ name: 'name', label: 'Nome', required: true }, { name: 'address', label: 'Endereço' }], onSubmit: async (v) => { await POST('/store/branches', v); toast('Loja criada', 'ok'); renderRoute(); } });
   $('#sess').onclick = () => guard(mySessions);
+  $('#bizt').onclick = () => (['owner', 'manager'].includes(me.role) ? bizPicker() : toast(`Tipo de comércio: ${bizLabel(co.business_type)}. Só o proprietário ou o gerente pode mudar.`));
   const tfa = $('#tfa'); if (tfa) tfa.onclick = () => guard(async () => { const m = modal({ title: 'Verificação em duas etapas', size: 'sm' }); await twoFactorSetup(m.body, () => { m.close(); App.state.me = null; renderRoute(); }); });
   const exp = $('#exp'); if (exp) exp.onclick = () => download('/store/export');
   $('#inst').onclick = () => modal({ title: '📱 Instalar no celular', size: 'sm', body: html`<div class="pg-steps"><div><span>1</span><div><b>Android (Chrome):</b> toque no menu ⋮ e em <b>Instalar app</b>.</div></div><div><span>2</span><div><b>iPhone (Safari):</b> toque em Compartilhar e em <b>Adicionar à Tela de Início</b>.</div></div><div><span>3</span><div>Pronto: o ARCA abre como aplicativo, em tela cheia, e o caixa continua funcionando se a internet cair.</div></div></div>` });

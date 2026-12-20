@@ -12,7 +12,7 @@ const ACTION_LABELS = {
   'cash.withdrawal': ['Sangria de caixa', '💸'], 'cash.supply': ['Suprimento de caixa', '💵'], 'customer.created': ['Cliente cadastrado', '🙋'], 'stock.in': ['Entrada de estoque', '📥'], 'stock.out': ['Saída de estoque', '📤'],
   'stock.inventory': ['Inventário', '📋'], 'stock.transfer': ['Transferência de estoque', '🔀'], 'purchase.created': ['Compra registrada', '🛒'], 'purchase.received': ['Mercadoria recebida', '📦'],
   'subscription.renew': ['Renovação gerada', '🔁'], 'subscription.expiring': ['Assinatura a vencer', '📅'], 'backup.company': ['Backup de empresa', '🗄️'], 'backup.verified': ['Backup verificado', '🗄️'],
-  'company.updated': ['Cadastro atualizado', '✏️'], 'company.suspended': ['Empresa suspensa', '⛔'], 'company.exported': ['Dados exportados', '📤'], 'subscription.plan_changed': ['Plano alterado', '🔄'],
+  'company.updated': ['Cadastro atualizado', '✏️'], 'company.business_type': ['Tipo de comércio alterado', '🏪'], 'store.business_type': ['Loja escolheu o tipo de comércio', '🏪'], 'companies.bulk_business_type': ['Tipo de comércio alterado em massa', '🏪'], 'company.suspended': ['Empresa suspensa', '⛔'], 'company.exported': ['Dados exportados', '📤'], 'subscription.plan_changed': ['Plano alterado', '🔄'],
   'user.2fa_enabled': ['2FA ativado', '🛡️'], 'user.password_reset': ['Senha redefinida', '🔑'], 'product.updated': ['Produto alterado', '✏️'], 'payable.paid': ['Conta paga', '💳'], 'receivable.received': ['Recebimento', '💰'], 'product.created': ['Produto cadastrado', '📦'], 'staff.created': ['Funcionário criado', '👤'], 'subscription.checkout_link': ['Link de pagamento gerado', '🔗'],
 };
 const actionLabel = (a) => ACTION_LABELS[a] || [a.split('.').pop().replace(/_/g, ' ').replace(/^./, (x) => x.toUpperCase()), '•'];
@@ -144,6 +144,7 @@ const companyFields = (plans, resellers, isNew) => [
   { name: 'cnae', label: 'CNAE', col: 4 }, { name: 'phone', label: 'Telefone', col: 4 }, { name: 'whatsapp', label: 'WhatsApp', col: 4 }, { name: 'email', label: 'E-mail comercial', type: 'email', col: 8 },
   { name: 'zip', label: 'CEP', col: 3 }, { name: 'street', label: 'Endereço', col: 6 }, { name: 'number', label: 'Número', col: 3 }, { name: 'complement', label: 'Complemento', col: 4 },
   { name: 'district', label: 'Bairro', col: 4 }, { name: 'city', label: 'Cidade', col: 3 }, { name: 'state', label: 'UF', col: 1 },
+  { name: 'business_type', label: 'Tipo de comércio (ajusta o menu e o painel da loja)', type: 'select', options: bizOpts(), empty: 'Deixar a loja escolher', col: 6 },
   { type: 'section', label: 'Responsável' },
   ...(isNew ? [{ name: 'owner_name', label: 'Nome completo', required: true, col: 6 }] : []),
   { name: 'owner_cpf', label: 'CPF', col: 3 }, { name: 'owner_birthdate', label: 'Data de nascimento', type: 'date', col: 3 },
@@ -177,6 +178,7 @@ async function newCompany() {
         subscription: { plan_id: v.plan_id, billing_cycle: v.billing_cycle, payment_method: v.payment_method, coupon: v.coupon, start_trial: v.start_trial, price: v.price, discount: v.discount, contracted_at: v.contracted_at, notes: v.notes },
         reseller_id: v.reseller_id ? Number(v.reseller_id) : null,
       });
+      if (v.business_type) await PUT(`/master/companies/${r.company.id}/business-type`, { type: v.business_type }).catch(() => toast('Empresa criada, mas o tipo de comércio não foi gravado. Ajuste no cadastro.', 'err'));
       toast('Empresa cadastrada', 'ok');
       if (r.temporary_password) showSecret('Senha temporária do proprietário', r.temporary_password);
       if (r.invite_delivered === false) toast('SMTP não configurado: convite não enviado por e-mail', 'err');
@@ -186,7 +188,7 @@ async function newCompany() {
 }
 route('/master/empresas', async (q) => {
   const page = layout('Empresas e clientes');
-  const rows = await GET('/master/companies' + qs({ status: q.status }));
+  const rows = await GET('/master/companies' + qs({ status: q.status, business_type: q.tipo }));
   const box = document.createElement('div'); box.className = 'card'; page.appendChild(box);
   const picked = new Set();
   const bar = document.createElement('div'); bar.className = 'ax-bbar'; page.insertBefore(bar, box);
@@ -198,12 +200,13 @@ route('/master/empresas', async (q) => {
   drawBar();
   dataTable(box, {
     rows, onRow: (r) => go('/master/empresa?id=' + r.id),
-    toolbar: html`<button class="btn ghost ck-all" type="button">☑ Marcar todos da página</button><select id="st"><option value="">Todos os status</option>${Object.entries({ active: 'Ativos', pending: 'Pendentes', overdue: 'Em atraso', suspended: 'Suspensos', blocked: 'Bloqueados', cancelled: 'Cancelados' }).map(([k, l]) => html`<option value="${k}" ${q.status === k ? raw('selected') : ''}>${l}</option>`)}</select><button class="btn green" id="new">${icon('plus')} Novo cliente</button>`,
-    columns: [{ key: 'id', label: '', fmt: (v) => html`<input type="checkbox" data-ck="${v}" ${picked.has(v) ? raw('checked') : ''} aria-label="Selecionar">` }, { key: 'trade_name', label: 'Empresa' }, { key: 'cnpj', label: 'CNPJ' }, { key: 'city', label: 'Cidade', fmt: (v, r) => (v ? `${v}/${r.state || ''}` : '—') },
+    toolbar: html`<button class="btn ghost ck-all" type="button">☑ Marcar todos da página</button><select id="st"><option value="">Todos os status</option>${Object.entries({ active: 'Ativos', pending: 'Pendentes', overdue: 'Em atraso', suspended: 'Suspensos', blocked: 'Bloqueados', cancelled: 'Cancelados' }).map(([k, l]) => html`<option value="${k}" ${q.status === k ? raw('selected') : ''}>${l}</option>`)}</select><select id="bt" aria-label="Tipo de comércio"><option value="">Todos os tipos de comércio</option>${[...bizOpts(), ['none', 'Tipo não escolhido']].map(([k, l]) => html`<option value="${k}" ${q.tipo === k ? raw('selected') : ''}>${l}</option>`)}</select><button class="btn green" id="new">${icon('plus')} Novo cliente</button>`,
+    columns: [{ key: 'id', label: '', fmt: (v) => html`<input type="checkbox" data-ck="${v}" ${picked.has(v) ? raw('checked') : ''} aria-label="Selecionar">` }, { key: 'trade_name', label: 'Empresa' }, { key: 'business_type', label: 'Tipo de comércio', fmt: (v) => (BIZ[v] ? `${BIZ[v].icon} ${BIZ[v].label}` : html`<span class="muted">—</span>`) }, { key: 'cnpj', label: 'CNPJ' }, { key: 'city', label: 'Cidade', fmt: (v, r) => (v ? `${v}/${r.state || ''}` : '—') },
       { key: 'plan', label: 'Plano' }, { key: 'status', label: 'Status', fmt: badge }, { key: 'subscription_status', label: 'Assinatura', fmt: (v) => (v ? badge(v) : '—') },
       { key: 'current_period_end', label: 'Vencimento', fmt: fmt.date }, { key: 'reseller', label: 'Revendedor' }],
   });
-  $('#st').onchange = (e) => go('/master/empresas' + qs({ status: e.target.value }));
+  $('#st').onchange = (e) => go('/master/empresas' + qs({ status: e.target.value, tipo: q.tipo }));
+  $('#bt').onchange = (e) => go('/master/empresas' + qs({ status: q.status, tipo: e.target.value }));
   $('#new').onclick = () => guard(newCompany);
 }, M);
 
@@ -216,7 +219,8 @@ route('/master/empresa', async (q) => {
     if (!reason) return;
     await guard(async () => { await POST(`/master/companies/${c.id}/status`, { action }); toast('Status atualizado', 'ok'); renderRoute(); });
   };
-  mount(page, html`<div class="card"><div class="row space"><div><h1 style="margin:0">${c.trade_name} ${badge(c.status)}</h1><div class="muted">${c.legal_name} · CNPJ ${c.cnpj || '—'} · cadastrado em ${fmt.date(c.created_at)}</div></div>
+  mount(page, html`<div class="card"><div class="row space"><div><h1 style="margin:0">${c.trade_name} ${badge(c.status)}</h1><div class="muted">${c.legal_name} · CNPJ ${c.cnpj || '—'} · cadastrado em ${fmt.date(c.created_at)}</div>
+      <div class="biz-line"><span class="badge ${c.business_type ? 'green' : 'gray'}">${bizLabel(c.business_type)}</span>${c.business_show_all ? html` <span class="small muted">· menu completo</span>` : ''} <button class="btn sm ghost" id="bizch">${c.business_type ? 'Mudar tipo de comércio' : 'Definir tipo de comércio'}</button></div></div>
     <div class="row"><button class="btn green" id="imp">👁️ Ver como cliente</button><button class="btn ghost" id="edit">Editar cadastro</button><button class="btn green" id="activate">Ativar</button><button class="btn ghost" id="suspend">Suspender</button>
     <button class="btn danger" id="block">Bloquear acesso</button><button class="btn ghost" id="renew">Renovar assinatura</button><button class="btn danger" id="cancel">Cancelar assinatura</button>
     <button class="btn ghost" id="export">${icon('download')} Exportar dados</button><button class="btn ghost" id="bkp">Backup da empresa</button><button class="btn danger" id="anon">Excluir (retenção)</button></div></div></div>
@@ -232,6 +236,8 @@ route('/master/empresa', async (q) => {
   const on = (id, fn) => { const el = $('#' + id); if (el) el.onclick = () => guard(fn); };
   on('activate', act('activate', 'Ativar')); on('suspend', act('suspend', 'Suspender')); on('block', act('block', 'Bloquear o acesso de')); on('cancel', act('cancel', 'Cancelar a assinatura de'));
   on('export', () => download(`/master/companies/${c.id}/export`));
+  on('bizch', () => bizAdminPick({ title: `Tipo de comércio · ${c.trade_name}`, cur: c.business_type, onPick: async (t) => {
+    await PUT(`/master/companies/${c.id}/business-type`, { type: t }); toast(t ? `Ajustado para ${BIZ[t].label}. A loja foi avisada.` : 'A loja vai escolher o tipo no próximo acesso', 'ok'); renderRoute(); } }));
   on('bkp', async () => { const r = await POST('/master/backups', { kind: 'company', company_id: c.id }); toast(r.ok ? 'Backup verificado' : 'Falha: ' + r.error, r.ok ? 'ok' : 'err'); });
   on('anon', async () => { if (await confirmBox('Anonimizar dados pessoais desta empresa cancelada? Registros fiscais e financeiros são mantidos.', { typed: 'EXCLUIR' })) { await POST(`/master/companies/${c.id}/anonymize`, { confirm: 'EXCLUIR' }); toast('Dados anonimizados', 'ok'); renderRoute(); } });
   on('renew', async () => {
@@ -242,7 +248,9 @@ route('/master/empresa', async (q) => {
     const resellers = await GET('/master/resellers');
     await openForm({ title: 'Editar cadastro', fields: companyFields([], resellers, false), values: c, onSubmit: async (v) => {
       v.reseller_id = v.reseller_id ? Number(v.reseller_id) : null; if (v.state) v.state = v.state.toUpperCase();
-      await PUT('/master/companies/' + c.id, v); toast('Cadastro atualizado', 'ok'); renderRoute();
+      const bt = v.business_type || null; delete v.business_type;
+      await PUT('/master/companies/' + c.id, v);
+      if (bt !== (c.business_type || null)) await PUT(`/master/companies/${c.id}/business-type`, { type: bt }); toast('Cadastro atualizado', 'ok'); renderRoute();
     } });
   });
   on('plan', async () => { const plans = await GET('/master/plans'); await openForm({ title: 'Alterar plano', size: 'sm', fields: [{ name: 'plan_id', label: 'Plano', type: 'select', options: opts(plans), required: true }], values: { plan_id: sub.plan_id }, onSubmit: async (v) => { await PUT(`/master/companies/${c.id}/plan`, v); toast('Plano alterado', 'ok'); renderRoute(); } }); });

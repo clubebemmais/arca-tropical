@@ -17,4 +17,16 @@ const TYPES = {
   conveniencia: { label: 'Conveniência / distribuidora', icon: '🥤', focus: 'grocery', features: ['tables'] },
   servicos: { label: 'Prestação de serviços', icon: '🧰', focus: 'service', features: ['services', 'plans'] },
 };
-module.exports = { TYPES, KEYS: Object.keys(TYPES) };
+
+/** Grava o tipo de comercio da empresa e liga as funcoes tipicas do ramo. Nada e apagado. type=null limpa a escolha. */
+async function applyBusinessType(companyId, type, showAll) {
+  const db = require('../db');
+  if (type !== undefined) {
+    if (type !== null && !TYPES[type]) throw new Error('Tipo de comércio inválido');
+    await db.query('UPDATE companies SET business_type=$2, updated_at=now() WHERE id=$1', [companyId, type]);
+    const f = type ? TYPES[type].features : [];
+    if (f.length) await require('./storeSettings').patch(companyId, { ...(f.includes('tables') ? { tables: { enabled: true } } : {}), ...(f.includes('services') ? { services: { enabled: true } } : {}) });
+  }
+  if (showAll !== undefined) await db.query('UPDATE companies SET business_show_all=$2 WHERE id=$1', [companyId, !!showAll]);
+}
+module.exports = { TYPES, KEYS: Object.keys(TYPES), applyBusinessType };

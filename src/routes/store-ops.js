@@ -184,15 +184,9 @@ function storeRoutes(router, { cid }) {
   // ================= TIPO DE COMERCIO =================
   router.put('/business-type', async (req, res) => {
     if (!['owner', 'manager'].includes(req.user.role)) throw new HttpError(403, 'Apenas o proprietário ou o gerente');
-    const { KEYS, TYPES } = require('../lib/businessTypes');
+    const { KEYS } = require('../lib/businessTypes');
     const d = parse(z.object({ type: z.enum(KEYS).optional(), show_all: z.boolean().optional() }), req.body);
-    if (d.type) {
-      await db.query('UPDATE companies SET business_type=$2 WHERE id=$1', [cid(req), d.type]);
-      // liga as funcoes tipicas do negocio (o resto continua disponivel em "mostrar tudo")
-      const f = TYPES[d.type].features;
-      if (f.length) await storeSettings.patch(cid(req), { ...(f.includes('tables') ? { tables: { enabled: true } } : {}), ...(f.includes('services') ? { services: { enabled: true } } : {}) });
-    }
-    if (d.show_all !== undefined) await db.query('UPDATE companies SET business_show_all=$2 WHERE id=$1', [cid(req), d.show_all]);
+    await require('../lib/businessTypes').applyBusinessType(cid(req), d.type, d.show_all);
     await audit({ req, action: 'store.business_type', entity: 'companies', entityId: cid(req), data: d });
     res.json({ ok: true });
   });
