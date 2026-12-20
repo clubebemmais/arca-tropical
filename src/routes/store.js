@@ -468,6 +468,8 @@ const saleSchema = z.object({
     pix_charge_id: z.coerce.number().int().optional().nullable(),
   })).min(1),
   quote_id: z.coerce.number().int().optional().nullable(),
+  tab_id: z.coerce.number().int().optional().nullable(),
+  service_order_id: z.coerce.number().int().optional().nullable(),
   authorization: authzSchema,
 });
 
@@ -478,7 +480,9 @@ router.post('/sales', requirePermission('sales.create'), async (req, res) => {
   if (dup) return res.status(200).json({ ...(await loadSale(req, dup.id)), duplicate: true });
 
   const hasDiscount = (d.discount || 0) > 0 || d.items.some((i) => (i.discount || 0) > 0);
-  const hasFree = d.items.some((i) => i.description != null);
+  // itens avulsos que vieram de uma comanda/OS registrada nao pedem autorizacao (o valor ja foi lancado antes)
+  const trusted = (d.tab_id || d.service_order_id) ? await require('./store-ops').trustedFreeItems(cid(req), d) : [];
+  const hasFree = d.items.some((i) => i.description != null && !trusted.some((t, k) => t.description === i.description && Math.abs(t.unit_price - Number(i.unit_price)) < 0.005 && Number(i.quantity) <= t.quantity + 1e-9 && !(i.discount > 0) && trusted.splice(k, 1)));
   if (hasDiscount || hasFree) await authorize(req, 'sales.discount', d.authorization);
 
   const id = await db.tx(async (c) => {
@@ -576,6 +580,7 @@ router.post('/sales', requirePermission('sales.create'), async (req, res) => {
       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14) RETURNING id`,
     [cid(req), branch, cr.id, customer?.id || null, sellerId, d.client_uuid, subtotal, discount, total, round2(costTotal), paid, change, cashback, quote?.id || null])).rows[0];
     if (quote) await c.query("UPDATE quotes SET status='converted', sale_id=$2 WHERE id=$1", [quote.id, sale.id]);
+    if (d.tab_id || d.service_order_id) await require('./store-ops').linkSale(c, cid(req), sale.id, d);
     if (pixCharges.length) await c.query('UPDATE pix_charges SET sale_id=$2 WHERE id = ANY($1)', [pixCharges, sale.id]);
     let feeTotal = 0;
 
@@ -1126,6 +1131,7 @@ require('./store-bills')(router, { cid });
 require('./store-nfe')(router, { cid, stockMove, actor, defaultBranch });
 require('./store-community').storeRoutes(router, { cid });
 require('./store-pro').storeRoutes(router, { cid });
+require('./store-ops').storeRoutes(router, { cid });
 require('./team-chat')(router, (req) => ({ scope: 'company', companyId: cid(req), canManage: ['owner', 'manager'].includes(req.user.role) }));
 
 module.exports = router;

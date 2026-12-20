@@ -156,6 +156,7 @@ router.post('/accountant-apply', signupLimiter, async (req, res) => {
 });
 
 require('./store-pro').publicRoutes(router);
+require('./store-ops').publicRoutes(router);
 router.get('/testimonials', async (_req, res) => res.set('Cache-Control', 'public, max-age=300').json((await db.query("SELECT author, role, store, city, body, rating FROM testimonials WHERE status='approved' AND consent ORDER BY approved_at DESC LIMIT 12")).rows));
 router.get('/status', async (_req, res) => res.set('Cache-Control', 'no-cache').json(await require('./site').statusData()));
 module.exports = router;

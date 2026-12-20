@@ -74,7 +74,7 @@ async function sendToUsers(userIds, data) {
   return ok;
 }
 
-const STORE_KIND = { support_reply: ['💬 Resposta do suporte', '/loja/suporte'], catalog_order: ['🛍️ Pedido no catálogo', '/loja/catalogo'], invoice: ['🧾 Fatura', '/loja/assinatura'], message: ['📣 Recado da equipe ARCA', '/loja'], credit: ['💰 Crédito', '/loja/credito'], suggestion: ['💡 Sugestão', '/loja/sugestoes'], accounting: ['📚 Contabilidade', '/loja/contabilidade'], service_order: ['🛠️ Ordem de serviço', '/loja/servicos'], reseller: ['🤝 Revenda', '/revenda'] };
+const STORE_KIND = { support_reply: ['💬 Resposta do suporte', '/loja/suporte'], catalog_order: ['🛍️ Pedido no catálogo', '/loja/catalogo'], invoice: ['🧾 Fatura', '/loja/assinatura'], message: ['📣 Recado da equipe ARCA', '/loja'], credit: ['💰 Crédito', '/loja/credito'], suggestion: ['💡 Sugestão', '/loja/sugestoes'], accounting: ['📚 Contabilidade', '/loja/contabilidade'], service_order: ['🛠️ Ordem de serviço', '/loja/servicos'], daily_summary: ['📊 Resumo do dia', '/loja'], plan_charge: ['💳 Mensalidades', '/loja/mensalidades'], tab: ['🍽️ Comandas', '/loja/comandas'], reseller: ['🤝 Revenda', '/revenda'] };
 
 /** Le notificacoes e mensagens do chat novas e envia para os aparelhos (chamado a cada poucos segundos). */
 async function dispatch() {

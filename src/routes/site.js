@@ -518,6 +518,13 @@ module.exports = function register(app) {
     if (!/^[a-z0-9-]{3,40}$/i.test(req.params.slug)) return res.status(404).type('html').send('Catálogo não encontrado');
     res.type('html').set('Cache-Control', 'no-cache').send(await catalogPage(req.params.slug));
   });
+  // Link de pagamento da mensalidade que a loja cobra do proprio cliente
+  app.get('/pagar/:token', (req, res) => {
+    if (!/^[A-Za-z0-9_-]{20,40}$/.test(req.params.token)) return res.status(404).type('html').send('Cobrança não encontrada');
+    res.type('html').set('Cache-Control', 'no-store').set('X-Robots-Tag', 'noindex').send(`<!doctype html><html lang="pt-BR"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex">
+<title>Pagamento da mensalidade</title><link rel="stylesheet" href="/css/pay.css"></head><body><main id="pay" data-token="${req.params.token}"><p class="muted">Carregando…</p></main>
+<footer>Cobrança gerada pelo sistema ARCA PRO em nome da loja.</footer><script src="/js/pay.js"></script></body></html>`);
+  });
   app.get('/para/:slug', async (req, res, next) => {
     if (!SEGMENTS[req.params.slug]) return next();
     res.type('html').set('Cache-Control', 'public, max-age=600').send(await segmentPage(req.params.slug));

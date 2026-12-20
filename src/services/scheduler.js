@@ -19,6 +19,7 @@ async function tick(now = new Date()) {
     await require('./mercadopago').reconcilePending().catch(() => {});
     await require('./demo').purgeExpired().catch((e) => console.error('[demo]', e.message));
     await require('./health').alert(day).catch((e) => console.error('[saude]', e.message));
+    await require('../routes/store-ops').runAll(now).then((r) => (r.charges || r.paid || r.reminders || r.summaries) && console.log('[agendador] lojas', r)).catch((e) => console.error('[lojas]', e.message));
     await require('../routes/master-pro').slaCheck().catch((e) => console.error('[sla]', e.message));
     if (!(await alreadyRan('sched_daily_job', day))) {
       const s = await billing.runDailyJob(day);

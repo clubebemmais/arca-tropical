@@ -34,6 +34,10 @@ module.exports = function register(router, { cid, balanceMove }) {
     quotes: z.object({ valid_days: z.coerce.number().int().min(1).max(365).optional() }).optional(),
     loyalty: z.object({ enabled: z.boolean().optional(), redeem_points: z.coerce.number().int().min(1).max(1000000).optional(), redeem_value: z.coerce.number().min(0.01).max(100000).optional() }).optional(),
     monthly_report: z.object({ enabled: z.boolean().optional(), email: z.string().email().optional().or(z.literal('')) }).optional(),
+    daily_summary: z.object({ enabled: z.boolean().optional(), hour: z.coerce.number().int().min(12).max(23).optional() }).optional(),
+    tables: z.object({ enabled: z.boolean().optional(), service_pct: z.coerce.number().min(0).max(30).optional() }).optional(),
+    services: z.object({ enabled: z.boolean().optional(), wa_ready: z.string().max(1000).optional(), wa_reminder: z.string().max(1000).optional() }).optional(),
+    plans: z.object({ remind_days_before: z.coerce.number().int().min(0).max(15).optional(), remind_after_days: z.coerce.number().int().min(1).max(30).optional(), email_reminders: z.boolean().optional() }).optional(),
     wa_templates: z.object(Object.fromEntries(['collect', 'bill', 'birthday', 'missing', 'receipt_footer'].map((k) => [k, z.string().max(1000).optional()]))).optional(),
     onboarding_dismissed: z.boolean().optional(),
   }).strict();

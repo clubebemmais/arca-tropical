@@ -66,7 +66,7 @@ route('/loja/pdv', async (rq) => {
   try { cash = await GET('/store/cash/current'); customers = await GET('/store/customers'); staff = can('staff.manage') ? await GET('/store/staff') : []; } catch (e) { if (!e.network) throw e; }
   const cats = [...new Set(products.map((p) => p.category).filter(Boolean))].sort();
   const cart = []; let pays = []; let discount = 0; let cat = ''; let term = ''; let customerId = ''; let sellerId = ''; let lastAdded = null;
-  let quoteId = null;
+  let quoteId = null, tabId = null, soId = null;
   // orcamento a converter (vindo da tela de Orcamentos)
   const toLoad = (() => { try { return JSON.parse(localStorage.getItem('arca_pdv_load') || 'null'); } catch { return null; } })();
   localStorage.removeItem('arca_pdv_load');
@@ -353,11 +353,11 @@ route('/loja/pdv', async (rq) => {
       if (it.product_id) { const p = products.find((x) => Number(x.id) === Number(it.product_id)); if (p) cart.push({ product_id: p.id, name: p.name, price: productUnitPrice(p, Number(it.quantity)).price, unit: p.unit, quantity: Number(it.quantity) }); else miss.push(it.name); }
       else cart.push({ key: 'a' + Math.random(), product_id: null, free: true, name: it.name, price: Number(it.unit_price), unit: 'UN', quantity: Number(it.quantity) });
     }
-    discount = Number(toLoad.discount || 0); quoteId = toLoad.quote_id;
+    discount = Number(toLoad.discount || 0); quoteId = toLoad.quote_id; tabId = toLoad.tab_id || null; soId = toLoad.service_order_id || null;
     if (toLoad.customer_id) { customerId = String(toLoad.customer_id); $('#cust').value = customerId; }
     const changed = toLoad.items.some((it) => it.product_id && products.find((x) => Number(x.id) === Number(it.product_id) && productUnitPrice(x, Number(it.quantity)).price !== Number(it.unit_price)));
     const b = document.createElement('div'); b.className = 'banner ok'; b.id = 'qbanner';
-    mount(b, html`Convertendo o <b>orçamento nº ${quoteId}</b> em venda.${changed ? ' Alguns preços mudaram desde o orçamento: valem os preços atuais.' : ''}${miss.length ? ` Itens indisponíveis: ${miss.join(', ')}.` : ''}`);
+    mount(b, html`Cobrando ${toLoad.label ? html`a <b>${toLoad.label}</b>` : html`o <b>orçamento nº ${quoteId}</b>`}.${changed ? ' Alguns preços mudaram desde o lançamento: valem os preços atuais.' : ''}${miss.length ? ` Itens indisponíveis: ${miss.join(', ')}.` : ''}`);
     $('.pos-bar').before(b);
   }
 
@@ -372,7 +372,7 @@ route('/loja/pdv', async (rq) => {
     if (t.missing > 0) return toast(`Falta receber ${fmt.money(t.missing)}`, 'err');
     if (t.change > t.cashPaid + 0.001) return toast('Troco só é possível sobre pagamento em dinheiro', 'err');
     const payload = { client_uuid: crypto.randomUUID(), items: cart.map((i) => (i.free ? { description: i.name, unit_price: i.price, quantity: i.quantity } : { product_id: i.product_id, quantity: i.quantity })), payments, discount: discount || undefined,
-      customer_id: customerId ? Number(customerId) : null, seller_id: sellerId ? Number(sellerId) : null, quote_id: quoteId || undefined };
+      customer_id: customerId ? Number(customerId) : null, seller_id: sellerId ? Number(sellerId) : null, quote_id: quoteId || undefined, tab_id: tabId || undefined, service_order_id: soId || undefined };
     if (payments.some((p) => p.method === 'store_credit') && !payload.customer_id) return toast('Credário exige selecionar o cliente', 'err');
     if ((discount > 0 || cart.some((i) => i.free)) && !can('sales.discount')) {
       if (!navigator.onLine) return toast('Desconto com autorização exige conexão', 'err');
@@ -408,7 +408,7 @@ route('/loja/pdv', async (rq) => {
     setTimeout(() => $('#nv', m.footer)?.focus(), 50);
     m.el.addEventListener('click', (e) => { if (e.target.closest('[data-close]')) setTimeout(() => $('#scan')?.focus(), 50); });
   };
-  const done = () => { cart.length = 0; pays = []; discount = 0; customerId = ''; sellerId = ''; quoteId = null; $('#qbanner')?.remove(); $('#cust').value = ''; $('#seller').value = ''; refresh(); };
+  const done = () => { cart.length = 0; pays = []; discount = 0; customerId = ''; sellerId = ''; quoteId = null; tabId = null; soId = null; $('#qbanner')?.remove(); $('#cust').value = ''; $('#seller').value = ''; refresh(); };
 
   drawTiles(); refresh();
   setTimeout(() => scan.focus(), 30);

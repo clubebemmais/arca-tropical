@@ -14,6 +14,10 @@ const DEFAULTS = {
   monthly_report: { enabled: true, email: '' },
   wa_templates: { collect: '', bill: '', birthday: '', missing: '', receipt_footer: '' },
   quotes: { valid_days: 7 },
+  daily_summary: { enabled: true, hour: 20 },
+  tables: { enabled: false, service_pct: 10 },
+  services: { enabled: false, wa_ready: '', wa_reminder: '' },
+  plans: { remind_days_before: 3, remind_after_days: 3, email_reminders: true },
   onboarding_dismissed: false,
 };
 
