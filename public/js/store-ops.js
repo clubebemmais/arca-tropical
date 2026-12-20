@@ -114,6 +114,7 @@ route('/loja/servicos', async (q) => {
   pgBindChips('sov', (k) => go({ v: k }));
   const refresh = () => renderRoute();
   const nag = $('#nag'); if (nag) nag.onclick = () => soForm(null, 'agenda', staff, refresh);
+  if (q.novo && writable() && can('sales.create')) { history.replaceState(null, '', '#/loja/servicos' + (view === 'os' ? '?v=os' : '')); soForm(null, q.novo === 'os' ? 'os' : 'agenda', staff, refresh); }
   const nos = $('#nos'); if (nos) nos.onclick = () => soForm(null, 'os', staff, refresh);
   const body = $('#sob');
   if (view === 'agenda') {
@@ -250,6 +251,7 @@ route('/loja/mensalidades', async (q) => {
     openForm({ title: 'Nova mensalidade', intro: html`<p class="small muted">A cobrança do mês é criada alguns dias antes do vencimento, com o link de Pix para mandar ao cliente. Atraso não bloqueia nada: você decide o que fazer.</p>`, fields: [{ name: 'customer_id', label: 'Cliente', type: 'select', required: true, options: customers.map((c) => [c.id, c.name]) }, { name: 'description', label: 'Descrição', required: true, placeholder: 'Mensalidade academia, aula de inglês, plano mensal…' }, { name: 'amount', label: 'Valor mensal', type: 'money', required: true, col: 6 }, { name: 'due_day', label: 'Dia do vencimento (1 a 28)', type: 'number', required: true, col: 6 }, { name: 'starts_on', label: 'Começa em', type: 'date' }],
       values: { starts_on: today(), due_day: Math.min(28, new Date().getDate()) }, onSubmit: async (v) => { await POST('/store/plans', { ...v, customer_id: Number(v.customer_id) }); toast('Mensalidade criada', 'ok'); refresh(); } });
   });
+  if (q.novo && n) { history.replaceState(null, '', '#/loja/mensalidades'); n.click(); }
   const cf = $('#mncfg'); if (cf) cf.onclick = () => openForm({ title: 'Lembretes automáticos', size: 'sm', intro: html`<p class="small muted">Por e-mail (quando o cliente tem e-mail cadastrado e o e-mail do sistema está configurado). Pelo WhatsApp, você recebe o aviso no celular e envia com um toque em 💬.</p>`,
     fields: [{ name: 'remind_days_before', label: 'Avisar quantos dias antes do vencimento', type: 'number' }, { name: 'remind_after_days', label: 'Avisar de novo quantos dias depois de vencer', type: 'number' }, { name: 'email_reminders', label: 'Enviar lembretes por e-mail', type: 'checkbox' }],
     values: pl.settings, onSubmit: async (v) => { await PUT('/store/settings', { plans: v }); toast('Salvo', 'ok'); } });

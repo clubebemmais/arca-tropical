@@ -296,7 +296,7 @@ function menuFor(me) {
     ['/revenda/assinaturas', 'Assinaturas', 'repeat'], ['/revenda/comissoes', 'Comissões', 'percent'], ['/revenda/extrato', 'Extrato e previsão', 'trend'], ['/revenda/saques', 'Saques', 'wallet'],
     ['/revenda/ranking', 'Ranking', 'trophy'], ['/revenda/treinamento', 'Treinamento', 'book'], ['/revenda/contrato', 'Termo de parceria', 'file'], ['/revenda/configuracoes', 'Configurações', 'gear'],
   ];
-  return [
+  const storeItems = [
     ['/loja', 'Dashboard', 'home'], ['/loja/equipe', 'Chat da equipe', 'chat'], can('sales.create') && ['/loja/pdv', 'PDV – Frente de caixa', 'cart'], ['/loja/produtos', 'Produtos', 'box'],
     can('stock.view') && ['/loja/estoque', 'Estoque', 'boxes'], can('sales.view') && ['/loja/vendas', 'Vendas', 'receipt'], can('sales.create') && ['/loja/orcamentos', 'Orçamentos', 'clipboard'], ['/loja/servicos', 'Serviços e agenda', 'calendar'], can('sales.create') && ['/loja/comandas', 'Comandas e mesas', 'clipboard'], (['owner', 'manager', 'finance'].includes(me.user.role) || can('finance.view')) && ['/loja/mensalidades', 'Mensalidades', 'wallet'], ['/loja/catalogo', 'Catálogo online', 'tag'], ['/loja/clientes', 'Clientes', 'users'], ['/loja/metas', 'Metas e comissões', 'target'],
     hasModule('suppliers') && ['/loja/fornecedores', 'Fornecedores', 'truck'], hasModule('purchases') && ['/loja/compras', 'Compras', 'bag'],
@@ -304,6 +304,7 @@ function menuFor(me) {
     can('staff.manage') && ['/loja/funcionarios', 'Funcionários', 'user'], can('hr.manage') && ['/loja/dp', 'Departamento pessoal', 'idcard'], ['/loja/ponto', 'Meu ponto', 'clock'], ['owner', 'manager', 'finance'].includes(me.user.role) && ['/loja/fiscal', 'Nota fiscal', 'file'], ['owner', 'manager', 'finance'].includes(me.user.role) && ['/loja/credito', 'Crédito para o negócio', 'coin'], (['owner', 'manager', 'finance'].includes(me.user.role) || can('finance.view')) && ['/loja/contabilidade', 'Contabilidade', 'calc'], ['/loja/aplicativos', 'Loja de aplicativos', 'apps'], ['/loja/configuracoes', 'Configurações', 'gear'],
     me.user.role === 'owner' && ['/loja/assinatura', 'Assinatura e faturas', 'card'], ['/loja/treinamentos', 'Treinamentos', 'book'], ['/loja/novidades', 'Novidades do sistema', 'sparkle'], ['/loja/sugestoes', 'Sugestões de melhoria', 'bulb'], ['/loja/suporte', 'Suporte', 'help'],
   ].filter(Boolean);
+  return typeof bizMenu === 'function' ? bizMenu(storeItems) : storeItems;
 }
 function layout(title, body) {
   const me = App.state.me;

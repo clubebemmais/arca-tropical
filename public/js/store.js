@@ -74,6 +74,7 @@ route('/loja', async () => {
   </div>`);
 
   // contadores e mini graficos
+  if (typeof bizDashboard === 'function') bizDashboard(page).catch(() => {});
   $$('.dash-big .v').forEach((el) => countUp(el, Number(el.dataset.v), el.dataset.t === 'money' ? fmt.money : (x) => Math.round(x).toLocaleString('pt-BR')));
   ['#7fe0b8', '#13a36e', '#5fb4e8', '#ffd166'].forEach((col, i) => spark($('#sp' + i), big[i][5].map(Number), col));
 

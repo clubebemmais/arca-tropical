@@ -181,6 +181,61 @@ function storeRoutes(router, { cid }) {
     res.json({ service_order_id: o.id, label: `ordem de serviço nº ${o.number}`, customer_id: o.customer_id, items });
   });
 
+  // ================= TIPO DE COMERCIO =================
+  router.put('/business-type', async (req, res) => {
+    if (!['owner', 'manager'].includes(req.user.role)) throw new HttpError(403, 'Apenas o proprietário ou o gerente');
+    const { KEYS, TYPES } = require('../lib/businessTypes');
+    const d = parse(z.object({ type: z.enum(KEYS).optional(), show_all: z.boolean().optional() }), req.body);
+    if (d.type) {
+      await db.query('UPDATE companies SET business_type=$2 WHERE id=$1', [cid(req), d.type]);
+      // liga as funcoes tipicas do negocio (o resto continua disponivel em "mostrar tudo")
+      const f = TYPES[d.type].features;
+      if (f.length) await storeSettings.patch(cid(req), { ...(f.includes('tables') ? { tables: { enabled: true } } : {}), ...(f.includes('services') ? { services: { enabled: true } } : {}) });
+    }
+    if (d.show_all !== undefined) await db.query('UPDATE companies SET business_show_all=$2 WHERE id=$1', [cid(req), d.show_all]);
+    await audit({ req, action: 'store.business_type', entity: 'companies', entityId: cid(req), data: d });
+    res.json({ ok: true });
+  });
+  router.get('/business-panel', async (req, res) => {
+    const co = (await db.query('SELECT business_type FROM companies WHERE id=$1', [cid(req)])).rows[0];
+    const { TYPES } = require('../lib/businessTypes');
+    const t = TYPES[co.business_type]; if (!t) return res.json({ type: null });
+    const id = cid(req), day = localDay(), q = async (sql, p = []) => (await db.query(sql, [id, ...p])).rows[0];
+    const out = { type: co.business_type, focus: t.focus };
+    if (['service', 'agenda', 'gym'].includes(t.focus)) {
+      Object.assign(out, await q(`SELECT count(*) FILTER (WHERE kind='os' AND status IN ('open','in_progress','waiting'))::int AS os_open, count(*) FILTER (WHERE kind='os' AND status='done')::int AS os_ready,
+          count(*) FILTER (WHERE kind='os' AND status='waiting')::int AS os_waiting,
+          count(*) FILTER (WHERE kind='agenda' AND status IN ('scheduled','open','in_progress') AND scheduled_at >= $2::date AND scheduled_at < $2::date + 1)::int AS agenda_today,
+          min(scheduled_at) FILTER (WHERE kind='agenda' AND status='scheduled' AND scheduled_at >= now()) AS next_at
+        FROM service_orders WHERE company_id=$1`, [day]));
+      const nx = out.next_at ? (await q("SELECT customer_name, title FROM service_orders WHERE company_id=$1 AND kind='agenda' AND status='scheduled' AND scheduled_at=$2 LIMIT 1", [out.next_at])) : null;
+      out.next = nx ? { ...nx, at: out.next_at } : null;
+      out.services_month = Number((await q("SELECT COALESCE(sum(total),0) AS v FROM sales WHERE company_id=$1 AND status='completed' AND service_order_id IS NOT NULL AND created_at >= date_trunc('month', now())")).v);
+    }
+    if (t.focus === 'gym' || t.features.includes('plans')) {
+      Object.assign(out, await q(`SELECT (SELECT count(*) FROM customer_plans WHERE company_id=$1 AND active)::int AS members,
+          count(*) FILTER (WHERE status='open' AND due_on < $2)::int AS late_n, COALESCE(sum(amount) FILTER (WHERE status='open' AND due_on < $2),0) AS late_v,
+          count(*) FILTER (WHERE status='open' AND due_on >= $2 AND due_on <= $2::date + 7)::int AS due_week,
+          COALESCE(sum(amount) FILTER (WHERE status='paid' AND paid_at >= date_trunc('month', now())),0) AS paid_month
+        FROM customer_plan_charges WHERE company_id=$1`, [day]));
+    }
+    if (t.focus === 'food') {
+      Object.assign(out, await q(`SELECT (SELECT count(*) FROM dining_tables WHERE company_id=$1 AND active)::int AS tables,
+          count(*) FILTER (WHERE table_id IS NOT NULL)::int AS tables_busy, count(*)::int AS tabs_open,
+          COALESCE((SELECT sum(quantity*unit_price) FROM tab_items i JOIN tabs tb ON tb.id=i.tab_id WHERE tb.company_id=$1 AND tb.status='open' AND i.status='ordered'),0) AS tabs_total,
+          min(opened_at) AS oldest FROM tabs WHERE company_id=$1 AND status='open'`));
+      out.top_today = (await db.query(`SELECT COALESCE(p.name, i.description) AS name, sum(i.quantity) AS q FROM sale_items i JOIN sales s ON s.id=i.sale_id LEFT JOIN products p ON p.id=i.product_id
+        WHERE s.company_id=$1 AND s.status='completed' AND s.created_at >= $2::date GROUP BY 1 ORDER BY 2 DESC LIMIT 3`, [id, day])).rows;
+    }
+    if (['grocery', 'retail'].includes(t.focus)) {
+      Object.assign(out, await q(`SELECT (SELECT count(*) FROM quotes WHERE company_id=$1 AND status='open')::int AS quotes_open,
+          (SELECT COALESCE(sum(total),0) FROM quotes WHERE company_id=$1 AND status='open') AS quotes_v,
+          (SELECT count(*) FROM catalog_orders WHERE company_id=$1 AND status IN ('new','confirmed'))::int AS catalog_new,
+          (SELECT count(*) FROM customers WHERE company_id=$1 AND active AND birthdate IS NOT NULL AND to_char(birthdate,'MM')=to_char(now(),'MM'))::int AS birthdays`).catch(() => ({})));
+    }
+    res.json(out);
+  });
+
   // Sugestao de artigos da Central de ajuda enquanto o cliente escreve o chamado
   router.get('/support/help-suggest', async (req, res) => res.json(require('../lib/helpSearch').suggest(String(req.query.q || '').slice(0, 400), 3)));
 

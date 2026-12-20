@@ -1428,3 +1428,11 @@ table.mini { width: 100%; border-collapse: collapse; font-size: 14px; } table.mi
 .at-item small, .at-item em { display: block; font-size: 12px; color: #66758a; font-style: normal; }
 .at-conv { background: #fff; border: 1px solid var(--line); border-radius: 12px; padding: 12px; display: flex; flex-direction: column; gap: 10px; } .at-msgs { flex: 1; max-height: 55vh; overflow-y: auto; }
 .dm-box, .site .cs-grid { margin-top: 24px; } .ft-grid, .ft-points { margin-top: 24px; } .site .ft-grid + h2, .site section > h2 { margin-top: 10px; }
+
+/* ---------- Tipo de comercio ---------- */
+.biz-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); gap: 10px; }
+.biz-opt { display: flex; flex-direction: column; gap: 4px; text-align: left; border: 2px solid var(--line); background: #fff; border-radius: 14px; padding: 12px; cursor: pointer; font: inherit; }
+.biz-opt span { font-size: 26px; } .biz-opt small { color: #66758a; font-size: 12.5px; } .biz-opt:hover, .biz-opt.on { border-color: #13a36e; background: #f0faf5; }
+.biz-panel { border-left: 4px solid #13a36e; } .biz-ks { display: grid; grid-template-columns: repeat(auto-fill, minmax(160px, 1fr)); gap: 8px; margin-top: 10px; }
+.biz-k { display: block; text-decoration: none; color: inherit; background: #f6f9fc; border-radius: 12px; padding: 10px 12px; border: 1px solid var(--line); } .biz-k small { display: block; color: #66758a; font-size: 12px; } .biz-k b { font-size: 18px; }
+.biz-k.red { background: #fff4f4; border-color: #f3c4c4; } .biz-k.red b { color: #b42318; } .biz-k.green b { color: #0b7a50; } .biz-k.amber { background: #fff9ec; border-color: #f0dca6; }
