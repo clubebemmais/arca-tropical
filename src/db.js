@@ -16,7 +16,12 @@ function getPool() {
       max: Number(process.env.DB_POOL_MAX || 20),
       options: `-c timezone=${process.env.APP_TIMEZONE || 'America/Sao_Paulo'}`,
       ssl: process.env.DATABASE_SSL === 'true' ? { rejectUnauthorized: false } : undefined,
+      keepAlive: true,
+      connectionTimeoutMillis: 10000,
+      idleTimeoutMillis: 30000,
     });
+    // Conexao ociosa perdida (banco reiniciado, rede): registra e segue. Sem isto o processo inteiro caia.
+    pool.on('error', (e) => console.error('[banco] conexão ociosa encerrada:', e.message));
   }
   return pool;
 }

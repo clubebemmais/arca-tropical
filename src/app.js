@@ -57,6 +57,7 @@ function createApp() {
 
   require('./routes/site')(app); // paginas indexaveis, sitemap, robots e metatags da pagina inicial
   const pub = path.join(__dirname, '..', 'public');
+  app.use(require('./lib/bundle').middleware);
   app.use(require('./lib/compress').staticCompressed(pub));
   app.use(express.static(pub, { maxAge: process.env.NODE_ENV === 'production' ? '1h' : 0, index: false,
     setHeaders: (res, file) => { if (/[/\\](video|img)[/\\]/.test(file)) res.setHeader('Cache-Control', 'public, max-age=604800'); } }));

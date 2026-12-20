@@ -10,7 +10,8 @@ const toHtml = (v) => (v instanceof Raw ? v.s : Array.isArray(v) ? v.map(toHtml)
 function html(strings, ...vals) { return raw(strings.reduce((a, s, i) => a + s + (i < vals.length ? toHtml(vals[i]) : ''), '')); }
 const $ = (sel, root = document) => root.querySelector(sel);
 const $$ = (sel, root = document) => [...root.querySelectorAll(sel)];
-function mount(el, content) { el.innerHTML = toHtml(content); return el; }
+// Tela trocada enquanto a anterior ainda carregava: o elemento antigo nao existe mais e e ignorado
+function mount(el, content) { if (!el) return el; el.innerHTML = toHtml(content); return el; }
 
 // ---------- Formatadores ----------
 const fmt = {
@@ -237,6 +238,7 @@ function homeFor(me) {
   return { admin: '/master', reseller: '/revenda', accountant: '/contador' }[me.user.role] || '/loja';
 }
 async function renderRoute() {
+  const seq = App.renderSeq = (App.renderSeq || 0) + 1;
   App.charts.forEach((c) => c.destroy()); App.charts = [];
   $$('.modal-bg:not(.keep)').forEach((m) => m.remove());
   document.onkeydown = null;
@@ -251,8 +253,10 @@ async function renderRoute() {
     if ((me.user.mfa_setup_required ?? (me.user.role === 'admin' && !me.user.totp_enabled)) && !['/trocar-senha', '/ativar-2fa'].includes(path)) return go('/ativar-2fa');
     if (r.roles && !r.roles.includes(me.user.role)) return go(homeFor(me));
     if (r.can && !r.can(me)) return go(homeFor(me));
+    await loadChartLib();
   }
-  try { await r.render(query); } catch (e) { if (!(e instanceof ApiError && e.status === 401)) { console.error(e); fail(e); } }
+  // se a pessoa ja foi para outra tela, erros da tela anterior (que terminou de carregar depois) sao ignorados
+  try { await r.render(query); } catch (e) { if (seq !== App.renderSeq) return; if (!(e instanceof ApiError && e.status === 401)) { console.error(e); fail(e); } }
 }
 
 // ---------- Layout autenticado ----------
@@ -353,6 +357,7 @@ async function showAnnouncements() {
   } catch { /* sem comunicados */ }
 }
 function tabs(container, list, onPick, start = 0) {
+  if (!container) return;
   mount(container, html`<div class="tabs">${list.map((t, i) => html`<button data-t="${i}" class="${i === start ? 'on' : ''}">${t}</button>`)}</div><div class="tabbody"></div>`);
   const body = $('.tabbody', container);
   $$('.tabs button', container).forEach((b) => b.onclick = () => { $$('.tabs button', container).forEach((x) => x.classList.remove('on')); b.classList.add('on'); onPick(Number(b.dataset.t), body); });
@@ -381,6 +386,13 @@ function productUnitPrice(p, qty = 1) {
 
 // ---------- Leitor de codigo de barras pela camera ----------
 let zxingLoading = null;
+let chartLoading = null;
+/** Biblioteca de graficos: carregada so nas telas do sistema (a pagina inicial fica mais leve). */
+function loadChartLib() {
+  if (window.Chart) return Promise.resolve();
+  if (!chartLoading) chartLoading = new Promise((ok) => { const sc = document.createElement('script'); sc.src = '/vendor/chart.umd.min.js'; sc.onload = ok; sc.onerror = () => { chartLoading = null; ok(); }; document.head.appendChild(sc); });
+  return chartLoading;
+}
 function loadZxing() {
   if (window.ZXing) return Promise.resolve();
   if (!zxingLoading) zxingLoading = new Promise((ok, ko) => { const sc = document.createElement('script'); sc.src = '/vendor/zxing.min.js'; sc.onload = ok; sc.onerror = () => { zxingLoading = null; ko(new Error('Não foi possível carregar o leitor')); }; document.head.appendChild(sc); });

@@ -156,7 +156,7 @@ async function renderIndex() {
   const desc = `Sistema de gestão para lojas físicas: PDV que funciona offline, estoque, financeiro, clientes, orçamentos e Pix com QR Code. Teste grátis${min ? `, planos a partir de ${min}/mês` : ''}.`;
   const tags = headTags({ title, desc, url: appUrl() + '/', ld: [softwareLd(ps), { '@context': 'https://schema.org', '@type': 'Organization', name: BRAND, url: appUrl() + '/', logo: appUrl() + '/img/icon-512.png' }] });
   // cada inicializacao do servidor (= cada publicacao) gera novos enderecos para JS/CSS: o navegador nunca usa versao antiga
-  return readIndex().replace(/<title>[^<]*<\/title>\s*<meta name="description"[^>]*>/, tags).replace(/(src|href)="(\/(?:js|css|vendor)\/[^"?]+)"/g, `$1="$2?v=${BUILD}"`);
+  return require('../lib/bundle').rewriteIndex(readIndex()).replace(/<title>[^<]*<\/title>\s*<meta name="description"[^>]*>/, tags).replace(/(src|href)="(\/(?:js|css|vendor)\/[^"?]+)"/g, `$1="$2?v=${BUILD}"`);
 }
 
 function page({ title, desc, url, ld, body }) {

@@ -1,10 +1,9 @@
 // Service worker: app shell em cache para abrir sem internet (o PDV usa fila local de vendas).
 // Da API, so algumas leituras ficam guardadas para consulta sem internet (veja API_OFFLINE).
-const VERSION = 'arca-v30';
+const VERSION = 'arca-v31';
 const SHELL = [
   '/', '/index.html', '/css/app.css', '/manifest.webmanifest', '/img/logo.svg', '/img/icon-192.png',
-  '/vendor/chart.umd.min.js', '/vendor/qrcode.js',
-  '/js/core.js', '/js/public.js', '/js/master.js', '/js/admin2.js', '/js/store.js', '/js/growth.js', '/js/reports.js', '/js/credit.js', '/js/products.js', '/js/products-edit.js', '/js/pages.js', '/js/hr.js', '/js/accounting.js', '/js/bills.js', '/js/nfe.js', '/js/community.js', '/js/alerts.js', '/js/admin3.js', '/js/store-pro.js', '/js/chat.js', '/js/app-pro.js', '/js/store-ops.js', '/js/admin-ops.js', '/js/reseller-ops.js', '/js/site-extra.js', '/js/pdv.js', '/js/reseller.js', '/js/reseller-pro.js', '/js/main.js', '/js/site.js',
+  '/vendor/chart.umd.min.js', '/vendor/qrcode.js', '/js/app.bundle.js',
 ];
 
 self.addEventListener('install', (e) => {
@@ -36,10 +35,11 @@ self.addEventListener('fetch', (e) => {
   // Rede primeiro (atualizacoes controladas), cache como reserva
   e.respondWith(
     fetch(e.request).then((res) => {
-      const copy = res.clone();
-      if (res.ok) caches.open(VERSION).then((c) => c.put(e.request, copy));
+      // servidor reiniciando ou fora do ar (502/503/504): usa a copia guardada em vez de uma pagina de erro
+      if (res.status >= 500) throw new Error('servidor indisponível');
+      if (res.ok) { const copy = res.clone(); caches.open(VERSION).then((c) => c.put(e.request, copy)); }
       return res;
-    }).catch(() => caches.match(e.request, { ignoreSearch: true }).then((r) => r || caches.match('/index.html')))
+    }).catch(() => caches.match(e.request, { ignoreSearch: true }).then((r) => r || (e.request.mode === 'navigate' ? caches.match('/') : undefined)).then((r) => r || caches.match('/index.html')).then((r) => r || Response.error()))
   );
 });
 self.addEventListener('message', (e) => {
