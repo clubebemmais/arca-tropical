@@ -114,7 +114,7 @@ router.post('/proposals', async (req, res) => {
   });
 });
 
-router.get('/withdrawals', async (req, res) => res.json((await db.query('SELECT * FROM withdrawals WHERE reseller_id=$1 ORDER BY id DESC', [rid(req)])).rows));
+router.get('/withdrawals', async (req, res) => res.json((await db.query('SELECT w.id, w.reseller_id, w.amount, w.status, w.requested_at, w.decided_at, w.decided_by, w.notes, w.invoice_name, w.invoice_number, w.invoice_at FROM withdrawals w WHERE w.reseller_id=$1 ORDER BY w.id DESC', [rid(req)])).rows));
 // Solicita saque de todo o saldo disponivel (comissoes liberadas). Aprovacao pelo administrador.
 router.post('/withdrawals', async (req, res) => {
   const out = await db.tx(async (c) => {
@@ -145,4 +145,5 @@ router.get('/materials', (_req, res) => {
 });
 
 require('./reseller-pro')(router, { rid });
+require('./reseller-ops').resellerRoutes(router, { rid });
 module.exports = router;

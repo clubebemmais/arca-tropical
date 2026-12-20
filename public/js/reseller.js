@@ -14,6 +14,7 @@ route('/revenda', async () => {
   dataTable($('#w'), { rows: d.withdrawals, search: false, empty: 'Nenhum saque solicitado.', columns: [{ key: 'requested_at', label: 'Data', fmt: fmt.date }, { key: 'amount', label: 'Valor', num: true, fmt: fmt.money }, { key: 'status', label: 'Status', fmt: badge }] });
   rankingTable($('#rk'), d.ranking);
   if (typeof rpDashExtras === 'function') guard(() => rpDashExtras(page));
+  if (typeof rpoNotices === 'function') guard(() => rpoNotices(page));
 }, R);
 function rankingTable(el, rows) {
   dataTable(el, { rows, search: false, columns: [{ key: 'position', label: '#', fmt: (v) => (v <= 3 ? ['🥇', '🥈', '🥉'][v - 1] : v) }, { key: 'name', label: 'Revendedor', fmt: (v, r) => (r.me ? html`<b>${v} (você)</b>` : v) }, { key: 'clients', label: 'Clientes', num: true }, { key: 'month_revenue', label: 'Faturamento no mês', num: true, fmt: fmt.money }] });
@@ -92,7 +93,8 @@ route('/revenda/saques', async () => {
   const [d, rows] = await Promise.all([GET('/reseller/dashboard'), GET('/reseller/withdrawals')]);
   mount(page, html`${kpis([{ k: 'Disponível para saque', v: fmt.money(d.commissions.available), cls: 'green' }, { k: 'Aguardando liberação', v: fmt.money(d.commissions.pending), cls: 'amber' }])}
     <div class="card"><div class="row space"><p class="muted" style="margin:0">O saque solicita todo o saldo disponível e é pago após aprovação do administrador.</p><button class="btn green" id="req">Solicitar saque</button></div></div><div class="card" id="t"></div>`);
-  dataTable($('#t'), { rows, search: false, columns: [{ key: 'requested_at', label: 'Solicitado', fmt: fmt.dt }, { key: 'amount', label: 'Valor', num: true, fmt: fmt.money }, { key: 'status', label: 'Status', fmt: badge }, { key: 'decided_at', label: 'Decisão', fmt: fmt.dt }, { key: 'notes', label: 'Observação' }] });
+  dataTable($('#t'), { rows, search: false, columns: [{ key: 'requested_at', label: 'Solicitado', fmt: fmt.dt }, { key: 'amount', label: 'Valor', num: true, fmt: fmt.money }, { key: 'status', label: 'Status', fmt: badge }, { key: 'decided_at', label: 'Decisão', fmt: fmt.dt }, { key: 'notes', label: 'Observação' }, { key: 'invoice_name', label: 'Nota fiscal', fmt: (v, w) => (v ? html`<span class="badge green">anexada${w.invoice_number ? ' · ' + w.invoice_number : ''}</span>` : w.status === 'rejected' ? '—' : html`<button class="btn ghost sm" data-wnf="${w.id}">📎 Anexar NF</button>`) }] });
+  if (typeof rpoWithdrawExtras === 'function') rpoWithdrawExtras(page);
   $('#req').onclick = () => guard(async () => { if (await confirmBox(`Solicitar saque de ${fmt.money(d.commissions.available)}?`, { danger: false })) { await POST('/reseller/withdrawals'); toast('Saque solicitado', 'ok'); renderRoute(); } });
 }, RA);
 

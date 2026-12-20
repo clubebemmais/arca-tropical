@@ -161,6 +161,7 @@ router.put('/companies/:id', async (req, res) => {
   if ('reseller_id' in d) {
     await db.query('DELETE FROM reseller_clients WHERE company_id = $1', [req.params.id]);
     if (d.reseller_id) await db.query('INSERT INTO reseller_clients (reseller_id, company_id) VALUES ($1,$2)', [d.reseller_id, req.params.id]);
+    if (d.reseller_id) await require('./reseller-ops').notify(null, d.reseller_id, '🎉 Novo cliente vinculado à sua carteira', 'A equipe ARCA vinculou um cliente a você. Veja em Clientes.');
     await db.query("UPDATE subscriptions SET reseller_id = $2 WHERE company_id = $1 AND status NOT IN ('cancelled','ended')", [req.params.id, d.reseller_id || null]);
   }
   await audit({ req, companyId: rows[0].id, action: 'company.updated', entity: 'companies', entityId: rows[0].id, data: d });
@@ -566,7 +567,7 @@ router.get('/commissions', async (req, res) => {
   res.json(rows);
 });
 router.get('/withdrawals', async (_req, res) => {
-  res.json((await db.query(`SELECT w.*, r.full_name AS reseller, r.pix_key, r.bank_info FROM withdrawals w JOIN resellers r ON r.id=w.reseller_id ORDER BY w.id DESC`)).rows);
+  res.json((await db.query(`SELECT w.id, w.reseller_id, w.amount, w.status, w.requested_at, w.decided_at, w.decided_by, w.notes, w.invoice_name, w.invoice_number, w.invoice_at, r.full_name AS reseller, r.pix_key, r.bank_info FROM withdrawals w JOIN resellers r ON r.id=w.reseller_id ORDER BY w.id DESC`)).rows);
 });
 router.post('/withdrawals/:id/decide', async (req, res) => {
   const { decision, notes } = parse(z.object({ decision: z.enum(['approve', 'reject', 'paid']), notes: opt }), req.body);
@@ -580,6 +581,7 @@ router.post('/withdrawals/:id/decide', async (req, res) => {
     if (decision === 'reject') await c.query("UPDATE commissions SET withdrawal_id=NULL WHERE withdrawal_id=$1 AND status='available'", [w.id]);
     if (decision === 'paid') await c.query("UPDATE commissions SET status='paid' WHERE withdrawal_id=$1 AND status='available'", [w.id]);
     await audit({ client: c, req, action: 'withdrawal.' + st, entity: 'withdrawals', entityId: w.id, data: { amount: w.amount } });
+    await require('./reseller-ops').notify(c, w.reseller_id, { approved: '✅ Saque aprovado', rejected: '❌ Saque recusado', paid: '💸 Saque pago' }[st] + ` · R$ ${Number(w.amount).toFixed(2).replace('.', ',')}`, st === 'paid' ? 'O valor foi enviado para a sua chave Pix ou conta cadastrada.' : notes || null);
   });
   res.json({ ok: true });
 });
@@ -720,6 +722,7 @@ router.post('/backups/:id/restore-company', async (req, res) => {
 require('./master-growth')(router);
 require('./master-pro')(router);
 require('./master-ops')(router);
+require('./reseller-ops').adminRoutes(router);
 require('./team-chat')(router, (req) => ({ scope: 'admin', companyId: null, canManage: (req.user.admin_profile || 'full') === 'full' }));
 require('./credit').masterRoutes(router);
 require('./store-community').masterRoutes(router);

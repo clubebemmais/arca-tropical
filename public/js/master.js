@@ -456,9 +456,10 @@ route('/master/saques', async () => {
   const page = layout('Saques de revendedores');
   const rows = await GET('/master/withdrawals');
   const box = document.createElement('div'); box.className = 'card'; page.appendChild(box);
+  box.addEventListener('click', (e) => { const b = e.target.closest('[data-wnf]'); if (b) { e.stopPropagation(); guard(() => download(`/master/withdrawals/${b.dataset.wnf}/invoice`)); } });
   const decide = (w, decision, msg) => guard(async () => { if (await confirmBox(msg, { danger: decision === 'reject' })) { await POST(`/master/withdrawals/${w.id}/decide`, { decision }); toast('Saque atualizado', 'ok'); renderRoute(); } });
   dataTable(box, {
-    rows, columns: [{ key: 'requested_at', label: 'Solicitado', fmt: fmt.dt }, { key: 'reseller', label: 'Revendedor' }, { key: 'amount', label: 'Valor', num: true, fmt: fmt.money }, { key: 'pix_key', label: 'Pix' }, { key: 'bank_info', label: 'Banco' }, { key: 'status', label: 'Status', fmt: badge }, { key: 'decided_at', label: 'Decisão', fmt: fmt.dt }],
+    rows, columns: [{ key: 'requested_at', label: 'Solicitado', fmt: fmt.dt }, { key: 'reseller', label: 'Revendedor' }, { key: 'amount', label: 'Valor', num: true, fmt: fmt.money }, { key: 'pix_key', label: 'Pix' }, { key: 'bank_info', label: 'Banco' }, { key: 'status', label: 'Status', fmt: badge }, { key: 'decided_at', label: 'Decisão', fmt: fmt.dt }, { key: 'invoice_name', label: 'Nota fiscal', fmt: (v, w) => (v ? html`<button class="linkbtn" data-wnf="${w.id}">🧾 ${w.invoice_number ? 'NF ' + w.invoice_number : 'baixar'}</button>` : html`<span class="small muted">—</span>`) }],
     actions: (w) => [
       { label: 'Aprovar', cls: 'green', show: w.status === 'requested', onClick: () => decide(w, 'approve', `Aprovar saque de ${fmt.money(w.amount)} para ${w.reseller}?`) },
       { label: 'Marcar como pago', cls: 'green', show: w.status === 'approved', onClick: () => decide(w, 'paid', `Confirmar que ${fmt.money(w.amount)} foi transferido para ${w.reseller}?`) },

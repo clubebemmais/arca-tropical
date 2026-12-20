@@ -228,7 +228,10 @@ async function createCompany({ req, data, actorUserId }) {
     await c.query('INSERT INTO branches (company_id, name, address) VALUES ($1,$2,$3)',
       [comp.id, 'Loja principal', [co.street, co.number, co.district, co.city].filter(Boolean).join(', ') || null]);
 
-    if (data.reseller_id) await c.query('INSERT INTO reseller_clients (reseller_id, company_id) VALUES ($1,$2)', [data.reseller_id, comp.id]);
+    if (data.reseller_id) {
+      await c.query('INSERT INTO reseller_clients (reseller_id, company_id) VALUES ($1,$2)', [data.reseller_id, comp.id]);
+      await require('../routes/reseller-ops').notify(c, data.reseller_id, `🎉 Novo cliente: ${data.company.trade_name}`, `Cadastro feito com o seu código${plan?.name ? ' no plano ' + plan.name : ''}. Acompanhe em Clientes.`);
+    }
 
     // Proprietario
     const tempPassword = data.owner.password || sec.temporaryPassword();
@@ -367,6 +370,11 @@ async function confirmPayment({ req, paymentId, gatewayRef, method }) {
     }
     await audit({ client: c, req, companyId: sub.company_id, action: 'subscription.payment_confirmed', entity: 'subscription_payments', entityId: pay.id,
       data: { amount: pay.amount, kind: pay.kind, renews, new_period_end: newEnd, loan_installments_paid: loanPaid, commissions: created.map((x) => x.amount) } });
+    if (created.length) {
+      const tn = (await c.query('SELECT trade_name FROM companies WHERE id=$1', [sub.company_id])).rows[0]?.trade_name || '';
+      const KN = { first_sale: 'primeira venda', recurring: 'recorrente', referral: 'indicação de parceiro', bonus: 'bônus' };
+      for (const cm of created) await require('../routes/reseller-ops').notify(c, cm.reseller_id, `💰 ${tn} pagou · comissão R$ ${Number(cm.amount).toFixed(2).replace('.', ',')}`, `Comissão de ${KN[cm.kind] || cm.kind}, liberada para saque em ${String(cm.release_at instanceof Date ? cm.release_at.toISOString() : cm.release_at).slice(0, 10).split('-').reverse().join('/')}.`);
+    }
     return { payment: { ...pay, status: 'confirmed' }, period_end: newEnd, renews, loan_installments_paid: loanPaid, commissions: created };
   });
 }

@@ -22,7 +22,7 @@ const RULES = [
   ['*', /^\/announcements(\/|$)/, ['support', 'sales']],
   ['*', /^\/(payments|subscriptions|commissions|withdrawals|dunning|reconciliation|commission-rules)(\/|$)/, ['finance']],
   ['*', /^\/credit(\/|$)/, ['finance']],
-  ['*', /^\/(leads|funnel)(\/|$)/, ['sales']],
+  ['*', /^\/(leads|funnel|reseller-campaigns)(\/|$)/, ['sales']],
   ['GET', /^\/resellers(\/|$)/, ['sales', 'finance']],
   ['*', /^\/resellers(\/|$)/, ['sales']],
   ['GET', /^\/(plans|coupons)(\/|$)/, ['sales', 'finance']],
@@ -44,7 +44,7 @@ function allowed(profile, method, path) {
 const MENU = {
   support: ['/master', '/master/equipe', '/master/tarefas', '/master/uso', '/master/busca', '/master/empresas', '/master/empresa', '/master/saude-clientes', '/master/usuarios', '/master/suporte', '/master/sugestoes', '/master/novidades', '/master/comunicados', '/master/site'],
   finance: ['/master', '/master/equipe', '/master/tarefas', '/master/previsao', '/master/nfse', '/master/busca', '/master/empresas', '/master/empresa', '/master/saude-clientes', '/master/assinaturas', '/master/pagamentos', '/master/conciliacao', '/master/comissoes', '/master/saques', '/master/cobranca', '/master/credito', '/master/metricas'],
-  sales: ['/master', '/master/equipe', '/master/tarefas', '/master/uso', '/master/busca', '/master/empresas', '/master/empresa', '/master/saude-clientes', '/master/revendedores', '/master/planos', '/master/leads', '/master/metricas', '/master/comunicados', '/master/site'],
+  sales: ['/master', '/master/equipe', '/master/tarefas', '/master/uso', '/master/campanhas', '/master/busca', '/master/empresas', '/master/empresa', '/master/saude-clientes', '/master/revendedores', '/master/planos', '/master/leads', '/master/metricas', '/master/comunicados', '/master/site'],
 };
 
 module.exports = { PROFILES, allowed, MENU };
