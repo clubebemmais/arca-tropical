@@ -135,10 +135,11 @@ function receiptHtml(s) {
   const cfg = (typeof Store !== 'undefined' && Store.cfg()) || {};
   const ci = s.company_info || {};
   return html`<div class="receipt"><div style="text-align:center"><b class="rc-name">${s.company}</b>${ci.legal_name && ci.legal_name !== s.company ? html`<br>${ci.legal_name}` : ''}${ci.cnpj ? html`<br>CNPJ ${ci.cnpj}` : ''}${ci.address ? html`<br>${ci.address}` : ''}${ci.phone ? html`<br>Tel. ${ci.phone}` : ''}<br>${s.branch}<br>Comprovante de venda nº ${s.id}<br>${fmt.dt(s.created_at)}</div><hr>
-    ${s.items.map((i) => html`<div>${i.name}</div><div class="row space"><span>${fmt.num(i.quantity)} x ${fmt.money(i.unit_price)}${i.discount ? ` (-${fmt.money(i.discount)})` : ''}</span><span>${fmt.money(i.total)}</span></div>`)}<hr>
+    ${s.items.map((i) => html`<div>${i.name}</div><div class="row space"><span>${fmt.num(i.quantity)} x ${fmt.money(i.unit_price)}${i.discount ? ` (-${fmt.money(i.discount)})` : ''}</span><span>${fmt.money(i.total)}</span></div>${Number(i.returned_qty) > 0 ? html`<div class="small">↩ devolvido: ${fmt.num(i.returned_qty)}</div>` : ''}`)}<hr>
     <div class="row space"><span>Subtotal</span><span>${fmt.money(s.subtotal)}</span></div>${s.discount ? html`<div class="row space"><span>Descontos</span><span>-${fmt.money(s.discount)}</span></div>` : ''}
     <div class="row space"><b>TOTAL</b><b>${fmt.money(s.total)}</b></div>${s.payments.map((p) => html`<div class="row space"><span>${PAY_NAMES[p.method]}${p.installments > 1 ? ` ${p.installments}x` : ''}</span><span>${fmt.money(p.amount)}</span></div>`)}
-    ${s.change ? html`<div class="row space"><span>Troco</span><span>${fmt.money(s.change)}</span></div>` : ''}<hr>
+    ${s.change ? html`<div class="row space"><span>Troco</span><span>${fmt.money(s.change)}</span></div>` : ''}
+    ${Number(s.returned_total) > 0 ? html`<div class="row space"><span>Devolvido</span><span>-${fmt.money(s.returned_total)}</span></div>` : ''}<hr>
     ${s.customer ? html`<div>Cliente: ${s.customer}</div>` : ''}<div>Vendedor: ${s.seller || '—'}</div>${s.status !== 'completed' ? html`<div><b>${STATUS[s.status][0].toUpperCase()}</b></div>` : ''}
     ${s.cashback > 0 && cfg.receipt?.show_cashback !== false ? html`<hr><div style="text-align:center">🎁 Cashback ganho: <b>${fmt.money(s.cashback)}</b>${s.customer_balance != null ? html`<br>Saldo para a próxima compra: ${fmt.money(s.customer_balance)}` : ''}</div>` : ''}
     ${cfg.receipt?.footer ? html`<div style="text-align:center;margin-top:8px;white-space:pre-line">${cfg.receipt.footer}</div>` : ''}
@@ -148,7 +149,10 @@ async function showSale(id) {
   const [s] = await Promise.all([GET('/store/sales/' + id), Store.settings().catch(() => null)]);
   const m = modal({ title: `Venda #${s.id}`, size: 'sm', footer: true, body: receiptHtml(s) });
   const extra = saleActions(s, m.footer);
-  if (s.status === 'completed' && writable()) mount(extra, html`<button class="btn danger sm" id="cn">Cancelar</button> <button class="btn danger sm" id="dv">Devolução</button>`);
+  const partial = Number(s.returned_total) > 0;
+  const onlyFree = (s.payments || []).some((p) => ['store_credit', 'balance'].includes(p.method));
+  if (s.status === 'completed' && writable()) mount(extra, html`${partial ? '' : html`<button class="btn danger sm" id="cn">Cancelar</button> <button class="btn danger sm" id="dv">Devolver tudo</button> `}${onlyFree ? '' : html`<button class="btn sm" id="dvi">↩ Devolver itens</button>`}`);
+  const dvi = $('#dvi', m.footer); if (dvi) dvi.onclick = () => { m.close(); returnItemsForm(s); };
   const rev = (kind) => async () => {
     const fields = [{ name: 'reason', label: 'Motivo', required: true }];
     if (kind === 'return') fields.push(s.customer_id ? { name: 'refund', label: 'Como devolver o valor', type: 'select', empty: false, options: [['cash', 'Estornar (dinheiro / cartão / Pix)'], ['voucher', `Vale-troca: crédito no saldo de ${s.customer}`]] }
@@ -161,8 +165,27 @@ async function showSale(id) {
     } });
   };
   const cn = $('#cn', m.footer); if (cn) { cn.onclick = rev('cancel'); $('#dv', m.footer).onclick = rev('return'); }
+  if (s.returns?.length) m.body.insertAdjacentHTML('beforeend', toHtml(html`<div class="card" style="margin-top:8px"><b>Devoluções</b>${s.returns.map((r) => html`<div class="small" style="margin-top:4px">${fmt.dt(r.created_at)} · ${fmt.money(r.amount)} · ${{ cash: 'dinheiro', pix: 'Pix', voucher: 'vale-troca' }[r.refund] || r.refund}${r.user_name ? ' · ' + r.user_name : ''}<br><span class="muted">${r.items.map((i) => `${fmt.num(i.quantity)}× ${s.items.find((x) => Number(x.id) === Number(i.sale_item_id))?.name || i.description || 'item'}`).join(', ')} — ${r.reason}</span></div>`)}</div>`));
   if (typeof spNfce === 'function') spNfce(s, m.footer).catch(() => {});
   return s;
+}
+/** Devolucao de alguns itens da venda (troca de um produto, item com defeito). */
+function returnItemsForm(s) {
+  const left = s.items.map((i) => ({ ...i, left: Math.round((Number(i.quantity) - Number(i.returned_qty || 0)) * 1000) / 1000 })).filter((i) => i.left > 0);
+  const fields = [{ type: 'section', label: 'Quanto devolver de cada item (deixe 0 nos que ficam com o cliente)' },
+    ...left.map((i) => ({ name: 'q' + i.id, label: `${i.name} — vendido ${fmt.num(i.quantity)}${Number(i.returned_qty) ? `, já devolvido ${fmt.num(i.returned_qty)}` : ''}`, type: 'number', step: 'any', col: 12 })),
+    { name: 'reason', label: 'Motivo', required: true, placeholder: 'Produto com defeito, troca de tamanho…' },
+    { name: 'refund', label: 'Como devolver o valor', type: 'select', empty: false, options: [['cash', 'Dinheiro do caixa'], ['pix', 'Pix'], ...(s.customer_id ? [['voucher', `Vale-troca no saldo de ${s.customer}`]] : [])] }];
+  if (!can('sales.cancel')) fields.push({ type: 'section', label: 'Autorização do supervisor' }, { name: 'email', label: 'E-mail do supervisor', type: 'email', required: true, col: 6 }, { name: 'password', label: 'Senha', type: 'password', required: true, col: 6 });
+  return openForm({ title: `↩ Devolver itens da venda #${s.id}`, size: 'sm', fields, values: Object.fromEntries(left.map((i) => ['q' + i.id, 0])), submitLabel: 'Registrar devolução',
+    intro: html`<p class="small muted">O valor devolvido é proporcional ao que o cliente pagou (já com os descontos). O estoque volta na hora.</p>`,
+    onSubmit: async (v) => {
+      const items = left.map((i) => ({ sale_item_id: i.id, quantity: Number(String(v['q' + i.id] || 0).replace(',', '.')) })).filter((x) => x.quantity > 0);
+      if (!items.length) throw new Error('Informe a quantidade de pelo menos um item');
+      for (const x of items) { const i = left.find((y) => y.id === x.sale_item_id); if (x.quantity > i.left) throw new Error(`${i.name}: só restam ${fmt.num(i.left)} para devolver`); }
+      const r = await POST(`/store/sales/${s.id}/return-items`, { items, reason: v.reason, refund: v.refund, authorization: v.email ? { email: v.email, password: v.password } : undefined });
+      toast(r.refund === 'voucher' ? `${fmt.money(r.refunded)} de vale-troca no saldo do cliente` : `Devolução registrada: devolver ${fmt.money(r.refunded)} ao cliente`, 'ok'); renderRoute();
+    } });
 }
 // /loja/vendas: ver pages.js
 

@@ -183,7 +183,7 @@ test('site: páginas por segmento, revendedor, sitemap, robots e metatags', asyn
   assert.match(p.text, /application\/ld\+json/);
   assert.match(p.text, /"@type":"FAQPage"/);
   assert.match(p.text, /og:image/);
-  assert.equal((await raw('GET', '/para/nao-existe')).status, 200, 'cai no aplicativo');
+  assert.equal((await raw('GET', '/para/nao-existe')).status, 404, 'mostra o site, mas responde 404');
   const rv = await raw('GET', '/seja-revendedor');
   assert.match(rv.text, /data-reseller/);
   const sm = await raw('GET', '/sitemap.xml');

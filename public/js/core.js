@@ -47,6 +47,7 @@ async function api(method, path, body, opts = {}) {
   // Nunca fica "carregando" para sempre: sem resposta em 30 s (envio de arquivo: 2 min), avisa e libera a tela
   const ctl = typeof AbortController !== 'undefined' ? new AbortController() : null;
   const tm = ctl ? setTimeout(() => ctl.abort(), opts.raw ? 120000 : 30000) : 0;
+  const t0 = Date.now();
   try {
     res = await fetch('/api' + path, {
       method, credentials: 'same-origin', signal: ctl?.signal,
@@ -55,7 +56,8 @@ async function api(method, path, body, opts = {}) {
     });
   } catch (e) {
     const slow = e?.name === 'AbortError';
-    if (slow && typeof arcaDiag === 'function') arcaDiag('timeout', method + ' ' + path);
+    // celular dormindo / aba em segundo plano nao e lentidao do servidor
+    if (slow && typeof arcaDiag === 'function' && document.visibilityState === 'visible' && Date.now() - t0 < 60000) arcaDiag('timeout', method + ' ' + path);
     const err = new ApiError(0, { error: slow ? 'O servidor demorou para responder. Verifique a internet e tente de novo.' : 'Sem conexão com o servidor' }); err.network = true; throw err;
   } finally { clearTimeout(tm); }
   const data = (res.headers.get('content-type') || '').includes('json') ? await res.json() : null;

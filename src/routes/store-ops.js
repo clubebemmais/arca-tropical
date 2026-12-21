@@ -224,7 +224,7 @@ function storeRoutes(router, { cid }) {
         FROM service_orders WHERE company_id=$1`, [day]));
       const nx = out.next_at ? (await q("SELECT customer_name, title FROM service_orders WHERE company_id=$1 AND kind='agenda' AND status='scheduled' AND scheduled_at=$2 LIMIT 1", [out.next_at])) : null;
       out.next = nx ? { ...nx, at: out.next_at } : null;
-      out.services_month = Number((await q("SELECT COALESCE(sum(total),0) AS v FROM sales WHERE company_id=$1 AND status='completed' AND service_order_id IS NOT NULL AND created_at >= date_trunc('month', now())")).v);
+      out.services_month = Number((await q("SELECT COALESCE(sum(total - returned_total),0) AS v FROM sales WHERE company_id=$1 AND status='completed' AND service_order_id IS NOT NULL AND created_at >= date_trunc('month', now())")).v);
       out.returns_due = (await q("SELECT count(*)::int AS n FROM service_orders WHERE company_id=$1 AND return_on IS NOT NULL AND return_done_at IS NULL AND status<>'cancelled' AND return_on <= $2::date + 7", [day])).n;
       out.online_week = (await q("SELECT count(*)::int AS n FROM service_orders WHERE company_id=$1 AND source='online' AND created_at >= now() - interval '7 days'")).n;
     }
@@ -556,8 +556,8 @@ const hourNow = (now) => Number(new Intl.DateTimeFormat('en-US', { hour: 'numeri
 
 /** Resumo do dia: aviso no sino e no celular do dono e do gerente. */
 async function dailySummary(companyId, day) {
-  const s = (await db.query(`SELECT count(*)::int AS n, COALESCE(sum(total),0) AS total, COALESCE(sum(total - cost_total),0) AS profit FROM sales WHERE company_id=$1 AND status='completed' AND created_at >= $2::date AND created_at < $2::date + 1`, [companyId, day])).rows[0];
-  const prev = (await db.query(`SELECT COALESCE(sum(total),0) AS total FROM sales WHERE company_id=$1 AND status='completed' AND created_at >= $2::date - 7 AND created_at < $2::date - 6`, [companyId, day])).rows[0];
+  const s = (await db.query(`SELECT count(*)::int AS n, COALESCE(sum(total - returned_total),0) AS total, COALESCE(sum((total - returned_total) - (cost_total - returned_cost)),0) AS profit FROM sales WHERE company_id=$1 AND status='completed' AND created_at >= $2::date AND created_at < $2::date + 1`, [companyId, day])).rows[0];
+  const prev = (await db.query(`SELECT COALESCE(sum(total - returned_total),0) AS total FROM sales WHERE company_id=$1 AND status='completed' AND created_at >= $2::date - 7 AND created_at < $2::date - 6`, [companyId, day])).rows[0];
   const top = (await db.query(`SELECT COALESCE(p.name, i.description) AS name, sum(i.quantity) AS q FROM sale_items i JOIN sales s ON s.id=i.sale_id LEFT JOIN products p ON p.id=i.product_id
     WHERE s.company_id=$1 AND s.status='completed' AND s.created_at >= $2::date AND s.created_at < $2::date + 1 GROUP BY 1 ORDER BY 2 DESC LIMIT 1`, [companyId, day])).rows[0];
   const pay = (await db.query(`SELECT method, sum(amount) AS v FROM payments p JOIN sales s ON s.id=p.sale_id WHERE s.company_id=$1 AND s.status='completed' AND s.created_at >= $2::date AND s.created_at < $2::date + 1 GROUP BY 1 ORDER BY 2 DESC`, [companyId, day])).rows;

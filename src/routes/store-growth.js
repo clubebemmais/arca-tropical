@@ -124,9 +124,9 @@ module.exports = function register(router, { cid, balanceMove }) {
     const id = cid(req);
     const birthdays = (await db.query(`SELECT id, name, whatsapp, phone, birthdate, extract(day from birthdate)::int AS day FROM customers
       WHERE company_id=$1 AND active AND birthdate IS NOT NULL AND extract(month from birthdate) = extract(month from CURRENT_DATE) ORDER BY day`, [id])).rows;
-    const inactive = (await db.query(`SELECT c.id, c.name, c.whatsapp, c.phone, max(s.created_at) AS last_purchase, count(s.id) AS purchases, sum(s.total) AS total_spent
+    const inactive = (await db.query(`SELECT c.id, c.name, c.whatsapp, c.phone, max(s.created_at) AS last_purchase, count(s.id) AS purchases, sum(s.total - s.returned_total) AS total_spent
       FROM customers c JOIN sales s ON s.customer_id=c.id AND s.status='completed' WHERE c.company_id=$1 AND c.active
-      GROUP BY c.id HAVING max(s.created_at) < now() - interval '60 days' ORDER BY sum(s.total) DESC LIMIT 200`, [id])).rows;
+      GROUP BY c.id HAVING max(s.created_at) < now() - interval '60 days' ORDER BY sum(s.total - s.returned_total) DESC LIMIT 200`, [id])).rows;
     const debtors = (await db.query(`SELECT c.id, c.name, c.whatsapp, c.phone, sum(a.amount) AS open_balance,
         sum(a.amount) FILTER (WHERE a.due_date < CURRENT_DATE) AS overdue, min(a.due_date) AS next_due
       FROM customers c JOIN accounts_receivable a ON a.customer_id=c.id AND a.status='open' WHERE c.company_id=$1 GROUP BY c.id ORDER BY overdue DESC NULLS LAST, open_balance DESC`, [id])).rows;
@@ -213,10 +213,10 @@ module.exports = function register(router, { cid, balanceMove }) {
     const month = /^\d{4}-\d{2}$/.test(req.query.month || '') ? req.query.month : new Date().toISOString().slice(0, 7);
     const from = month + '-01';
     const s = await storeSettings.get(cid(req));
-    const sellers = (await db.query(`SELECT u.id, u.name, u.role, COALESCE(sum(s.total),0) AS total, count(s.id) AS sales
+    const sellers = (await db.query(`SELECT u.id, u.name, u.role, COALESCE(sum(s.total - s.returned_total),0) AS total, count(s.id) AS sales
       FROM users u LEFT JOIN sales s ON s.seller_id=u.id AND s.status='completed' AND s.created_at >= $2::date AND s.created_at < ($2::date + interval '1 month')
       WHERE u.company_id=$1 AND (u.status='active' OR s.id IS NOT NULL) GROUP BY u.id ORDER BY total DESC`, [cid(req), from])).rows;
-    const store = (await db.query(`SELECT COALESCE(sum(total),0) AS total, count(*) AS sales FROM sales WHERE company_id=$1 AND status='completed'
+    const store = (await db.query(`SELECT COALESCE(sum(total - returned_total),0) AS total, count(*) AS sales FROM sales WHERE company_id=$1 AND status='completed'
       AND created_at >= $2::date AND created_at < ($2::date + interval '1 month')`, [cid(req), from])).rows[0];
     const now = new Date(); const [y, m] = month.split('-').map(Number);
     const daysInMonth = new Date(y, m, 0).getDate();

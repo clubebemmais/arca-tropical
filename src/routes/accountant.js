@@ -49,8 +49,8 @@ router.put('/me', async (req, res) => {
 router.get('/clients', async (req, res) => {
   const rows = (await db.query(`SELECT l.company_id, l.perms, l.source, l.created_at AS since, c.trade_name, c.legal_name, c.cnpj, c.tax_regime, c.city, c.state,
       COALESCE(c.owner_name,'') AS owner_name, COALESCE(c.owner_whatsapp, c.whatsapp, c.owner_phone, c.phone) AS phone, COALESCE(c.owner_email, c.email) AS email,
-      (SELECT COALESCE(sum(total),0) FROM sales s WHERE s.company_id=c.id AND s.status='completed' AND s.created_at >= date_trunc('month', now())) AS month_revenue,
-      (SELECT COALESCE(sum(total),0) FROM sales s WHERE s.company_id=c.id AND s.status='completed' AND s.created_at >= date_trunc('month', now()) - interval '1 month' AND s.created_at < date_trunc('month', now())) AS last_month_revenue,
+      (SELECT COALESCE(sum(total - returned_total),0) FROM sales s WHERE s.company_id=c.id AND s.status='completed' AND s.created_at >= date_trunc('month', now())) AS month_revenue,
+      (SELECT COALESCE(sum(total - returned_total),0) FROM sales s WHERE s.company_id=c.id AND s.status='completed' AND s.created_at >= date_trunc('month', now()) - interval '1 month' AND s.created_at < date_trunc('month', now())) AS last_month_revenue,
       (SELECT count(*)::int FROM acc_documents d WHERE d.company_id=c.id AND d.accountant_id=l.accountant_id AND d.direction='to_accountant' AND d.status='new') AS new_docs,
       (SELECT count(*)::int FROM acc_requests r WHERE r.company_id=c.id AND r.accountant_id=l.accountant_id AND r.status='answered') AS answered,
       (SELECT count(*)::int FROM acc_requests r WHERE r.company_id=c.id AND r.accountant_id=l.accountant_id AND r.status='open') AS open_requests,

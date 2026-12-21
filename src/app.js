@@ -64,7 +64,10 @@ function createApp() {
   app.use(express.static(pub, { maxAge: process.env.NODE_ENV === 'production' ? '1h' : 0, index: false,
     setHeaders: (res, file) => { if (/[/\\](video|img)[/\\]/.test(file)) res.setHeader('Cache-Control', 'public, max-age=604800'); } }));
   const site = require('./routes/site');
-  app.get(/^\/(?!api).*/, async (_req, res) => res.type('html').set('Cache-Control', 'no-cache').send(await site.renderIndex()));
+  // Endereco que nao existe: mostra o sistema (as telas usam /#/...), mas responde 404 e pede para o Google nao indexar.
+  // Evita "paginas duplicadas" (robos testando /login.php, /home, /en...) e nao deixa parecer que o arquivo existe.
+  app.get(/^\/(?!api).*/, async (_req, res) => res.status(404).type('html').set('Cache-Control', 'no-cache').set('X-Robots-Tag', 'noindex')
+    .send((await site.renderIndex()).replace('<head>', '<head><meta name="robots" content="noindex">')));
 
   // eslint-disable-next-line no-unused-vars
   app.use((err, req, res, _next) => {

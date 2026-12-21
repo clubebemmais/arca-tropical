@@ -25,15 +25,15 @@ async function profile(companyId) {
   const q = async (sql) => (await db.query(sql, [companyId])).rows;
   const months = await q(`WITH m AS (SELECT generate_series(date_trunc('month', now()) - interval '5 months', date_trunc('month', now()), interval '1 month') AS m)
     SELECT to_char(m,'YYYY-MM') AS month, m = date_trunc('month', now()) AS current,
-      (SELECT COALESCE(sum(total),0) FROM sales WHERE company_id=$1 AND status='completed' AND created_at >= m AND created_at < m + interval '1 month') AS revenue,
-      (SELECT COALESCE(sum(total - cost_total - fee_total),0) FROM sales WHERE company_id=$1 AND status='completed' AND created_at >= m AND created_at < m + interval '1 month') AS gross_profit,
+      (SELECT COALESCE(sum(total - returned_total),0) FROM sales WHERE company_id=$1 AND status='completed' AND created_at >= m AND created_at < m + interval '1 month') AS revenue,
+      (SELECT COALESCE(sum((total - returned_total) - (cost_total - returned_cost) - fee_total),0) FROM sales WHERE company_id=$1 AND status='completed' AND created_at >= m AND created_at < m + interval '1 month') AS gross_profit,
       (SELECT count(*) FROM sales WHERE company_id=$1 AND status='completed' AND created_at >= m AND created_at < m + interval '1 month') AS sales,
       (SELECT COALESCE(sum(amount),0) FROM financial_transactions WHERE company_id=$1 AND kind='expense' AND occurred_on >= m::date AND occurred_on < (m + interval '1 month')::date) AS expenses
     FROM m ORDER BY m`);
   const [x] = await q(`SELECT
       (SELECT min(created_at) FROM sales WHERE company_id=$1 AND status='completed') AS first_sale,
       (SELECT COALESCE(sum(p.amount),0) FROM payments p JOIN sales s ON s.id=p.sale_id WHERE s.company_id=$1 AND s.status='completed' AND p.method IN ('debit','credit') AND s.created_at >= now() - interval '90 days') AS card_90,
-      (SELECT COALESCE(sum(total),0) FROM sales WHERE company_id=$1 AND status='completed' AND created_at >= now() - interval '90 days') AS revenue_90,
+      (SELECT COALESCE(sum(total - returned_total),0) FROM sales WHERE company_id=$1 AND status='completed' AND created_at >= now() - interval '90 days') AS revenue_90,
       (SELECT COALESCE(sum(amount),0) FROM accounts_receivable WHERE company_id=$1 AND status='open') AS receivables_open,
       (SELECT COALESCE(sum(amount),0) FROM accounts_payable WHERE company_id=$1 AND status='open' AND due_date <= CURRENT_DATE + 30) AS payables_30,
       (SELECT COALESCE(sum(amount),0) FROM accounts_payable WHERE company_id=$1 AND status='open' AND due_date < CURRENT_DATE) AS payables_overdue,

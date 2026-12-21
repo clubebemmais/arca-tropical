@@ -31,12 +31,12 @@ async function closing(companyId, month) {
   const P = [companyId, from];
   const inMonth = (col) => `${col} >= $2::date AND ${col} < ($2::date + interval '1 month')`;
   const q = async (sql, params = P) => (await db.query(sql, params)).rows;
-  const [s] = await q(`SELECT count(*)::int AS count, COALESCE(sum(subtotal),0) AS gross, COALESCE(sum(discount),0) AS discounts, COALESCE(sum(total),0) AS net,
-      COALESCE(sum(cost_total),0) AS cogs, COALESCE(sum(fee_total),0) AS fees FROM sales WHERE company_id=$1 AND status='completed' AND ${inMonth('created_at')}`);
+  const [s] = await q(`SELECT count(*)::int AS count, COALESCE(sum(subtotal),0) AS gross, COALESCE(sum(discount),0) AS discounts, COALESCE(sum(total - returned_total),0) AS net,
+      COALESCE(sum(cost_total - returned_cost),0) AS cogs, COALESCE(sum(fee_total),0) AS fees FROM sales WHERE company_id=$1 AND status='completed' AND ${inMonth('created_at')}`);
   const [cx] = await q(`SELECT count(*)::int AS count, COALESCE(sum(total),0) AS total FROM sales WHERE company_id=$1 AND status IN ('cancelled','returned') AND ${inMonth('created_at')}`);
   const methods = (await q(`SELECT p.method, count(DISTINCT p.sale_id)::int AS sales, sum(p.amount) AS total FROM payments p JOIN sales s ON s.id=p.sale_id
       WHERE s.company_id=$1 AND s.status='completed' AND ${inMonth('s.created_at')} GROUP BY 1 ORDER BY 3 DESC`)).map((r) => ({ ...r, label: PAY[r.method] || r.method }));
-  const days = await q(`SELECT to_char(created_at,'YYYY-MM-DD') AS day, count(*)::int AS sales, sum(total) AS total FROM sales
+  const days = await q(`SELECT to_char(created_at,'YYYY-MM-DD') AS day, count(*)::int AS sales, sum(total - returned_total) AS total FROM sales
       WHERE company_id=$1 AND status='completed' AND ${inMonth('created_at')} GROUP BY 1 ORDER BY 1`);
   const ncm = await q(`SELECT COALESCE(NULLIF(p.ncm,''),'(sem NCM)') AS ncm, count(DISTINCT si.sale_id)::int AS sales, sum(si.quantity) AS qty, sum(si.total) AS total
       FROM sale_items si JOIN sales s ON s.id=si.sale_id LEFT JOIN products p ON p.id=si.product_id

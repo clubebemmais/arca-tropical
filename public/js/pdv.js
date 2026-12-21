@@ -152,7 +152,7 @@ route('/loja/pdv', async (rq) => {
       : html`<div class="pos-empty"><div class="big">🛒</div>Carrinho vazio<div class="small muted">Leia um código de barras ou toque num produto acima.</div></div>`);
     $$('[data-inc]').forEach((b) => b.onclick = () => { cart[b.dataset.inc].quantity += 1; lastAdded = null; refresh(); });
     $$('[data-dec]').forEach((b) => b.onclick = () => { const it = cart[b.dataset.dec]; it.quantity -= 1; if (it.quantity <= 0) cart.splice(b.dataset.dec, 1); lastAdded = null; refresh(); });
-    $$('[data-q]').forEach((inp) => inp.onchange = () => { const v = Number(inp.value); if (v > 0) cart[inp.dataset.q].quantity = v; else cart.splice(inp.dataset.q, 1); refresh(); });
+    $$('[data-q]').forEach((inp) => inp.onchange = () => { const v = Math.round(Number(String(inp.value).replace(',', '.')) * 1000) / 1000; if (v > 0) cart[inp.dataset.q].quantity = v; else cart.splice(inp.dataset.q, 1); refresh(); });
     $$('[data-rm]').forEach((b) => b.onclick = () => { cart.splice(b.dataset.rm, 1); refresh(); });
     $$('[data-pp]').forEach((inp) => inp.onchange = () => { const v = money2(Number(inp.value)); if (v > 0) cart[inp.dataset.pp].price = v; else inp.value = cart[inp.dataset.pp].price.toFixed(2); if (pays.length === 1) pays[0].amount = ''; refresh(); });
   };
@@ -169,15 +169,17 @@ route('/loja/pdv', async (rq) => {
       ${p.method === 'pix' && mpOn && !quoteMode ? (p.pix_charge_id ? html`<span class="badge green">✓ Pix confirmado</span>` : html`<button class="btn sm pixqr" data-qr="${k}">QR Pix</button>`) : ''}
         ${['credit', 'store_credit'].includes(p.method) ? html`<select data-pi="${k}" title="Parcelas">${Array.from({ length: 12 }, (_, i) => i + 1).map((n) => html`<option value="${n}" ${Number(p.installments || 1) === n ? raw('selected') : ''}>${n}x</option>`)}</select>` : ''}
         <button class="iconbtn" data-pr="${k}">${icon('x')}</button>
-        ${p.method === 'cash' ? html`<div class="quick">${['exato', 10, 20, 50, 100, 200].map((v) => html`<button data-qc="${v}" data-k="${k}">${v === 'exato' ? 'Valor exato' : 'R$ ' + v}</button>`)}</div>` : ''}</div>`));
-    $$('[data-pa]').forEach((i) => i.oninput = () => { pays[i.dataset.pa].amount = i.value; drawChange(); });
+        ${p.method === 'cash' ? html`<div class="quick"><small class="muted">Cliente entregou:</small>${['exato', 10, 20, 50, 100, 200].map((v) => html`<button data-qc="${v}" data-k="${k}">${v === 'exato' ? 'Valor exato' : 'R$ ' + v}</button>`)}</div>` : ''}</div>`));
+    $$('[data-pa]').forEach((i) => i.oninput = () => { pays[i.dataset.pa].amount = i.value; pays[i.dataset.pa].auto = false; drawChange(); });
     $$('[data-pi]').forEach((i) => i.onchange = () => { pays[i.dataset.pi].installments = Number(i.value); });
     $$('[data-pr]').forEach((b) => b.onclick = () => guard(async () => { if (pays[b.dataset.pr].pix_charge_id && !(await confirmBox('Este Pix já foi pago. Remover mesmo assim? O valor precisará ser devolvido pelo Mercado Pago.'))) return; pays.splice(b.dataset.pr, 1); drawPay(); }));
     $$('[data-qr]').forEach((b) => b.onclick = () => pixQr(Number(b.dataset.qr)));
     $$('[data-qc]').forEach((b) => b.onclick = () => {
       const k = Number(b.dataset.k); const other = pays.filter((_, j) => j !== k).reduce((s2, p) => s2 + Number(p.amount || 0), 0);
       const rest = Math.max(0, money2(totals().total - other));
-      pays[k].amount = b.dataset.qc === 'exato' ? rest.toFixed(2) : money2(Number(pays[k].amount || 0) + Number(b.dataset.qc)).toFixed(2);
+      // notas que o cliente entregou: a primeira nota substitui o valor preenchido automaticamente; as seguintes somam (ex.: 50 + 20)
+      if (b.dataset.qc === 'exato') { pays[k].amount = rest.toFixed(2); pays[k].auto = true; }
+      else { const base = pays[k].auto ? 0 : Number(pays[k].amount || 0); pays[k].amount = money2(base + Number(b.dataset.qc)).toFixed(2); pays[k].auto = false; }
       drawPay();
     });
     drawChange();
@@ -187,7 +189,7 @@ route('/loja/pdv', async (rq) => {
     const cashChange = t.change > t.cashPaid ? 0 : t.change;
     mount($('#chg'), !cart.length ? '' : t.missing > 0 ? html`<div class="miss"><span>Falta receber</span><b>${fmt.money(t.missing)}</b></div>`
       : html`<div class="ok"><span>Troco</span><b>${fmt.money(cashChange)}</b></div>`);
-    const fb = $('#fin'); if (fb) fb.disabled = !cart.length || !writable() || !pays.length || t.missing > 0;
+    const fb = $('#fin'); if (fb) fb.disabled = !cart.length || !writable() || (!pays.length && t.total > 0.001) || t.missing > 0;
   };
   const refresh = () => { reprice(); drawCart(); drawPay(); };
 
@@ -256,7 +258,7 @@ route('/loja/pdv', async (rq) => {
     if (ex) { const i = pays.indexOf(ex); setTimeout(() => $(`[data-pa="${i}"]`)?.focus(), 0); return; }
     const t = totals(); let amt = t.missing;
     if (m === 'balance') { amt = Math.min(t.missing, custBal(), money2(t.total * Number(Store.cfg().cashback?.max_use_pct ?? 100) / 100)); if (!(amt > 0)) return toast('Cliente sem saldo disponível', 'err'); }
-    pays.push({ method: m, amount: amt > 0 ? amt.toFixed(2) : '', installments: 1 });
+    pays.push({ method: m, amount: amt > 0 ? amt.toFixed(2) : '', installments: 1, auto: true });
     drawPay(); setTimeout(() => { const inp = $(`[data-pa="${pays.length - 1}"]`); inp?.focus(); inp?.select(); }, 0);
   });
   $('#cust').onchange = (e) => { customerId = e.target.value; pays = pays.filter((p) => p.method !== 'balance'); drawPay(); };
@@ -393,7 +395,7 @@ route('/loja/pdv', async (rq) => {
     const t = totals();
     if (!cart.length || !writable()) return;
     if (cash && !cash.open) return toast('Abra o caixa antes de vender', 'err');
-    if (!pays.length) return toast('Escolha a forma de pagamento', 'err');
+    if (!pays.length && t.total > 0.001) return toast('Escolha a forma de pagamento', 'err');
     const payments = pays.filter((p) => Number(p.amount) > 0).map((p) => ({ method: p.method, amount: money2(Number(p.amount)), installments: p.installments || 1, ...(p.pix_charge_id ? { pix_charge_id: p.pix_charge_id } : {}) }));
     if (!navigator.onLine && payments.some((p) => p.method === 'balance')) return toast('Pagamento com saldo do cliente exige internet', 'err');
     if (t.missing > 0) return toast(`Falta receber ${fmt.money(t.missing)}`, 'err');

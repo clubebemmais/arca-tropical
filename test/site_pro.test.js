@@ -11,7 +11,7 @@ const get = async (p) => { const r = await fetch(h.base() + p); return { status:
 test('paginas do site: blog, ajuda, calculadora, comparativo, status e sitemap', async () => {
   const b = await get('/blog'); assert.equal(b.status, 200); assert.match(b.text, /como-calcular-o-lucro-real-da-loja/);
   const p = await get('/blog/como-precificar-produtos'); assert.equal(p.status, 200); assert.match(p.text, /"@type":"Article"/); assert.match(p.text, /<h2>Markup e margem/);
-  assert.equal((await get('/blog/nao-existe-esse')).status, 200, 'cai no aplicativo');
+  assert.equal((await get('/blog/nao-existe-esse')).status, 404, 'mostra o site, mas responde 404');
   const a = await get('/ajuda'); assert.equal(a.status, 200); assert.match(a.text, /\/ajuda\/cadastro/);
   const l = await get('/ajuda/cadastro'); assert.match(l.text, /"@type":"HowTo"/);
   assert.match((await get('/calculadora')).text, /data-calc/);

@@ -14,7 +14,7 @@ const pct = (a, b) => (b > 0 ? Math.round((a - b) / b * 1000) / 10 : null);
 const TZ = "AT TIME ZONE 'America/Sao_Paulo'";
 
 async function salesOf(companyId, m) {
-  return (await db.query(`SELECT COALESCE(sum(total),0) AS total, COALESCE(sum(cost_total),0) AS cost, count(*)::int AS n, COALESCE(sum(discount),0) AS discount
+  return (await db.query(`SELECT COALESCE(sum(total - returned_total),0) AS total, COALESCE(sum(cost_total - returned_cost),0) AS cost, count(*)::int AS n, COALESCE(sum(discount),0) AS discount
     FROM sales WHERE company_id=$1 AND status='completed' AND to_char(created_at ${TZ},'YYYY-MM')=$2`, [companyId, m])).rows[0];
 }
 
@@ -26,7 +26,7 @@ async function build(companyId, month) {
   const top = (await db.query(`SELECT p.name, sum(i.quantity) AS qty, sum(i.total) AS total, sum(i.total - i.unit_cost * i.quantity) AS profit FROM sale_items i JOIN sales s ON s.id=i.sale_id JOIN products p ON p.id=i.product_id
     WHERE s.company_id=$1 AND s.status='completed' AND to_char(s.created_at ${TZ},'YYYY-MM')=$2 GROUP BY p.name ORDER BY sum(i.total) DESC LIMIT 5`, [companyId, month])).rows
     .map((r) => ({ name: r.name, qty: Number(r.qty), total: r2(r.total), profit: r2(r.profit) }));
-  const bestDay = (await db.query(`SELECT to_char(created_at ${TZ},'YYYY-MM-DD') AS d, sum(total) AS t FROM sales WHERE company_id=$1 AND status='completed' AND to_char(created_at ${TZ},'YYYY-MM')=$2 GROUP BY 1 ORDER BY 2 DESC LIMIT 1`, [companyId, month])).rows[0];
+  const bestDay = (await db.query(`SELECT to_char(created_at ${TZ},'YYYY-MM-DD') AS d, sum(total - returned_total) AS t FROM sales WHERE company_id=$1 AND status='completed' AND to_char(created_at ${TZ},'YYYY-MM')=$2 GROUP BY 1 ORDER BY 2 DESC LIMIT 1`, [companyId, month])).rows[0];
   const pays = (await db.query(`SELECT p.method, sum(p.amount) AS v FROM payments p JOIN sales s ON s.id=p.sale_id WHERE s.company_id=$1 AND s.status='completed' AND to_char(s.created_at ${TZ},'YYYY-MM')=$2 GROUP BY 1 ORDER BY 2 DESC`, [companyId, month])).rows.map((r) => ({ method: r.method, total: r2(r.v) }));
   const newCustomers = (await db.query(`SELECT count(*)::int AS n FROM customers WHERE company_id=$1 AND to_char(created_at ${TZ},'YYYY-MM')=$2`, [companyId, month])).rows[0].n;
   const next = shift(month, 1);

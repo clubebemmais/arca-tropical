@@ -32,6 +32,8 @@ const cid = (req) => req.company.id;
 const opt = z.string().trim().max(1000).optional().nullable();
 const money = z.coerce.number().nonnegative();
 const qty = z.coerce.number().positive();
+// quantidade de item: 3 casas (o que fica gravado e o que e cobrado sao iguais)
+const itemQty = z.coerce.number().positive().transform((v) => Math.round(v * 1000) / 1000).refine((v) => v >= 0.001, 'Quantidade muito pequena');
 
 async function defaultBranch(c, companyId, branchId) {
   const { rows } = await c.query(
@@ -85,11 +87,11 @@ router.get('/dashboard', async (req, res) => {
   const id = cid(req);
   const one = async (sql) => (await db.query(sql, [id])).rows[0];
   const sales = await one(`SELECT
-    COALESCE(sum(total) FILTER (WHERE created_at::date = CURRENT_DATE),0) AS today,
+    COALESCE(sum(total - returned_total) FILTER (WHERE created_at::date = CURRENT_DATE),0) AS today,
     count(*) FILTER (WHERE created_at::date = CURRENT_DATE) AS today_count,
-    COALESCE(sum(total) FILTER (WHERE created_at >= date_trunc('month', now())),0) AS month,
+    COALESCE(sum(total - returned_total) FILTER (WHERE created_at >= date_trunc('month', now())),0) AS month,
     count(*) FILTER (WHERE created_at >= date_trunc('month', now())) AS month_count,
-    COALESCE(sum(total - cost_total - fee_total) FILTER (WHERE created_at >= date_trunc('month', now())),0) AS month_gross_profit,
+    COALESCE(sum((total - returned_total) - (cost_total - returned_cost) - fee_total) FILTER (WHERE created_at >= date_trunc('month', now())),0) AS month_gross_profit,
     COALESCE(sum(fee_total) FILTER (WHERE created_at >= date_trunc('month', now())),0) AS month_fees
     FROM sales WHERE company_id=$1 AND status='completed'`);
   const fin = await one(`SELECT
@@ -105,20 +107,20 @@ router.get('/dashboard', async (req, res) => {
     JOIN sales s ON s.id=si.sale_id JOIN products p ON p.id=si.product_id
     WHERE s.company_id=$1 AND s.status='completed' AND s.created_at >= date_trunc('month', now())
     GROUP BY p.name ORDER BY total DESC LIMIT 10`, [id])).rows;
-  const sellers = (await db.query(`SELECT COALESCE(u.name,'—') AS name, count(*) AS sales, sum(s.total) AS total FROM sales s
+  const sellers = (await db.query(`SELECT COALESCE(u.name,'—') AS name, count(*) AS sales, sum(s.total - s.returned_total) AS total FROM sales s
     LEFT JOIN users u ON u.id=s.seller_id WHERE s.company_id=$1 AND s.status='completed' AND s.created_at >= date_trunc('month', now())
     GROUP BY u.name ORDER BY total DESC`, [id])).rows;
-  const daily = (await db.query(`SELECT to_char(d,'YYYY-MM-DD') AS day, COALESCE((SELECT sum(total) FROM sales s WHERE s.company_id=$1 AND s.status='completed' AND s.created_at::date=d),0) AS total
+  const daily = (await db.query(`SELECT to_char(d,'YYYY-MM-DD') AS day, COALESCE((SELECT sum(total - returned_total) FROM sales s WHERE s.company_id=$1 AND s.status='completed' AND s.created_at::date=d),0) AS total
     FROM generate_series(CURRENT_DATE - 29, CURRENT_DATE, interval '1 day') d ORDER BY d`, [id])).rows;
   const cash = (await db.query(`SELECT cr.id, b.name AS branch, cr.opened_at, cr.opening_amount FROM cash_registers cr JOIN branches b ON b.id=cr.branch_id
     WHERE cr.company_id=$1 AND cr.status='open'`, [id])).rows;
   const canFin = hasPermission(req.user, 'finance.view');
   const cmp = await one(`SELECT
-    COALESCE(sum(total) FILTER (WHERE created_at::date = CURRENT_DATE - 1),0) AS yesterday,
+    COALESCE(sum(total - returned_total) FILTER (WHERE created_at::date = CURRENT_DATE - 1),0) AS yesterday,
     count(*) FILTER (WHERE created_at::date = CURRENT_DATE - 1) AS yesterday_count,
-    COALESCE(sum(total) FILTER (WHERE created_at >= date_trunc('month', now()) - interval '1 month' AND created_at < now() - interval '1 month'),0) AS last_month_to_date
+    COALESCE(sum(total - returned_total) FILTER (WHERE created_at >= date_trunc('month', now()) - interval '1 month' AND created_at < now() - interval '1 month'),0) AS last_month_to_date
     FROM sales WHERE company_id=$1 AND status='completed'`);
-  const hourly = (await db.query(`SELECT h AS hour, COALESCE((SELECT sum(total) FROM sales s WHERE s.company_id=$1 AND s.status='completed' AND s.created_at::date=CURRENT_DATE AND extract(hour from s.created_at)=h),0) AS total
+  const hourly = (await db.query(`SELECT h AS hour, COALESCE((SELECT sum(total - returned_total) FROM sales s WHERE s.company_id=$1 AND s.status='completed' AND s.created_at::date=CURRENT_DATE AND extract(hour from s.created_at)=h),0) AS total
     FROM generate_series(6, 23) h ORDER BY h`, [id])).rows;
   const methods = (await db.query(`SELECT p.method, sum(p.amount) AS total FROM payments p JOIN sales s ON s.id=p.sale_id
     WHERE s.company_id=$1 AND s.status='completed' AND s.created_at >= date_trunc('month', now()) GROUP BY p.method ORDER BY total DESC`, [id])).rows;
@@ -457,16 +459,16 @@ const saleSchema = z.object({
   customer_id: z.coerce.number().int().optional().nullable(),
   seller_id: z.coerce.number().int().optional().nullable(),
   items: z.array(z.union([
-    z.object({ product_id: z.coerce.number().int(), quantity: qty, discount: money.optional() }),
+    z.object({ product_id: z.coerce.number().int(), quantity: itemQty, discount: money.optional() }),
     // Item avulso: produto nao cadastrado, descricao e valor livres (exige permissao de desconto ou autorizacao)
-    z.object({ description: z.string().trim().min(1).max(120), unit_price: z.coerce.number().positive().max(1000000), quantity: qty, discount: money.optional() }),
+    z.object({ description: z.string().trim().min(1).max(120), unit_price: z.coerce.number().positive().max(1000000), quantity: itemQty, discount: money.optional() }),
   ])).min(1).max(500),
   discount: money.optional(),
   payments: z.array(z.object({
     method: z.enum(['cash', 'pix', 'debit', 'credit', 'transfer', 'store_credit', 'balance']), amount: qty,
     installments: z.coerce.number().int().min(1).max(24).optional(),
     pix_charge_id: z.coerce.number().int().optional().nullable(),
-  })).min(1),
+  })).max(20),
   quote_id: z.coerce.number().int().optional().nullable(),
   tab_id: z.coerce.number().int().optional().nullable(),
   service_order_id: z.coerce.number().int().optional().nullable(),
@@ -590,8 +592,10 @@ router.post('/sales', requirePermission('sales.create'), async (req, res) => {
       if (l.comps) for (const k of l.comps) await stockMove(c, { companyId: cid(req), branchId: branch, productId: k.product_id, kind: 'sale', delta: -round3(k.quantity * l.quantity), userId: req.user.id, reference: `Venda #${sale.id} (kit ${l.p.name})` });
       else if (!l.free) await stockMove(c, { companyId: cid(req), branchId: branch, productId: l.p.id, kind: 'sale', delta: -l.quantity, userId: req.user.id, reference: `Venda #${sale.id}` });
     }
+    let changeLeft = change; // o troco sai uma vez so, mesmo com duas ou mais linhas em dinheiro
     for (const p of d.payments) {
-      const amount = p.method === 'cash' ? round2(p.amount - change) : p.amount;
+      let amount = p.amount;
+      if (p.method === 'cash' && changeLeft > 0) { const take = Math.min(changeLeft, p.amount); amount = round2(p.amount - take); changeLeft = round2(changeLeft - take); }
       if (amount <= 0) continue;
       const fee = storeSettings.feeFor(cfg, p.method, amount, p.installments || 1);
       feeTotal = round2(feeTotal + fee);
@@ -634,6 +638,7 @@ async function loadSale(req, id) {
   if (!s) throw new HttpError(404, 'Venda não encontrada');
   s.items = (await db.query("SELECT si.*, COALESCE(p.name, si.description || ' (avulso)') AS name FROM sale_items si LEFT JOIN products p ON p.id=si.product_id WHERE si.sale_id=$1 AND si.company_id=$2 ORDER BY si.id", [id, cid(req)])).rows;
   s.payments = (await db.query('SELECT method, amount, installments, fee FROM payments WHERE sale_id=$1 AND company_id=$2', [id, cid(req)])).rows;
+  s.returns = (await db.query('SELECT r.amount, r.refund, r.reason, r.items, r.created_at, u.name AS user_name FROM sale_returns r LEFT JOIN users u ON u.id=r.user_id WHERE r.sale_id=$1 AND r.company_id=$2 ORDER BY r.id', [id, cid(req)])).rows;
   const co = (await db.query('SELECT trade_name, legal_name, cnpj, phone, whatsapp, street, number, district, city, state FROM companies WHERE id=$1', [cid(req)])).rows[0];
   s.company = co.trade_name;
   s.company_info = { legal_name: co.legal_name, cnpj: co.cnpj, phone: co.whatsapp || co.phone, address: [co.street && `${co.street}${co.number ? ', ' + co.number : ''}`, co.district, co.city && `${co.city}${co.state ? '/' + co.state : ''}`].filter(Boolean).join(' - ') };
@@ -662,6 +667,7 @@ async function reverseSale(req, id, mode, reason, refund = 'cash') {
     const s = (await c.query('SELECT * FROM sales WHERE id=$1 AND company_id=$2 FOR UPDATE', [id, cid(req)])).rows[0];
     if (!s) throw new HttpError(404, 'Venda não encontrada');
     if (s.status !== 'completed') throw new HttpError(400, 'Venda já cancelada/devolvida');
+    if (Number(s.returned_total) > 0) throw new HttpError(400, 'Esta venda já teve itens devolvidos. Devolva os itens que restam pela devolução de itens.');
     const recv = (await c.query("SELECT count(*) AS n FROM accounts_receivable WHERE sale_id=$1 AND status='received'", [s.id])).rows[0].n;
     if (recv > 0) throw new HttpError(400, 'Venda possui parcelas de credário já recebidas; estorne-as no financeiro antes.');
     const cr = (await c.query("SELECT id FROM cash_registers WHERE company_id=$1 AND branch_id=$2 AND status='open'", [cid(req), s.branch_id])).rows[0];
@@ -692,6 +698,17 @@ async function reverseSale(req, id, mode, reason, refund = 'cash') {
         [cid(req), cr.id, p.method, -p.amount, s.id, reason, req.user.id]);
     }
     await c.query("UPDATE accounts_receivable SET status='cancelled' WHERE sale_id=$1 AND status='open'", [s.id]);
+    // a comanda, a OS e o orcamento voltam a ficar em aberto para serem cobrados de novo
+    if (s.tab_id) {
+      const t = (await c.query('SELECT id, table_id FROM tabs WHERE id=$1', [s.tab_id])).rows[0];
+      const busy = t?.table_id && (await c.query("SELECT 1 FROM tabs WHERE table_id=$1 AND status='open' AND id<>$2", [t.table_id, t.id])).rowCount;
+      if (t && !busy) await c.query("UPDATE tabs SET status='open', closed_at=NULL, sale_id=NULL WHERE id=$1", [t.id]);
+    }
+    if (s.service_order_id) {
+      await c.query("UPDATE service_orders SET sale_id=NULL, status=CASE WHEN status='delivered' THEN 'done' ELSE status END, updated_at=now() WHERE id=$1 AND sale_id=$2", [s.service_order_id, s.id]);
+      await c.query("INSERT INTO service_order_events (order_id, company_id, status, note, user_id) SELECT id, company_id, status, $2, $3 FROM service_orders WHERE id=$1", [s.service_order_id, `Venda #${s.id} ${mode === 'cancel' ? 'cancelada' : 'devolvida'}: OS aguardando nova cobrança`, req.user.id]);
+    }
+    if (s.quote_id) await c.query("UPDATE quotes SET status='open', sale_id=NULL WHERE id=$1 AND sale_id=$2", [s.quote_id, s.id]);
     const refunded = refund === 'voucher' ? 0 : refundedTotal;
     if (refunded > 0) await c.query(`INSERT INTO financial_transactions (company_id, kind, category, description, amount, source, source_id) VALUES ($1,'expense','Estornos de vendas',$2,$3,'sale',$4)`,
       [cid(req), `${mode === 'cancel' ? 'Cancelamento' : 'Devolução'} venda #${s.id}`, refunded, s.id]);
@@ -712,6 +729,66 @@ router.post('/sales/:id/return', async (req, res) => {
   res.json(await reverseSale(req, req.params.id, 'return', d.reason, d.refund || 'cash'));
 });
 
+// Devolucao parcial: so os itens escolhidos, com valor proporcional (inclui o desconto da venda).
+router.post('/sales/:id/return-items', async (req, res) => {
+  const d = parse(z.object({ reason: z.string().trim().min(3, 'Informe o motivo'), refund: z.enum(['cash', 'pix', 'voucher']).default('cash'),
+    items: z.array(z.object({ sale_item_id: z.coerce.number().int().positive(), quantity: itemQty })).min(1).max(500), authorization: authzSchema }), req.body);
+  await authorize(req, 'sales.cancel', d.authorization);
+  const out = await db.tx(async (c) => {
+    const s = (await c.query('SELECT * FROM sales WHERE id=$1 AND company_id=$2 FOR UPDATE', [req.params.id, cid(req)])).rows[0];
+    if (!s) throw new HttpError(404, 'Venda não encontrada');
+    if (s.status !== 'completed') throw new HttpError(400, 'Venda já cancelada ou devolvida');
+    const pm = (await c.query("SELECT method FROM payments WHERE sale_id=$1 AND method IN ('store_credit','balance')", [s.id])).rows;
+    if (pm.length) throw new HttpError(400, 'Venda paga no crediário ou com saldo do cliente: use a devolução da venda inteira.');
+    if (d.refund === 'voucher' && !s.customer_id) throw new HttpError(400, 'Vale-troca exige venda com cliente identificado');
+    const cr = (await c.query("SELECT id FROM cash_registers WHERE company_id=$1 AND branch_id=$2 AND status='open'", [cid(req), s.branch_id])).rows[0];
+    if (!cr) throw new HttpError(409, 'Abra o caixa para registrar a devolução');
+    const items = (await c.query('SELECT * FROM sale_items WHERE sale_id=$1 FOR UPDATE', [s.id])).rows;
+    const sumItems = items.reduce((t, i) => t + Number(i.total), 0);
+    const factor = sumItems > 0 ? Number(s.total) / sumItems : 0; // desconto no total da venda dividido entre os itens
+    let value = 0, costBack = 0; const done = [];
+    for (const r of d.items) {
+      const i = items.find((x) => Number(x.id) === r.sale_item_id);
+      if (!i) throw new HttpError(400, 'Item não pertence a esta venda');
+      const left = round3(Number(i.quantity) - Number(i.returned_qty));
+      if (r.quantity > left + 1e-9) throw new HttpError(400, `Só restam ${left} para devolver deste item`);
+      const v = round2(Number(i.total) * r.quantity / Number(i.quantity) * factor);
+      value = round2(value + v); costBack = round2(costBack + Number(i.unit_cost || 0) * r.quantity);
+      await c.query('UPDATE sale_items SET returned_qty = returned_qty + $2 WHERE id=$1', [i.id, r.quantity]);
+      if (i.product_id != null) {
+        const ref = `Devolução parcial venda #${s.id}`;
+        if (Array.isArray(i.components)) for (const k of i.components) await stockMove(c, { companyId: cid(req), branchId: s.branch_id, productId: k.product_id, kind: 'return', delta: round3(k.quantity * r.quantity), userId: req.user.id, reference: ref });
+        else await stockMove(c, { companyId: cid(req), branchId: s.branch_id, productId: i.product_id, kind: 'return', delta: r.quantity, userId: req.user.id, reference: ref });
+      }
+      done.push({ sale_item_id: i.id, product_id: i.product_id, description: i.description, quantity: r.quantity, value: v });
+    }
+    // nao devolve mais do que entrou (arredondamentos)
+    value = Math.min(value, round2(Number(s.total) - Number(s.returned_total)));
+    if (d.refund === 'voucher') {
+      if (value > 0) await balanceMove(c, { companyId: cid(req), customerId: s.customer_id, saleId: s.id, kind: 'voucher', amount: value, notes: `Vale-troca da devolução parcial da venda #${s.id}`, userId: req.user.id });
+    } else if (value > 0) {
+      await c.query(`INSERT INTO cash_movements (company_id, cash_register_id, kind, method, amount, sale_id, notes, user_id) VALUES ($1,$2,'cancel',$3,$4,$5,$6,$7)`,
+        [cid(req), cr.id, d.refund, -value, s.id, d.reason, req.user.id]);
+      await c.query(`INSERT INTO financial_transactions (company_id, kind, category, description, amount, source, source_id) VALUES ($1,'expense','Estornos de vendas',$2,$3,'sale',$4)`,
+        [cid(req), `Devolução parcial venda #${s.id}`, value, s.id]);
+    }
+    if (Number(s.cashback) > 0 && s.customer_id && Number(s.total) > 0) {
+      const bal = Number((await c.query('SELECT balance FROM customers WHERE id=$1 FOR UPDATE', [s.customer_id])).rows[0].balance);
+      const back = Math.min(round2(Number(s.cashback) * value / Number(s.total)), bal);
+      if (back > 0) await balanceMove(c, { companyId: cid(req), customerId: s.customer_id, saleId: s.id, kind: 'cashback_reversal', amount: -back, notes: `Estorno proporcional do cashback da venda #${s.id}`, userId: req.user.id });
+    }
+    if (s.customer_id) await c.query('UPDATE customers SET loyalty_points = GREATEST(0, loyalty_points - $2) WHERE id=$1', [s.customer_id, Math.floor(value)]);
+    const allBack = (await c.query('SELECT bool_and(returned_qty >= quantity) AS a FROM sale_items WHERE sale_id=$1', [s.id])).rows[0].a;
+    await c.query('UPDATE sales SET returned_cost = LEAST(cost_total, returned_cost + $2) WHERE id=$1', [s.id, costBack]);
+    await c.query(`UPDATE sales SET returned_total = returned_total + $2, status = CASE WHEN $3::boolean THEN 'returned' ELSE status END,
+      cancelled_by = CASE WHEN $3::boolean THEN $4 ELSE cancelled_by END, cancel_reason = CASE WHEN $3::boolean THEN $5 ELSE cancel_reason END WHERE id=$1`, [s.id, value, !!allBack, req.user.id, d.reason]);
+    await c.query('INSERT INTO sale_returns (company_id, sale_id, items, amount, refund, reason, user_id) VALUES ($1,$2,$3,$4,$5,$6,$7)', [cid(req), s.id, JSON.stringify(done), value, d.refund, d.reason, req.user.id]);
+    await audit({ client: c, req, action: 'sale.partial_return', entity: 'sales', entityId: s.id, data: { items: done, value, refund: d.refund, reason: d.reason } });
+    return { ok: true, refunded: value, refund: d.refund, sale_status: allBack ? 'returned' : 'completed' };
+  });
+  res.json(out);
+});
+
 // ================= CLIENTES =================
 const customerSchema = z.object({
   name: z.string().trim().min(2), document: opt, email: z.string().email().optional().nullable().or(z.literal('')), phone: opt, whatsapp: opt,
@@ -721,7 +798,7 @@ const customerSchema = z.object({
 const CUSTOMER_STATS = `(SELECT COALESCE(sum(amount),0) FROM accounts_receivable a WHERE a.customer_id=c.id AND a.status='open') AS open_balance,
     (SELECT COALESCE(sum(amount),0) FROM accounts_receivable a WHERE a.customer_id=c.id AND a.status='open' AND a.due_date < CURRENT_DATE) AS overdue_balance,
     (SELECT count(*) FROM sales s WHERE s.customer_id=c.id AND s.status='completed') AS purchases,
-    (SELECT COALESCE(sum(total),0) FROM sales s WHERE s.customer_id=c.id AND s.status='completed') AS total_spent,
+    (SELECT COALESCE(sum(total - returned_total),0) FROM sales s WHERE s.customer_id=c.id AND s.status='completed') AS total_spent,
     (SELECT max(created_at) FROM sales s WHERE s.customer_id=c.id AND s.status='completed') AS last_purchase`;
 router.get('/customers', async (req, res) => {
   const { rows } = await db.query(`SELECT c.*, ${CUSTOMER_STATS}
@@ -906,7 +983,7 @@ router.get('/finance/cashflow', ...fin, async (req, res) => {
 router.get('/finance/dre', ...fin, async (req, res) => {
   const from = req.query.from || require('../lib/day').localDay().slice(0, 8) + '01';
   const to = req.query.to || require('../lib/day').localDay();
-  const s = (await db.query(`SELECT COALESCE(sum(subtotal),0) AS gross, COALESCE(sum(discount),0) AS discounts, COALESCE(sum(total),0) AS net, COALESCE(sum(cost_total),0) AS cogs, COALESCE(sum(fee_total),0) AS fees
+  const s = (await db.query(`SELECT COALESCE(sum(subtotal),0) AS gross, COALESCE(sum(discount),0) AS discounts, COALESCE(sum(total - returned_total),0) AS net, COALESCE(sum(cost_total - returned_cost),0) AS cogs, COALESCE(sum(fee_total),0) AS fees
     FROM sales WHERE company_id=$1 AND status='completed' AND created_at::date BETWEEN $2 AND $3`, [cid(req), from, to])).rows[0];
   const exp = (await db.query(`SELECT COALESCE(category,'Outras') AS category, sum(amount) AS total FROM financial_transactions
     WHERE company_id=$1 AND kind='expense' AND COALESCE(category,'') NOT IN ('Compras','Estornos de vendas') AND occurred_on BETWEEN $2 AND $3 GROUP BY 1 ORDER BY 2 DESC`, [cid(req), from, to])).rows;
@@ -945,7 +1022,7 @@ const REPORTS = {
       FROM payments p JOIN sales s ON s.id=p.sale_id WHERE s.company_id=$1 AND s.status='completed' AND s.created_at::date BETWEEN $2 AND $3 GROUP BY p.method ORDER BY total DESC` },
   hours: { perm: 'reports.view', cols: [['weekday_name', 'Dia da semana'], ['hour', 'Hora'], ['count', 'Vendas'], ['total', 'Faturamento']],
     sql: `SELECT extract(isodow from created_at)::int AS weekday, (ARRAY['Segunda','Terça','Quarta','Quinta','Sexta','Sábado','Domingo'])[extract(isodow from created_at)::int] AS weekday_name,
-      extract(hour from created_at)::int AS hour, count(*) AS count, sum(total) AS total
+      extract(hour from created_at)::int AS hour, count(*) AS count, sum(total - returned_total) AS total
       FROM sales WHERE company_id=$1 AND status='completed' AND created_at::date BETWEEN $2 AND $3 GROUP BY 1,2,3 ORDER BY 1,3` },
   categories: { perm: 'reports.view', cols: [['name', 'Categoria'], ['qty', 'Quantidade'], ['total', 'Faturamento'], ['profit', 'Lucro bruto'], ['margin', 'Margem %']],
     sql: `SELECT COALESCE(c.name, CASE WHEN si.product_id IS NULL THEN 'Itens avulsos' ELSE 'Sem categoria' END) AS name, sum(si.quantity) AS qty, sum(si.total) AS total,
@@ -953,7 +1030,7 @@ const REPORTS = {
       FROM sale_items si JOIN sales s ON s.id=si.sale_id LEFT JOIN products p ON p.id=si.product_id LEFT JOIN categories c ON c.id=p.category_id
       WHERE s.company_id=$1 AND s.status='completed' AND s.created_at::date BETWEEN $2 AND $3 GROUP BY 1 ORDER BY total DESC` },
   sales: { perm: 'sales.view', cols: [['day', 'Data'], ['count', 'Vendas'], ['gross', 'Bruto'], ['discount', 'Descontos'], ['total', 'Líquido'], ['fees', 'Taxas cartão/Pix'], ['profit', 'Lucro (após taxas)']],
-    sql: `SELECT to_char(created_at::date,'YYYY-MM-DD') AS day, count(*) AS count, sum(subtotal) AS gross, sum(discount) AS discount, sum(total) AS total, sum(fee_total) AS fees, sum(total-cost_total-fee_total) AS profit
+    sql: `SELECT to_char(created_at::date,'YYYY-MM-DD') AS day, count(*) AS count, sum(subtotal) AS gross, sum(discount) AS discount, sum(total - returned_total) AS total, sum(fee_total) AS fees, sum((total - returned_total)-(cost_total - returned_cost)-fee_total) AS profit
       FROM sales WHERE company_id=$1 AND status='completed' AND created_at::date BETWEEN $2 AND $3 GROUP BY 1 ORDER BY 1` },
   products: { perm: 'reports.view', cols: [['name', 'Produto'], ['category', 'Categoria'], ['qty', 'Quantidade'], ['total', 'Faturamento'], ['profit', 'Lucro bruto'], ['margin', 'Margem %']],
     sql: `SELECT COALESCE(p.name, 'Avulso: ' || si.description) AS name, max(cat.name) AS category, sum(si.quantity) AS qty, sum(si.total) AS total, sum(si.total - si.unit_cost*si.quantity) AS profit,
@@ -964,13 +1041,13 @@ const REPORTS = {
     sql: `SELECT p.name, max(cat.name) AS category, COALESCE(sum(s.quantity),0) AS quantity, p.min_stock, round(COALESCE(sum(s.quantity),0)*p.cost,2) AS cost_value, round(COALESCE(sum(s.quantity),0)*p.price,2) AS price_value
       FROM products p LEFT JOIN stock s ON s.product_id=p.id LEFT JOIN categories cat ON cat.id=p.category_id WHERE p.company_id=$1 AND p.active AND $2::text IS NOT NULL AND $3::text IS NOT NULL GROUP BY p.id ORDER BY p.name` },
   sellers: { perm: 'reports.view', cols: [['name', 'Vendedor'], ['count', 'Vendas'], ['total', 'Total'], ['ticket', 'Ticket médio']],
-    sql: `SELECT COALESCE(u.name,'—') AS name, count(*) AS count, sum(s.total) AS total, round(avg(s.total),2) AS ticket FROM sales s LEFT JOIN users u ON u.id=s.seller_id
+    sql: `SELECT COALESCE(u.name,'—') AS name, count(*) AS count, sum(s.total - s.returned_total) AS total, round(avg(s.total - s.returned_total),2) AS ticket FROM sales s LEFT JOIN users u ON u.id=s.seller_id
       WHERE s.company_id=$1 AND s.status='completed' AND s.created_at::date BETWEEN $2 AND $3 GROUP BY u.name ORDER BY total DESC` },
   cash: { perm: 'finance.view', cols: [['id', 'Caixa'], ['branch', 'Loja'], ['opened_at', 'Abertura'], ['closed_at', 'Fechamento'], ['expected_amount', 'Esperado'], ['closing_amount', 'Contado'], ['difference', 'Diferença']],
     sql: `SELECT cr.id, b.name AS branch, to_char(cr.opened_at,'DD/MM/YYYY HH24:MI') AS opened_at, to_char(cr.closed_at,'DD/MM/YYYY HH24:MI') AS closed_at, cr.expected_amount, cr.closing_amount, cr.difference
       FROM cash_registers cr JOIN branches b ON b.id=cr.branch_id WHERE cr.company_id=$1 AND cr.opened_at::date BETWEEN $2 AND $3 ORDER BY cr.id DESC` },
   customers: { perm: 'reports.view', cols: [['name', 'Cliente'], ['purchases', 'Compras'], ['total', 'Total comprado'], ['open_balance', 'Em aberto']],
-    sql: `SELECT c.name, count(s.id) AS purchases, COALESCE(sum(s.total),0) AS total,
+    sql: `SELECT c.name, count(s.id) AS purchases, COALESCE(sum(s.total - s.returned_total),0) AS total,
       (SELECT COALESCE(sum(amount),0) FROM accounts_receivable a WHERE a.customer_id=c.id AND a.status='open') AS open_balance
       FROM customers c LEFT JOIN sales s ON s.customer_id=c.id AND s.status='completed' AND s.created_at::date BETWEEN $2 AND $3 WHERE c.company_id=$1 GROUP BY c.id ORDER BY total DESC` },
   suppliers: { perm: 'reports.view', module: 'suppliers', cols: [['name', 'Fornecedor'], ['purchases', 'Compras'], ['total', 'Total']],

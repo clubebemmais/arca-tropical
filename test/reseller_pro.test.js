@@ -29,7 +29,7 @@ test('funil com visitas, pagina propria, demonstracao pelo link e cadastro com r
   const pg = await fetch(`${h.base()}/r/${code.toLowerCase()}`);
   assert.equal(pg.status, 200); const html = await pg.text();
   assert.match(html, /Carla/); assert.match(html, new RegExp(`cadastro\\?ref=${code}`));
-  assert.equal((await fetch(`${h.base()}/r/naoexiste`)).status, 200, 'cai no site (SPA)');
+  assert.equal((await fetch(`${h.base()}/r/naoexiste`)).status, 404, 'mostra o site, mas responde 404');
 
   const dm = await api(rt, 'POST', '/api/reseller/demos', { prospect_name: 'Padaria Pão Quente', prospect_phone: '11944443333', hours: 24 });
   assert.equal(dm.status, 201, JSON.stringify(dm.data));
