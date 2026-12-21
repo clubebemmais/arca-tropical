@@ -27,7 +27,7 @@ async function soForm(o, kind, staff, after) {
   const [customers, products] = await Promise.all([GET('/store/customers'), GET('/store/products')]);
   const isAg = (o?.kind || kind) === 'agenda';
   let items = (o?.items || []).map((i) => ({ ...i }));
-  const m = modal({ title: o ? `${isAg ? 'Agendamento' : 'OS'} nº ${o.number}` : isAg ? 'Novo agendamento' : 'Nova ordem de serviço', size: 'lg', footer: true, body: html`<form class="form" id="sof">
+  const m = modal({ title: o?.id ? `${isAg ? 'Agendamento' : 'OS'} nº ${o.number}` : isAg ? 'Novo agendamento' : 'Nova ordem de serviço', size: 'lg', footer: true, body: html`<form class="form" id="sof">
     <label class="f c6">Cliente cadastrado<select name="customer_id"><option value="">— digitar nome —</option>${customers.filter((c) => c.active !== false).map((c) => html`<option value="${c.id}" ${Number(o?.customer_id) === Number(c.id) ? raw('selected') : ''}>${c.name}</option>`)}</select></label>
     <label class="f c6">Nome do cliente *<input name="customer_name" value="${o?.customer_name || ''}"></label>
     <label class="f c6">WhatsApp / telefone<input name="phone" value="${o?.phone || ''}" inputmode="tel"></label>
@@ -38,10 +38,13 @@ async function soForm(o, kind, staff, after) {
     <label class="f c3">Responsável<select name="assigned_to"><option value="">—</option>${staff.map((s) => html`<option value="${s.id}" ${Number(o?.assigned_to) === Number(s.id) ? raw('selected') : ''}>${s.name}</option>`)}</select></label>
     <label class="f c6">Valor do serviço (mão de obra)<input type="number" step="0.01" min="0" name="price" value="${o?.price ?? ''}"></label>
     <label class="f c12">Detalhes<textarea name="description" rows="2">${o?.description || ''}</textarea></label>
+    <div class="c12" id="sox"></div>
     <div class="c12"><div class="sec">Peças e produtos</div><div id="soi"></div>
       <div class="row" style="gap:6px;margin-top:6px"><input list="sopl" id="sop" placeholder="Buscar produto pelo nome ou código" style="flex:1"><datalist id="sopl">${products.filter((p) => p.active && p.kind !== 'group').map((p) => html`<option value="${p.name}">${p.barcode || ''}</option>`)}</datalist><button type="button" class="btn ghost sm" id="sopa">+ Produto</button><button type="button" class="btn ghost sm" id="sofr">+ Peça avulsa</button></div></div>
     <label class="f c12">Observações internas<textarea name="notes" rows="2">${o?.notes || ''}</textarea></label></form>` });
   const form = $('#sof', m.body);
+  let sxGet = null;
+  if (typeof soExtraForm === 'function') soExtraForm($('#sox', m.body), o, isAg).then((g) => { sxGet = g; }).catch(() => {});
   form.customer_id.onchange = () => { const c = customers.find((x) => String(x.id) === form.customer_id.value); if (c) { form.customer_name.value = c.name; if (!form.phone.value) form.phone.value = c.whatsapp || c.phone || ''; } };
   const drawItems = () => {
     mount($('#soi', m.body), items.length ? html`<div class="so-items">${items.map((i, k) => html`<div><span class="grow">${i.description}</span><input type="number" step="any" min="0.001" value="${i.quantity}" data-q="${k}" aria-label="Quantidade"><input type="number" step="0.01" min="0" value="${i.unit_price}" data-p="${k}" aria-label="Preço" ${i.product_id ? raw('readonly title="Preço do cadastro do produto"') : ''}><b>${fmt.money(i.quantity * i.unit_price)}</b><button type="button" class="linkbtn" data-x="${k}">✕</button></div>`)}</div>` : html`<p class="small muted">Nenhuma peça.</p>`);
@@ -58,8 +61,9 @@ async function soForm(o, kind, staff, after) {
     const f = form.elements; const body = { kind: o?.kind || kind, customer_id: f.customer_id.value ? Number(f.customer_id.value) : null, customer_name: f.customer_name.value.trim(), phone: f.phone.value.trim(), title: f.title.value.trim(), equipment: f.equipment?.value.trim() || null,
       scheduled_at: f.scheduled_at.value || null, duration_min: Number(f.duration_min.value) || 60, assigned_to: f.assigned_to.value ? Number(f.assigned_to.value) : null, price: Number(f.price.value) || 0, description: f.description.value.trim(), notes: f.notes.value.trim(), items: items.map((i) => ({ product_id: i.product_id || null, description: i.description, quantity: Number(i.quantity), unit_price: Number(i.unit_price) })), force };
     try {
-      const r = o ? await PUT('/store/service-orders/' + o.id, body) : await POST('/store/service-orders', body);
-      m.close(); toast(o ? 'Salvo' : `${isAg ? 'Agendamento' : 'OS'} nº ${r.number} criado`, 'ok'); after?.(r);
+      Object.assign(body, sxGet ? sxGet() : {});
+      const r = o?.id ? await PUT('/store/service-orders/' + o.id, body) : await POST('/store/service-orders', body);
+      m.close(); toast(o?.id ? 'Salvo' : `${isAg ? 'Agendamento' : 'OS'} nº ${r.number} criado`, 'ok'); after?.(r);
     } catch (e) {
       if (e.data?.details?.code === 'SLOT_TAKEN' || /Horário ocupado/.test(e.message)) { if (await confirmBox(e.message + '. Agendar mesmo assim?', { danger: false, okLabel: 'Agendar mesmo assim' })) return save(true); return; }
       throw e;
@@ -75,6 +79,7 @@ async function soOpen(id, staff, refresh) {
   const total = soTotal(o);
   const m = modal({ title: `${isAg ? '📅 Agendamento' : '🛠️ OS'} nº ${o.number}`, size: 'lg', footer: true, body: html`<div class="so-head"><div><h3 style="margin:0">${o.title}</h3><p class="muted" style="margin:4px 0">${o.customer_name}${o.phone ? ' · ' + o.phone : ''}${o.equipment ? ' · ' + o.equipment : ''}</p>
       <p style="margin:4px 0">${soBadge(o.status)} ${o.scheduled_at ? html`<span class="badge gray">📅 ${fmt.dt(o.scheduled_at)} · ${o.duration_min} min</span>` : ''} ${o.assigned_name ? html`<span class="badge gray">👤 ${o.assigned_name}</span>` : ''} ${o.sale_id ? html`<span class="badge green">Cobrado · venda #${o.sale_id}</span>` : ''}</p></div><div class="so-tot"><small>Total</small><b>${fmt.money(total)}</b></div></div>
+    <div id="soxo"></div>
     ${o.description ? html`<p>${o.description}</p>` : ''}
     ${o.items.length || Number(o.price) ? html`<table class="mini"><tbody>${o.items.map((i) => html`<tr><td>${i.description}</td><td class="num">${fmt.num(i.quantity)} × ${fmt.money(i.unit_price)}</td><td class="num">${fmt.money(i.quantity * i.unit_price)}</td></tr>`)}${Number(o.price) ? html`<tr><td>Serviço (mão de obra)</td><td></td><td class="num">${fmt.money(o.price)}</td></tr>` : ''}</tbody></table>` : ''}
     ${o.notes ? html`<p class="small muted">📝 ${o.notes}</p>` : ''}
@@ -82,6 +87,7 @@ async function soOpen(id, staff, refresh) {
     <div class="sec">Histórico</div><ul class="so-ev">${o.events.map((e) => html`<li><b>${SO_ST[e.status]?.[0] || e.status}</b> · ${fmt.dt(e.created_at)}${e.user_name ? ' · ' + e.user_name : ''}${e.note ? html`<br><span class="muted">${e.note}</span>` : ''}</li>`)}</ul>` });
   mount(m.footer, html`${o.phone ? html`<button class="btn ghost" id="sowa">💬 WhatsApp</button>` : ''}<button class="btn ghost" id="sopr">🖨 Imprimir</button>${o.sale_id ? '' : html`<button class="btn ghost" id="soed">Editar</button>`}<div class="grow"></div>${!o.sale_id && o.status !== 'cancelled' && can('sales.create') && total > 0 ? html`<button class="btn green" id="sopdv">💰 Cobrar no PDV</button>` : ''}`);
   const re = () => { m.close(); refresh?.(); };
+  if (typeof soExtraOpen === 'function') soExtraOpen($('#soxo', m.body), o, refresh, m).catch(() => {});
   $$('[data-st]', m.body).forEach((b) => b.onclick = () => guard(async () => {
     const st = b.dataset.st; let note = null;
     if (st === 'waiting' || st === 'cancelled') note = await new Promise((res) => { openForm({ title: st === 'waiting' ? 'Aguardando o quê?' : 'Motivo do cancelamento', size: 'sm', fields: [{ name: 'note', label: 'Observação', required: st === 'cancelled' }], onSubmit: async (v) => res(v.note || null) }); });
@@ -91,7 +97,7 @@ async function soOpen(id, staff, refresh) {
   }));
   const wa = $('#sowa', m.footer); if (wa) wa.onclick = () => openWa(o.phone, soWaText(o));
   $('#sopr', m.footer).onclick = () => { const co = App.state.me.company || {}; printHtml(raw(toHtml(html`<div class="so-print"><h2>${co.trade_name || ''}</h2><p>${isAg ? 'Agendamento' : 'Ordem de serviço'} nº <b>${o.number}</b> · ${fmt.dt(o.created_at)}</p>
-    <p><b>Cliente:</b> ${o.customer_name}${o.phone ? ' · ' + o.phone : ''}</p>${o.equipment ? html`<p><b>Aparelho/item:</b> ${o.equipment}</p>` : ''}<p><b>Serviço:</b> ${o.title}</p>${o.description ? html`<p>${o.description}</p>` : ''}${o.scheduled_at ? html`<p><b>Data:</b> ${fmt.dt(o.scheduled_at)}</p>` : ''}
+    <p><b>Cliente:</b> ${o.customer_name}${o.phone ? ' · ' + o.phone : ''}</p>${o.equipment ? html`<p><b>Aparelho/item:</b> ${o.equipment}</p>` : ''}<p><b>Serviço:</b> ${o.title}</p>${typeof soExtraPrint === 'function' ? soExtraPrint(o) : ''}${o.description ? html`<p>${o.description}</p>` : ''}${o.scheduled_at ? html`<p><b>Data:</b> ${fmt.dt(o.scheduled_at)}</p>` : ''}
     <table><tbody>${o.items.map((i) => html`<tr><td>${i.description}</td><td>${fmt.num(i.quantity)} × ${fmt.money(i.unit_price)}</td><td>${fmt.money(i.quantity * i.unit_price)}</td></tr>`)}${Number(o.price) ? html`<tr><td>Serviço</td><td></td><td>${fmt.money(o.price)}</td></tr>` : ''}<tr><td><b>Total</b></td><td></td><td><b>${fmt.money(total)}</b></td></tr></tbody></table>
     <p><b>Situação:</b> ${SO_ST[o.status][0]}</p><p style="margin-top:40px">______________________________<br>Assinatura do cliente</p></div>`)), 'a4'); };
   const ed = $('#soed', m.footer); if (ed) ed.onclick = () => { m.close(); soForm(o, o.kind, staff, refresh); };
@@ -100,6 +106,7 @@ async function soOpen(id, staff, refresh) {
 
 route('/loja/servicos', async (q) => {
   const page = layout('Serviços e agenda');
+  await Store.settings().catch(() => {});
   const view = q.v || 'agenda';
   const day = q.d || today();
   const weekEnd = (() => { const x = new Date(day + 'T12:00:00'); x.setDate(x.getDate() + 6); return localISO(x); })();
@@ -110,13 +117,17 @@ route('/loja/servicos', async (q) => {
   mount(page, html`${pgHero({ pill: '🛠️ Serviços', title: 'Agenda e ordens de serviço', text: 'Agende horários, abra ordens de serviço, avise o cliente pelo WhatsApp em cada etapa e cobre no PDV.',
       actions: writable() && can('sales.create') ? html`<button class="btn green" id="nag">📅 Novo agendamento</button><button class="btn" id="nos">🛠️ Nova OS</button>` : '',
       stats: [['Agendamentos hoje', todayN], ['OS em aberto', os.rows.filter((r) => !['delivered', 'cancelled', 'done'].includes(r.status)).length], ['Prontas para entregar', os.rows.filter((r) => r.status === 'done').length]] })}
-    ${pgChips('sov', [['agenda', '📅 Agenda da semana'], ['os', '🛠️ Ordens de serviço']], view)}<div id="sob"></div>`);
+    ${pgChips('sov', [['agenda', '📅 Agenda da semana'], ['os', '🛠️ Ordens de serviço'], ['ret', '🔁 Retornos'], ['pac', '🎟️ Pacotes'], ['com', '💰 Comissões'], ...(['owner', 'manager'].includes(App.state.me.user.role) ? [['online', '🌐 Agendamento online']] : [])], view)}<div id="sob"></div>`);
   pgBindChips('sov', (k) => go({ v: k }));
   const refresh = () => renderRoute();
   const nag = $('#nag'); if (nag) nag.onclick = () => soForm(null, 'agenda', staff, refresh);
   if (q.novo && writable() && can('sales.create')) { history.replaceState(null, '', '#/loja/servicos' + (view === 'os' ? '?v=os' : '')); soForm(null, q.novo === 'os' ? 'os' : 'agenda', staff, refresh); }
   const nos = $('#nos'); if (nos) nos.onclick = () => soForm(null, 'os', staff, refresh);
   const body = $('#sob');
+  if (view === 'ret') return guard(() => bizReturns(body));
+  if (view === 'pac') return guard(() => bizPackages(body));
+  if (view === 'com') return guard(() => bizCommissions(body, staff));
+  if (view === 'online') return guard(() => bizBookingCfg(body));
   if (view === 'agenda') {
     const days = Array.from({ length: 7 }, (_, i) => { const x = new Date(day + 'T12:00:00'); x.setDate(x.getDate() + i); return localISO(x); });
     mount(body, html`<div class="row space so-nav"><button class="btn ghost sm" id="sop7">◀ Semana anterior</button><input type="date" id="sod" value="${day}"><button class="btn ghost sm" id="son7">Próxima semana ▶</button></div>
@@ -142,12 +153,14 @@ async function tbOpen(id, products, refresh) {
     const live = t.items.filter((i) => i.status === 'ordered');
     mount($('#tbb', m.body), html`<p class="muted small">Aberta às ${soTime(t.opened_at)}${t.opened_by_name ? ' por ' + t.opened_by_name : ''} · ${t.people} pessoa(s)${t.customer_name ? ' · ' + t.customer_name : ''}</p>
       ${t.status === 'open' ? html`<div class="row" style="gap:6px"><input list="tbpl" id="tbp" placeholder="Produto (nome ou código)" style="flex:1" autocomplete="off"><datalist id="tbpl">${products.map((p) => html`<option value="${p.name}">${fmt.money(p.price)}</option>`)}</datalist><input type="number" id="tbq" value="1" min="0.001" step="any" style="width:70px" aria-label="Quantidade"><button class="btn green" id="tba">Lançar</button><button class="btn ghost" id="tbsc" title="Ler código">📷</button></div>
-      <input id="tbn" placeholder="Observação para a cozinha (opcional)" style="width:100%;margin-top:6px">` : ''}
-      <table class="mini" style="margin-top:10px"><tbody>${t.items.map((i) => html`<tr class="${i.status === 'cancelled' ? 'strike' : ''}"><td>${i.name}${i.notes ? html`<br><small class="muted">${i.notes}</small>` : ''}</td><td class="num">${fmt.num(i.quantity)} × ${fmt.money(i.unit_price)}</td><td class="num">${fmt.money(i.quantity * i.unit_price)}</td><td class="small muted">${soTime(i.created_at)}${i.added_by_name ? ' · ' + firstName(i.added_by_name) : ''}</td><td>${i.status === 'ordered' && t.status === 'open' ? html`<button class="linkbtn" data-rm="${i.id}">tirar</button>` : ''}</td></tr>`)}</tbody></table>
+      <input id="tbn" placeholder="Observação para a cozinha (opcional)" style="width:100%;margin-top:6px">
+      <div class="row wrap tb-qn">${(Store.cfg().tables?.quick_notes || []).map((n) => html`<button type="button" class="chip-btn" data-qn="${n}">${n}</button>`)}</div>` : ''}
+      <table class="mini" style="margin-top:10px"><tbody>${t.items.map((i) => html`<tr class="${i.status === 'cancelled' ? 'strike' : ''}"><td>${i.name}${i.notes ? html`<br><small class="muted">${i.notes}</small>` : ''}${i.status === 'ordered' && i.prep_status && i.prep_status !== 'served' ? html` <span class="badge ${i.prep_status === 'ready' ? 'green' : 'amber'} xs">${{ new: 'na fila', preparing: 'preparando', ready: 'pronto' }[i.prep_status]}</span>` : ''}</td><td class="num">${fmt.num(i.quantity)} × ${fmt.money(i.unit_price)}</td><td class="num">${fmt.money(i.quantity * i.unit_price)}</td><td class="small muted">${soTime(i.created_at)}${i.added_by_name ? ' · ' + firstName(i.added_by_name) : ''}</td><td>${i.status === 'ordered' && t.status === 'open' ? html`<button class="linkbtn" data-rm="${i.id}">tirar</button>` : ''}</td></tr>`)}</tbody></table>
       ${live.length ? '' : html`<div class="empty small">Nenhum item lançado ainda.</div>`}
       <div class="tb-tot"><div><small>Consumo</small><b>${fmt.money(t.subtotal)}</b></div>${t.service_pct ? html`<div><small>Serviço ${t.service_pct}%</small><b>${fmt.money(t.service)}</b></div>` : ''}<div><small>Total</small><b>${fmt.money(t.total)}</b></div>${t.people > 1 ? html`<div><small>Por pessoa (${t.people})</small><b>${fmt.money(t.total / t.people)}</b></div>` : ''}</div>`);
     if (t.status !== 'open') return;
     const add = () => guard(async () => { const v = $('#tbp', m.body).value.trim(); const p = products.find((x) => x.name === v || x.barcode === v || x.sku === v); if (!p) return toast('Produto não encontrado', 'err'); t = await POST(`/store/tabs/${t.id}/items`, { product_id: p.id, quantity: Number($('#tbq', m.body).value) || 1, notes: $('#tbn', m.body).value.trim() || null }); draw(); setTimeout(() => $('#tbp', m.body)?.focus(), 30); });
+    $$('[data-qn]', m.body).forEach((b) => b.onclick = () => { const i = $('#tbn', m.body); const cur = i.value.trim(); i.value = cur ? (cur.includes(b.dataset.qn) ? cur : cur + ', ' + b.dataset.qn) : b.dataset.qn; });
     $('#tba', m.body).onclick = add; $('#tbp', m.body).onkeydown = (e) => { if (e.key === 'Enter') { e.preventDefault(); add(); } };
     const sc = $('#tbsc', m.body); if (sc) sc.onclick = async () => { const code = await scanBarcode(); if (code) { $('#tbp', m.body).value = code; add(); } };
     $$('[data-rm]', m.body).forEach((b) => b.onclick = () => guard(async () => { if (!(await confirmBox('Tirar este item da comanda?'))) return; t = await DEL(`/store/tabs/${t.id}/items/${b.dataset.rm}`); draw(); }));
@@ -172,6 +185,7 @@ async function tbOpen(id, products, refresh) {
 
 route('/loja/comandas', async () => {
   const page = layout('Comandas e mesas');
+  await Store.settings().catch(() => {});
   const [d, products] = await Promise.all([GET('/store/tables'), GET('/store/products')]);
   const sell = products.filter((p) => p.active && p.kind !== 'group');
   const mgr = ['owner', 'manager'].includes(App.state.me.user.role);
@@ -179,7 +193,7 @@ route('/loja/comandas', async () => {
   const open = d.tables.filter((x) => x.tab_id).reduce((s, x) => s + Number(x.tab_total), 0) + d.tabs.reduce((s, x) => s + Number(x.tab_total), 0);
   const mins = (x) => Math.round((Date.now() - new Date(x).getTime()) / 60000);
   mount(page, html`${pgHero({ pill: '🍽️ Comandas', title: 'Mesas e comandas', text: 'Lance os pedidos por mesa ou comanda pelo celular. Na hora de pagar, a conta vai inteira para o PDV.',
-      actions: html`${writable() ? html`<button class="btn green" id="tbn">+ Comanda avulsa</button>` : ''}${mgr && writable() ? html`<button class="btn" id="tbm">Mesas</button><button class="btn" id="tbcfg">⚙ Taxa de serviço</button>` : ''}`,
+      actions: html`${writable() ? html`<button class="btn green" id="tbn">+ Comanda avulsa</button>` : ''}${mgr && writable() ? html`<button class="btn" id="tbm">Mesas</button><button class="btn" id="tbcfg">⚙ Taxa e cozinha</button>` : ''}`,
       stats: [['Mesas ocupadas', `${busy}/${d.tables.length}`], ['Comandas avulsas', d.tabs.length], ['Em aberto', fmt.money(open)]] })}
     ${d.tables.length ? html`<div class="tb-grid">${d.tables.map((x) => html`<button class="tb-card ${x.tab_id ? 'busy' : ''}" data-t="${x.id}" data-tab="${x.tab_id || ''}"><b>${x.name}</b>${x.tab_id ? html`<span>${fmt.money(x.tab_total)}</span><small>${mins(x.opened_at)} min · ${x.people} pess.</small>` : html`<small>Livre · ${x.seats} lugares</small>`}</button>`)}</div>`
       : html`<div class="empty">${mgr ? html`Cadastre as mesas em <b>Mesas</b> ou use comandas avulsas (balcão, delivery, cartão numerado).` : 'Nenhuma mesa cadastrada. Use comanda avulsa.'}</div>`}
@@ -206,8 +220,9 @@ route('/loja/comandas', async () => {
     $$('[data-del]', mm.body).forEach((b) => b.onclick = () => guard(async () => { await DEL('/store/tables/' + b.dataset.del); b.closest('li').remove(); }));
     mm.el.addEventListener('click', (e) => { if (e.target.closest('[data-close]')) refresh(); });
   };
-  const cf = $('#tbcfg'); if (cf) cf.onclick = () => openForm({ title: 'Taxa de serviço', size: 'sm', fields: [{ name: 'service_pct', label: 'Taxa de serviço (%)', type: 'number', help: 'Use 0 para não cobrar. No fechamento sempre dá para tirar a taxa.' }], values: { service_pct: d.service_pct },
-    onSubmit: async (v) => { await PUT('/store/settings', { tables: { enabled: true, service_pct: Number(v.service_pct) || 0 } }); await Store.settings(true); toast('Salvo', 'ok'); refresh(); } });
+  const cf = $('#tbcfg'); if (cf) cf.onclick = () => openForm({ title: 'Comandas: taxa e cozinha', size: 'sm', fields: [{ name: 'service_pct', label: 'Taxa de serviço (%)', type: 'number', help: 'Use 0 para não cobrar. No fechamento sempre dá para tirar a taxa.' },
+      { name: 'quick_notes', label: 'Recados rápidos para a cozinha (um por linha)', type: 'textarea', keepEmpty: true }], values: { service_pct: d.service_pct, quick_notes: (Store.cfg().tables?.quick_notes || []).join('\n') },
+    onSubmit: async (v) => { await PUT('/store/settings', { tables: { enabled: true, service_pct: Number(v.service_pct) || 0, quick_notes: String(v.quick_notes || '').split('\n').map((x) => x.trim().slice(0, 40)).filter(Boolean).slice(0, 30) } }); await Store.settings(true); toast('Salvo', 'ok'); refresh(); } });
 }, { ...S, can: () => can('sales.create') });
 
 // ---------------- MENSALIDADES ----------------

@@ -187,3 +187,20 @@ route('/master/atendimento', async (q) => {
     }
   }, tab);
 }, M);
+
+// ---------------- CLIENTES POR RAMO ----------------
+route('/master/ramos', async () => {
+  const page = layout('Clientes por ramo');
+  const d = await GET('/master/business-report');
+  const top = [...d.rows].filter((r) => r.type !== 'none').sort((a, b) => b.mrr - a.mrr)[0];
+  const best = [...d.rows].filter((r) => r.type !== 'none' && r.paying >= 3).sort((a, b) => a.churn_pct - b.churn_pct)[0];
+  const max = Math.max(1, ...d.rows.map((r) => Number(r.mrr)));
+  mount(page, html`${pgHero({ pill: '🏪 Ramos', title: 'Clientes por tipo de comércio', text: 'Quantos clientes cada ramo tem, quanto paga por mês, quantos cancelam e quanto usam o sistema. Use para decidir onde anunciar e o que melhorar primeiro.',
+      stats: [['Receita mensal (MRR)', fmt.money(d.total_mrr)], ['Ramo que mais fatura', top ? `${top.icon} ${top.label}` : '—'], ['Menor cancelamento', best ? `${best.icon} ${best.label}` : '—']] })}
+    <div class="card"><div class="biz-bars">${d.rows.filter((r) => Number(r.mrr) > 0).map((r) => html`<div><span>${r.icon} ${r.label}</span><div class="bar"><i style="width:${Math.max(2, Number(r.mrr) / max * 100)}%"></i></div><b>${fmt.money(r.mrr)}</b></div>`)}</div></div>
+    <div class="card" id="rmt"></div>`);
+  dataTable($('#rmt'), { rows: d.rows, search: false, onRow: (r) => go('/master/empresas' + qs({ tipo: r.type })),
+    columns: [{ key: 'label', label: 'Ramo', fmt: (v, r) => `${r.icon} ${v}` }, { key: 'companies', label: 'Clientes', num: true }, { key: 'paying', label: 'Pagantes', num: true }, { key: 'trial', label: 'Em teste', num: true },
+      { key: 'overdue', label: 'Em atraso', num: true }, { key: 'mrr', label: 'MRR', num: true, fmt: (v) => fmt.money(v) }, { key: 'new_30d', label: 'Novos (30 dias)', num: true }, { key: 'demos_30d', label: 'Demonstrações (30 dias)', num: true },
+      { key: 'churn_pct', label: 'Cancelamento 90 dias', num: true, fmt: (v) => `${fmt.num(v)}%` }, { key: 'sales_30d_avg', label: 'Vendas/mês por loja', num: true, fmt: (v) => fmt.num(v) }] });
+}, M);

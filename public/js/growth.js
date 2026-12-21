@@ -369,7 +369,7 @@ async function storeSettingsPanel(container) {
     form.onsubmit = (e) => { e.preventDefault(); guard(async () => { await PUT('/store/settings', build(readForm(form, fields))); await Store.settings(true); toast('Configurações salvas', 'ok'); }); };
     return form;
   };
-  tabs($('#stabs', container), ['🧾 Cupom', '🎁 Cashback', '💳 Taxas', '📧 Avisos', '⚡ Pix automático', '📝 Orçamentos', '⭐ Fidelidade', '💬 Mensagens WhatsApp', '📊 Resumo mensal'], (i, body) => {
+  tabs($('#stabs', container), ['🧾 Cupom', '🎁 Cashback', '💳 Taxas', '📧 Avisos', '⚡ Pix automático', '📝 Orçamentos', '⭐ Fidelidade', '💬 Mensagens WhatsApp', '📊 Resumo mensal', '⚖️ Balança e serviços'], (i, body) => {
     mount(body, '');
     if (i === 0) sectionForm(body, [{ name: 'width', label: 'Papel padrão do cupom', type: 'select', empty: false, options: [['58', 'Bobina 58 mm'], ['80', 'Bobina 80 mm'], ['a4', 'Folha A4']], col: 6 },
       { name: 'show_cashback', label: 'Mostrar cashback e saldo no cupom', type: 'checkbox', col: 6 }, { name: 'footer', label: 'Mensagem no rodapé do cupom', type: 'textarea', placeholder: 'Ex.: Trocas em até 30 dias com este comprovante. Obrigado e volte sempre!' }],
@@ -409,6 +409,14 @@ async function storeSettingsPanel(container) {
       html`<p class="small muted c12">Deixe em branco para usar a mensagem padrão. Pode usar: <b>{nome}</b>, <b>{loja}</b>; na cobrança também <b>{parcelas}</b> e <b>{total}</b>; no lembrete de conta <b>{descricao}</b>, <b>{valor}</b> e <b>{vencimento}</b>.</p>`);
     if (i === 8) sectionForm(body, [{ name: 'enabled', label: 'Receber o resumo do mês por e-mail (todo dia 1º)', type: 'checkbox' }, { name: 'email', label: 'E-mail (em branco = e-mail do proprietário)', type: 'email' }],
       s.monthly_report || {}, (v) => ({ monthly_report: { enabled: v.enabled, email: v.email || '' } }), html`<p class="small muted c12">Vendas, lucro, campeões de venda, meta e as contas do mês seguinte. <a href="#/loja/resumo">Ver o resumo do mês passado</a>.</p>`);
+    if (i === 9) sectionForm(body, [{ type: 'section', label: '⚖️ Etiqueta da balança no PDV' }, { name: 'enabled', label: 'Ler etiquetas de balança (código que começa com 2)', type: 'checkbox' },
+      { name: 'code_digits', label: 'Dígitos do código do produto', type: 'select', empty: false, options: [['4', '4 dígitos'], ['5', '5 dígitos'], ['6', '6 dígitos']], col: 6 },
+      { name: 'mode', label: 'A etiqueta traz', type: 'select', empty: false, options: [['price', 'O preço total'], ['weight', 'O peso (gramas)']], col: 6 },
+      { type: 'section', label: '🛠️ Ordens de serviço' }, { name: 'warranty_days', label: 'Garantia padrão (dias)', type: 'number', step: '1', col: 6 },
+      { type: 'section', label: '🏋️ Academia' }, { name: 'absent_days', label: 'Considerar aluno sumido depois de (dias sem check-in)', type: 'number', step: '1', col: 6 }],
+      { ...(s.scale || {}), code_digits: String(s.scale?.code_digits || 4), warranty_days: s.services?.warranty_days ?? 90, absent_days: s.gym?.absent_days ?? 10 },
+      (v) => ({ scale: { enabled: v.enabled, code_digits: Number(v.code_digits), mode: v.mode }, services: { warranty_days: Number(v.warranty_days ?? 90) }, gym: { absent_days: Number(v.absent_days || 10) } }),
+      html`<p class="small muted c12">Balança: cadastre no produto o <b>código interno</b> igual ao código da balança e a unidade KG. Exemplo de etiqueta: 2 0123 01590 X = produto 0123, R$ 15,90 (ou 1,590 kg).</p>`);
   });
 }
 

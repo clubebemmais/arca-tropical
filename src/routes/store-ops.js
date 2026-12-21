@@ -45,6 +45,12 @@ const soSchema = z.object({
   duration_min: z.coerce.number().int().min(5).max(24 * 60).default(60),
   assigned_to: z.coerce.number().int().optional().nullable(),
   price: money.default(0), items: z.array(soItem).max(100).default([]), notes: opt(2000), force: z.boolean().optional(),
+  asset_id: z.coerce.number().int().positive().optional().nullable(),
+  km: z.coerce.number().int().min(0).max(5000000).optional().nullable().or(z.literal('')).transform((v) => (v === '' || v == null ? null : v)),
+  checklist: z.record(z.string().max(40), z.enum(['ok', 'bad', 'na'])).refine((o) => Object.keys(o).length <= 30, 'Checklist grande demais').default({}),
+  device_pass: z.string().max(60).optional().nullable(),
+  warranty_days: z.coerce.number().int().min(0).max(3650).optional().nullable().or(z.literal('')).transform((v) => (v === '' || v == null ? null : v)),
+  return_on: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional().nullable().or(z.literal('')).transform((v) => v || null),
 });
 
 /** Itens avulsos que vieram de uma comanda ou OS ja registradas (nao precisam de autorizacao de supervisor no PDV). */
@@ -86,8 +92,11 @@ async function linkSale(c, companyId, saleId, { tab_id, service_order_id }) {
 function storeRoutes(router, { cid }) {
   // ================= U1 ORDENS DE SERVICO E AGENDAMENTOS =================
   const soLoad = async (req, id) => {
-    const o = (await db.query('SELECT s.*, u.name AS assigned_name FROM service_orders s LEFT JOIN users u ON u.id=s.assigned_to WHERE s.id=$1 AND s.company_id=$2', [id, cid(req)])).rows[0];
+    const o = (await db.query(`SELECT s.*, u.name AS assigned_name, a.kind AS asset_kind, a.name AS asset_name, a.ident AS asset_ident, a.data AS asset_data
+      FROM service_orders s LEFT JOIN users u ON u.id=s.assigned_to LEFT JOIN customer_assets a ON a.id=s.asset_id WHERE s.id=$1 AND s.company_id=$2`, [id, cid(req)])).rows[0];
     if (!o) throw new HttpError(404, 'Ordem de serviço não encontrada');
+    o.has_device_pass = !!o.device_pass_enc; delete o.device_pass_enc;
+    if (o.warranty_days && o.done_at) { const d = new Date(o.done_at); d.setDate(d.getDate() + o.warranty_days); o.warranty_until = localDay(d); }
     o.events = (await db.query('SELECT e.*, u.name AS user_name FROM service_order_events e LEFT JOIN users u ON u.id=e.user_id WHERE e.order_id=$1 ORDER BY e.id', [o.id])).rows;
     return o;
   };
@@ -97,6 +106,12 @@ function storeRoutes(router, { cid }) {
       if (!cu) throw new HttpError(400, 'Cliente inválido');
       if (!d.customer_name) d.customer_name = cu.name;
       if (!d.phone) d.phone = cu.whatsapp || cu.phone || null;
+    }
+    if (d.asset_id) {
+      const a = (await db.query('SELECT customer_id FROM customer_assets WHERE id=$1 AND company_id=$2', [d.asset_id, cid(req)])).rows[0];
+      if (!a) throw new HttpError(400, 'Veículo, aparelho ou pet inválido');
+      if (!d.customer_id && a.customer_id) d.customer_id = Number(a.customer_id);
+      if (!d.customer_name && a.customer_id) d.customer_name = (await db.query('SELECT name FROM customers WHERE id=$1', [a.customer_id])).rows[0]?.name || '';
     }
     if (!d.customer_name) throw new HttpError(400, 'Informe o cliente');
     if (d.assigned_to && !(await db.query("SELECT 1 FROM users WHERE id=$1 AND company_id=$2 AND status='active'", [d.assigned_to, cid(req)])).rowCount) throw new HttpError(400, 'Responsável inválido');
@@ -118,11 +133,12 @@ function storeRoutes(router, { cid }) {
     else if (q.status && SO_STATUS.includes(q.status)) { p.push(q.status); w.push(`s.status=$${p.length}`); }
     if (q.from) { p.push(q.from); w.push(`s.scheduled_at >= $${p.length}::date`); }
     if (q.to) { p.push(q.to); w.push(`s.scheduled_at < $${p.length}::date + 1`); }
-    if (q.q) { p.push('%' + q.q.toLowerCase() + '%'); const a = p.length; p.push(q.q.trim()); w.push(`(lower(s.customer_name) LIKE $${a} OR lower(s.title) LIKE $${a} OR lower(COALESCE(s.equipment,'')) LIKE $${a} OR s.number::text = $${a + 1})`); }
+    if (q.q) { p.push('%' + q.q.toLowerCase() + '%'); const a = p.length; p.push(q.q.trim()); w.push(`(lower(s.customer_name) LIKE $${a} OR lower(s.title) LIKE $${a} OR lower(COALESCE(s.equipment,'')) LIKE $${a} OR lower(COALESCE(a.ident,'')) LIKE $${a} OR lower(COALESCE(a.name,'')) LIKE $${a} OR s.number::text = $${a + 1})`); }
+    if (req.query.asset_id) { p.push(Number(req.query.asset_id) || 0); w.push(`s.asset_id=$${p.length}`); }
     const rows = (await db.query(`SELECT s.id, s.number, s.kind, s.customer_id, s.customer_name, s.phone, s.title, s.equipment, s.scheduled_at, s.duration_min, s.assigned_to, u.name AS assigned_name,
-        s.status, s.price, s.items, s.sale_id, s.created_at, s.updated_at, s.done_at,
+        s.status, s.price, s.items, s.sale_id, s.created_at, s.updated_at, s.done_at, s.asset_id, s.return_on, s.source, a.name AS asset_name, a.ident AS asset_ident,
         round(s.price + COALESCE((SELECT sum((i->>'quantity')::numeric * (i->>'unit_price')::numeric) FROM jsonb_array_elements(s.items) i),0), 2) AS total
-      FROM service_orders s LEFT JOIN users u ON u.id=s.assigned_to WHERE ${w.join(' AND ')}
+      FROM service_orders s LEFT JOIN users u ON u.id=s.assigned_to LEFT JOIN customer_assets a ON a.id=s.asset_id WHERE ${w.join(' AND ')}
       ORDER BY CASE WHEN s.kind='agenda' THEN s.scheduled_at END ASC NULLS LAST, s.id DESC LIMIT 500`, p)).rows;
     const staff = (await db.query("SELECT id, name FROM users WHERE company_id=$1 AND status='active' ORDER BY name", [cid(req)])).rows;
     res.json({ rows, staff, labels: SO_LABEL });
@@ -136,9 +152,11 @@ function storeRoutes(router, { cid }) {
       await c.query('SELECT pg_advisory_xact_lock(hashtext($1))', ['so:' + cid(req)]);
       const n = (await c.query('SELECT COALESCE(max(number),0)+1 AS n FROM service_orders WHERE company_id=$1', [cid(req)])).rows[0].n;
       const st = d.kind === 'agenda' ? 'scheduled' : 'open';
-      const o = (await c.query(`INSERT INTO service_orders (company_id, number, kind, customer_id, customer_name, phone, title, equipment, description, scheduled_at, duration_min, assigned_to, status, price, items, notes, created_by)
-        VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17) RETURNING *`,
-      [cid(req), n, d.kind, d.customer_id || null, d.customer_name, d.phone, d.title, d.equipment, d.description, d.scheduled_at, d.duration_min, d.assigned_to || null, st, round2(d.price), JSON.stringify(d.items), d.notes, req.user.id])).rows[0];
+      const o = (await c.query(`INSERT INTO service_orders (company_id, number, kind, customer_id, customer_name, phone, title, equipment, description, scheduled_at, duration_min, assigned_to, status, price, items, notes, created_by,
+          asset_id, km, checklist, device_pass_enc, warranty_days, return_on)
+        VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23) RETURNING *`,
+      [cid(req), n, d.kind, d.customer_id || null, d.customer_name, d.phone, d.title, d.equipment, d.description, d.scheduled_at, d.duration_min, d.assigned_to || null, st, round2(d.price), JSON.stringify(d.items), d.notes, req.user.id,
+        d.asset_id || null, d.km, JSON.stringify(d.checklist), d.device_pass ? sec.encrypt(d.device_pass) : null, d.warranty_days, d.return_on])).rows[0];
       await c.query('INSERT INTO service_order_events (order_id, company_id, status, note, user_id) VALUES ($1,$2,$3,$4,$5)', [o.id, cid(req), st, d.kind === 'agenda' ? 'Agendamento criado' : 'Ordem de serviço aberta', req.user.id]);
       return o;
     });
@@ -151,8 +169,10 @@ function storeRoutes(router, { cid }) {
     if (cur.sale_id) throw new HttpError(409, 'Esta ordem já foi cobrada e não pode mais ser alterada');
     const d = parse(soSchema, { kind: cur.kind, ...req.body });
     await soCheck(req, d, cur.id);
-    await db.query(`UPDATE service_orders SET customer_id=$3, customer_name=$4, phone=$5, title=$6, equipment=$7, description=$8, scheduled_at=$9, duration_min=$10, assigned_to=$11, price=$12, items=$13, notes=$14, updated_at=now()
-      WHERE id=$1 AND company_id=$2`, [cur.id, cid(req), d.customer_id || null, d.customer_name, d.phone, d.title, d.equipment, d.description, d.scheduled_at, d.duration_min, d.assigned_to || null, round2(d.price), JSON.stringify(d.items), d.notes]);
+    await db.query(`UPDATE service_orders SET customer_id=$3, customer_name=$4, phone=$5, title=$6, equipment=$7, description=$8, scheduled_at=$9, duration_min=$10, assigned_to=$11, price=$12, items=$13, notes=$14,
+        asset_id=$15, km=$16, checklist=$17, warranty_days=$18, return_on=$19, device_pass_enc=CASE WHEN $20::boolean THEN $21 ELSE device_pass_enc END, updated_at=now()
+      WHERE id=$1 AND company_id=$2`, [cur.id, cid(req), d.customer_id || null, d.customer_name, d.phone, d.title, d.equipment, d.description, d.scheduled_at, d.duration_min, d.assigned_to || null, round2(d.price), JSON.stringify(d.items), d.notes,
+      d.asset_id || null, d.km, JSON.stringify(d.checklist), d.warranty_days, d.return_on, d.device_pass !== undefined, d.device_pass ? sec.encrypt(d.device_pass) : null]);
     await audit({ req, action: 'service_order.updated', entity: 'service_orders', entityId: cur.id });
     res.json(await soLoad(req, cur.id));
   });
@@ -205,6 +225,15 @@ function storeRoutes(router, { cid }) {
       const nx = out.next_at ? (await q("SELECT customer_name, title FROM service_orders WHERE company_id=$1 AND kind='agenda' AND status='scheduled' AND scheduled_at=$2 LIMIT 1", [out.next_at])) : null;
       out.next = nx ? { ...nx, at: out.next_at } : null;
       out.services_month = Number((await q("SELECT COALESCE(sum(total),0) AS v FROM sales WHERE company_id=$1 AND status='completed' AND service_order_id IS NOT NULL AND created_at >= date_trunc('month', now())")).v);
+      out.returns_due = (await q("SELECT count(*)::int AS n FROM service_orders WHERE company_id=$1 AND return_on IS NOT NULL AND return_done_at IS NULL AND status<>'cancelled' AND return_on <= $2::date + 7", [day])).n;
+      out.online_week = (await q("SELECT count(*)::int AS n FROM service_orders WHERE company_id=$1 AND source='online' AND created_at >= now() - interval '7 days'")).n;
+    }
+    if (t.focus === 'gym') {
+      const absent = (await storeSettings.get(id)).gym.absent_days;
+      Object.assign(out, await q(`SELECT (SELECT count(*) FROM gym_checkins WHERE company_id=$1 AND (at AT TIME ZONE 'America/Sao_Paulo')::date = $2::date)::int AS checkins_today,
+          (SELECT count(*) FROM customers c WHERE c.company_id=$1 AND EXISTS (SELECT 1 FROM customer_plans p WHERE p.customer_id=c.id AND p.active)
+            AND NOT EXISTS (SELECT 1 FROM gym_checkins g WHERE g.customer_id=c.id AND g.at > now() - make_interval(days => $3::int)))::int AS absent_n`, [day, absent]));
+      out.absent_days = absent;
     }
     if (t.focus === 'gym' || t.features.includes('plans')) {
       Object.assign(out, await q(`SELECT (SELECT count(*) FROM customer_plans WHERE company_id=$1 AND active)::int AS members,
@@ -218,6 +247,7 @@ function storeRoutes(router, { cid }) {
           count(*) FILTER (WHERE table_id IS NOT NULL)::int AS tables_busy, count(*)::int AS tabs_open,
           COALESCE((SELECT sum(quantity*unit_price) FROM tab_items i JOIN tabs tb ON tb.id=i.tab_id WHERE tb.company_id=$1 AND tb.status='open' AND i.status='ordered'),0) AS tabs_total,
           min(opened_at) AS oldest FROM tabs WHERE company_id=$1 AND status='open'`));
+      out.kitchen_waiting = (await q("SELECT count(*)::int AS n FROM tab_items i JOIN tabs t ON t.id=i.tab_id WHERE i.company_id=$1 AND i.status='ordered' AND t.status='open' AND i.prep_status IN ('new','preparing')")).n;
       out.top_today = (await db.query(`SELECT COALESCE(p.name, i.description) AS name, sum(i.quantity) AS q FROM sale_items i JOIN sales s ON s.id=i.sale_id LEFT JOIN products p ON p.id=i.product_id
         WHERE s.company_id=$1 AND s.status='completed' AND s.created_at >= $2::date GROUP BY 1 ORDER BY 2 DESC LIMIT 3`, [id, day])).rows;
     }

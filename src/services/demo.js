@@ -234,6 +234,64 @@ async function purgeCompany(companyId) {
   });
 }
 
+/** Ajusta a demonstracao ao ramo escolhido no site: nome, tipo de comercio e alguns registros de exemplo do ramo. */
+async function seedBusiness(companyId, type) {
+  const { TYPES, applyBusinessType } = require('../lib/businessTypes');
+  const t = TYPES[type]; if (!t) return;
+  await applyBusinessType(companyId, type);
+  await db.query('UPDATE companies SET trade_name=$2 WHERE id=$1', [companyId, `${t.label.split(' / ')[0]} Demonstração`]);
+  const owner = (await db.query("SELECT id FROM users WHERE company_id=$1 AND role='owner' LIMIT 1", [companyId])).rows[0].id;
+  const cus = (await db.query('SELECT id, name, whatsapp FROM customers WHERE company_id=$1 ORDER BY id LIMIT 6', [companyId])).rows;
+  const prods = (await db.query('SELECT id, name, price FROM products WHERE company_id=$1 ORDER BY id LIMIT 6', [companyId])).rows;
+  const day = (n, h) => { const d = new Date(`${localDay()}T${String(h).padStart(2, '0')}:00:00-03:00`); d.setUTCDate(d.getUTCDate() + n); return d.toISOString(); };
+  let num = 0;
+  const so = async (o) => {
+    num++;
+    const r = (await db.query(`INSERT INTO service_orders (company_id, number, kind, customer_id, customer_name, phone, title, equipment, scheduled_at, duration_min, assigned_to, status, price, asset_id, km, checklist, warranty_days, return_on, created_by)
+      VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$11) RETURNING id`, [companyId, num, o.kind || 'os', o.c.id, o.c.name, o.c.whatsapp, o.title, o.equipment || null, o.at || null, o.min || 60, owner, o.status, o.price || 0,
+      o.asset || null, o.km || null, JSON.stringify(o.checklist || {}), o.warranty || null, o.ret || null])).rows[0].id;
+    await db.query('INSERT INTO service_order_events (order_id, company_id, status, note, user_id) VALUES ($1,$2,$3,$4,$5)', [r, companyId, o.status, 'Exemplo da demonstração', owner]);
+    return r;
+  };
+  const asset = async (kind, c, name, ident, data) => (await db.query('INSERT INTO customer_assets (company_id, customer_id, kind, name, ident, data, created_by) VALUES ($1,$2,$3,$4,$5,$6,$7) RETURNING id',
+    [companyId, c.id, kind, name, ident, JSON.stringify(data), owner])).rows[0].id;
+  if (t.focus === 'food') {
+    for (let i = 1; i <= 8; i++) await db.query('INSERT INTO dining_tables (company_id, name, seats, position) VALUES ($1,$2,4,$3) ON CONFLICT DO NOTHING', [companyId, String(i), i]);
+    const tbs = (await db.query('SELECT id, name FROM dining_tables WHERE company_id=$1 ORDER BY position LIMIT 2', [companyId])).rows;
+    for (const [k, tb] of tbs.entries()) {
+      const tab = (await db.query("INSERT INTO tabs (company_id, table_id, label, people, opened_by, opened_at) VALUES ($1,$2,$3,$4,$5, now() - interval '25 minutes') RETURNING id", [companyId, tb.id, 'Mesa ' + tb.name, 2 + k, owner])).rows[0].id;
+      for (const [j, p] of prods.slice(k * 2, k * 2 + 3).entries()) await db.query("INSERT INTO tab_items (tab_id, company_id, product_id, name, quantity, unit_price, notes, added_by, prep_status, created_at) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9, now() - make_interval(mins => $10))",
+        [tab, companyId, p.id, p.name, 1 + (j % 2), p.price, j === 0 ? 'Sem gelo' : null, owner, ['new', 'preparing', 'ready'][j % 3], 5 + j * 6]);
+    }
+  } else if (t.focus === 'gym') {
+    for (const c of cus.slice(0, 5)) await db.query("INSERT INTO customer_plans (company_id, customer_id, description, amount, due_day, starts_on, created_by) VALUES ($1,$2,'Musculação (exemplo)',89.90,10,CURRENT_DATE - 60,$3)", [companyId, c.id, owner]);
+    for (const c of cus.slice(0, 3)) await db.query("INSERT INTO gym_checkins (company_id, customer_id, source, user_id, at) VALUES ($1,$2,'staff',$3, now() - interval '1 hour')", [companyId, c.id, owner]);
+    await so({ kind: 'agenda', c: cus[0], title: 'Avaliação física', at: day(1, 9), status: 'scheduled', price: 60 });
+  } else if (type === 'oficina') {
+    const v = await asset('vehicle', cus[0], 'Gol 1.6 prata (exemplo)', 'EXE1A23', { plate: 'EXE1A23', brand: 'VW', model: 'Gol', year: '2016', color: 'Prata' });
+    const v2 = await asset('vehicle', cus[1], 'Onix 1.0 branco (exemplo)', 'EXE2B34', { plate: 'EXE2B34', brand: 'Chevrolet', model: 'Onix', year: '2019', color: 'Branco' });
+    await so({ c: cus[0], title: 'Troca de óleo e filtros', asset: v, km: 84200, status: 'delivered', price: 180, warranty: 90, ret: localDay() });
+    await so({ c: cus[0], title: 'Barulho na suspensão dianteira', asset: v, km: 85010, status: 'in_progress', price: 350, warranty: 90, checklist: { Pneus: 'ok', Freios: 'ok', Luzes: 'bad' } });
+    await so({ c: cus[1], title: 'Revisão dos 40 mil km', asset: v2, km: 40120, status: 'done', price: 420, warranty: 90 });
+  } else if (['celulares', 'assistencia'].includes(type)) {
+    const d1 = await asset('device', cus[0], 'Galaxy A54 preto (exemplo)', '350000000000001', { brand: 'Samsung', model: 'A54', imei: '350000000000001', color: 'Preto' });
+    const d2 = await asset('device', cus[1], 'iPhone 11 branco (exemplo)', '350000000000002', { brand: 'Apple', model: 'iPhone 11', imei: '350000000000002', color: 'Branco' });
+    await so({ c: cus[0], title: 'Troca de tela', equipment: 'Galaxy A54 preto', asset: d1, status: 'waiting', price: 380, warranty: 90, checklist: { Liga: 'ok', Tela: 'bad', Touch: 'bad', Câmera: 'ok', Bateria: 'ok' } });
+    await so({ c: cus[1], title: 'Troca de bateria', equipment: 'iPhone 11 branco', asset: d2, status: 'done', price: 290, warranty: 90, checklist: { Liga: 'ok', Bateria: 'bad' } });
+  } else if (type === 'petshop') {
+    const pet = await asset('pet', cus[0], 'Thor (exemplo)', 'Thor (exemplo)', { species: 'Cão', breed: 'Shih-tzu', size: 'Pequeno', sex: 'Macho' });
+    const pet2 = await asset('pet', cus[1], 'Mel (exemplo)', 'Mel (exemplo)', { species: 'Cão', breed: 'Golden', size: 'Grande', sex: 'Fêmea' });
+    await db.query("INSERT INTO customer_packages (company_id, customer_id, asset_id, description, total_uses, used_uses, price, created_by) VALUES ($1,$2,$3,'Pacote 4 banhos (exemplo)',4,1,160,$4)", [companyId, cus[0].id, pet, owner]);
+    await so({ kind: 'agenda', c: cus[0], title: 'Banho e tosa higiênica', asset: pet, at: day(0, 15), status: 'scheduled', price: 55, ret: localDay() });
+    await so({ kind: 'agenda', c: cus[1], title: 'Banho', asset: pet2, at: day(1, 10), status: 'scheduled', price: 70 });
+  } else if (['salao', 'servicos'].includes(type)) {
+    await so({ kind: 'agenda', c: cus[0], title: type === 'salao' ? 'Corte e escova' : 'Visita técnica', at: day(0, 14), status: 'scheduled', price: 80 });
+    await so({ kind: 'agenda', c: cus[1], title: type === 'salao' ? 'Barba' : 'Manutenção preventiva', at: day(1, 10), status: 'scheduled', price: 40 });
+    await require('../lib/storeSettings').patch(companyId, { booking: { enabled: true, services: type === 'salao' ? [{ name: 'Corte feminino', minutes: 60, price: 80 }, { name: 'Corte masculino', minutes: 30, price: 45 }, { name: 'Barba', minutes: 30, price: 35 }] : [{ name: 'Visita técnica', minutes: 60, price: 120 }], staff: [owner] } });
+    await db.query('UPDATE companies SET booking_slug=$2 WHERE id=$1', [companyId, 'demo-' + companyId]);
+  }
+}
+
 async function purgeExpired() {
   const { rows } = await db.query('SELECT id FROM companies WHERE is_demo AND demo_expires_at < now() ORDER BY id LIMIT 50');
   let n = 0;
@@ -241,4 +299,4 @@ async function purgeExpired() {
   return n;
 }
 
-module.exports = { createDemo, purgeCompany, purgeExpired };
+module.exports = { createDemo, purgeCompany, purgeExpired, seedBusiness };

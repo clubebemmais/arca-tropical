@@ -11,8 +11,92 @@ const BRAND = 'ARCA TROPICAL SISTEMAS PRO';
 const BUILD = Date.now().toString(36);
 
 const SEGMENTS = {
+  academia: {
+    name: 'Academias e estúdios', short: 'academia', icon: '🏋️', type: 'academia',
+    title: 'Sistema para academia com mensalidade no Pix e check-in',
+    desc: 'Sistema online para academia, box e estúdio: mensalidades com Pix e lembrete no WhatsApp, check-in do aluno pelo celular, alunos sumidos e agenda de aulas. Teste grátis.',
+    h1: 'O sistema para academia que cobra a mensalidade e traz o aluno de volta.',
+    intro: 'Mensalidade atrasada e aluno que some são o que mais pesa no caixa de uma academia. O ARCA cobra sozinho, avisa no WhatsApp e mostra quem parou de treinar antes que ele cancele.',
+    pains: [['Mensalidade atrasada', 'Cobrança mensal com link de Pix para o aluno, lembrete antes e depois do vencimento e a lista de quem está em atraso.'],
+      ['Aluno que some', 'Check-in na recepção ou pelo link pessoal do aluno. O sistema mostra quem está há dias sem treinar, com a mensagem pronta para chamar de volta.'],
+      ['Agenda bagunçada', 'Aulas e avaliações na agenda por professor, com aviso no WhatsApp e comissão por atendimento.']],
+    features: ['Mensalidades com Pix que confirma sozinho', 'Check-in pelo celular do aluno (link ou QR Code)', 'Lista de alunos sumidos com mensagem pronta', 'Agenda de aulas e avaliações por professor', 'Venda de suplementos e roupas no PDV', 'Pacotes de aulas com saldo'],
+    faq: [['O aluno precisa baixar aplicativo?', 'Não. Ele recebe um link pessoal de check-in e de pagamento, que abre no navegador do celular.'],
+      ['Dá para cobrar no cartão recorrente?', 'A cobrança automática é por Pix com o Mercado Pago da academia. O cartão pode ser recebido na maquininha e registrado no sistema.'],
+      ['Bloqueia o aluno que não paga?', 'Não bloqueia nada sozinho. Você vê quem está em atraso no check-in e decide o que fazer.']],
+  },
+  'oficina-mecanica': {
+    name: 'Oficinas mecânicas', short: 'oficina', icon: '🔧', type: 'oficina',
+    title: 'Sistema para oficina mecânica com ordem de serviço e placa',
+    desc: 'Sistema online para oficina mecânica: ordem de serviço por placa, histórico do veículo, orçamento, peças no estoque, aviso de revisão no WhatsApp e garantia. Teste grátis.',
+    h1: 'O sistema para oficina que lembra de cada carro e traz o cliente de volta.',
+    intro: 'Na oficina, o lucro está no cliente que volta: a revisão, a troca de óleo, o próximo conserto. O ARCA guarda o histórico de cada placa e avisa quando é hora de voltar.',
+    pains: [['Papel e caderno', 'Ordem de serviço no celular, com placa, km, checklist de entrada, peças e mão de obra. Imprime com a garantia e a assinatura do cliente.'],
+      ['Cliente que não volta', 'Marque a próxima revisão ou troca de óleo. O sistema lista quem está chegando na data, com a mensagem pronta para o WhatsApp.'],
+      ['Peça sem controle', 'As peças da OS saem do estoque ao cobrar, com estoque mínimo e sugestão de compra.']],
+    features: ['Busca do veículo pela placa', 'Histórico completo de cada carro', 'Orçamento que vira OS e venda', 'Aviso de "carro pronto" no WhatsApp', 'Garantia impressa na OS', 'Retornos de revisão com lembrete'],
+    faq: [['Funciona para moto e caminhão?', 'Sim. O cadastro do veículo é livre: placa, marca, modelo, ano e km.'],
+      ['Consigo controlar mecânico por OS?', 'Sim. Cada OS tem um responsável e o sistema calcula a comissão de cada um no mês.'],
+      ['Emite nota de serviço?', 'A NFS-e depende da prefeitura e de um emissor homologado; a ativação é feita sob solicitação.']],
+  },
+  'assistencia-tecnica': {
+    name: 'Assistências técnicas', short: 'assistência técnica', icon: '🛠️', type: 'assistencia',
+    title: 'Sistema para assistência técnica com OS, IMEI e garantia',
+    desc: 'Sistema online para assistência técnica de celular e eletrônicos: ordem de serviço com IMEI, checklist de entrada, senha guardada com segurança, garantia e aviso no WhatsApp. Teste grátis.',
+    h1: 'O sistema para assistência técnica que protege você e encanta o cliente.',
+    intro: 'Aparelho que "já chegou assim", senha anotada em papel e garantia discutida no balcão viram prejuízo. O ARCA registra tudo na entrada e avisa o cliente a cada etapa.',
+    pains: [['"Já chegou assim"', 'Checklist de entrada (tela, câmera, bateria, carregamento…) impresso na OS e assinado pelo cliente.'],
+      ['Senha no papel', 'A senha ou desenho de desbloqueio fica guardada criptografada, e cada visualização fica registrada.'],
+      ['Cliente perguntando', 'Aviso no WhatsApp quando entra, quando está aguardando peça e quando fica pronto.']],
+    features: ['Cadastro do aparelho com IMEI ou nº de série', 'Histórico de consertos por aparelho', 'Garantia com data no comprovante', 'Peças do estoque na OS', 'Orçamento que vira OS', 'Comissão por técnico'],
+    faq: [['Atende notebook, videogame e TV?', 'Sim. O cadastro do aparelho é livre e o checklist pode ser marcado conforme o tipo.'],
+      ['Quem pode ver a senha do aparelho?', 'Só quem atende ordens de serviço, e o sistema registra quem viu e quando.'],
+      ['Como fica a garantia?', 'Você define os dias padrão; a garantia conta da entrega e aparece no comprovante.']],
+  },
+  'bar-e-restaurante': {
+    name: 'Bares e restaurantes', short: 'bar e restaurante', icon: '🍽️', type: 'bar_restaurante',
+    title: 'Sistema para bar e restaurante com comandas e tela da cozinha',
+    desc: 'Sistema online para bar e restaurante: comandas e mesas no celular, tela da cozinha, taxa de serviço, divisão da conta, cardápio online e fechamento no caixa. Teste grátis.',
+    h1: 'O sistema para bar e restaurante que acaba com a comanda de papel.',
+    intro: 'Pedido perdido, conta errada e cozinha sem saber o que fazer primeiro custam caro no fim do mês. No ARCA, o garçom lança pelo celular, a cozinha vê na tela e o caixa fecha certo.',
+    pains: [['Pedido que não chega', 'O pedido lançado no celular aparece na tela da cozinha na hora, com os recados ("sem cebola") e o tempo de espera.'],
+      ['Conta errada', 'Comanda por mesa ou avulsa, taxa de serviço opcional e divisão por pessoa no fechamento.'],
+      ['Fechamento demorado', 'A comanda vai inteira para o PDV, com Pix, cartão e pagamento dividido.']],
+    features: ['Mesas e comandas no celular do garçom', 'Tela da cozinha que apita com pedido novo', 'Recados rápidos para a cozinha', 'Taxa de serviço de 10% opcional', 'Cardápio online com pedido pelo WhatsApp', 'Mais vendidos do dia no painel'],
+    faq: [['Precisa de impressora na cozinha?', 'Não. A cozinha usa a tela (tablet, celular ou TV). Se preferir, ainda dá para imprimir a conferência.'],
+      ['Funciona com delivery?', 'Sim, como comanda avulsa ou pelo cardápio online com pedidos no WhatsApp.'],
+      ['Dá para dividir a conta?', 'Sim. O fechamento mostra o valor por pessoa e aceita vários pagamentos na mesma conta.']],
+  },
+  'salao-e-barbearia': {
+    name: 'Salões de beleza e barbearias', short: 'salão ou barbearia', icon: '💇', type: 'salao',
+    title: 'Sistema para salão e barbearia com agendamento online',
+    desc: 'Sistema online para salão de beleza e barbearia: agendamento online pelo link, agenda por profissional, comissão, pacotes e lembrete no WhatsApp. Teste grátis.',
+    h1: 'O sistema para salão e barbearia que enche a agenda sozinho.',
+    intro: 'Responder mensagem para marcar horário toma o dia inteiro. Com o ARCA, o cliente escolhe o serviço, o profissional e o horário livre pelo link, e você só confirma.',
+    pains: [['Agenda pelo WhatsApp', 'Link de agendamento online com os seus serviços, duração, preços e os horários livres de cada profissional.'],
+      ['Comissão na calculadora', 'Percentual por profissional e relatório do mês pronto, sem conta de cabeça.'],
+      ['Cliente que esquece', 'Lembrete do horário pelo WhatsApp e pacotes de serviços com saldo.']],
+    features: ['Agendamento online pelo link do salão', 'Agenda por profissional sem horário duplicado', 'Comissão por profissional', 'Pacotes (ex.: 4 cortes) com saldo', 'Venda de produtos no PDV', 'Clientes sumidos e aniversariantes'],
+    faq: [['O cliente precisa baixar aplicativo?', 'Não. O link abre no navegador do celular.'],
+      ['Posso escolher quais profissionais aparecem?', 'Sim. Você escolhe quem atende pelo link, os dias e o horário de funcionamento.'],
+      ['E se o horário for ocupado ao mesmo tempo?', 'O sistema confere na hora de confirmar e não deixa marcar dois clientes no mesmo horário.']],
+  },
+  'prestacao-de-servicos': {
+    name: 'Prestadores de serviços', short: 'prestação de serviços', icon: '🧰', type: 'servicos',
+    title: 'Sistema para prestação de serviços com OS, agenda e mensalidade',
+    desc: 'Sistema online para prestadores de serviços: ordens de serviço, agenda, orçamentos, contratos mensais com Pix e lembretes no WhatsApp. Teste grátis.',
+    h1: 'O sistema para quem vive de serviço: agenda, OS e cobrança no mesmo lugar.',
+    intro: 'Eletricista, refrigeração, limpeza, informática, manutenção: o ARCA organiza o orçamento, a visita, a ordem de serviço e a cobrança, com o cliente avisado em cada etapa.',
+    pains: [['Orçamento esquecido', 'Orçamento enviado pelo WhatsApp que vira ordem de serviço e venda com um toque.'],
+      ['Contrato mensal sem controle', 'Mensalidades com Pix e lembrete para os clientes de manutenção mensal.'],
+      ['Cliente que não volta', 'Retorno marcado (revisão, limpeza, manutenção) com lembrete na data.']],
+    features: ['Ordens de serviço com etapas', 'Agenda por técnico', 'Orçamentos pelo WhatsApp', 'Mensalidades com Pix', 'Retornos com lembrete', 'Comissão por técnico'],
+    faq: [['Funciona no celular do técnico?', 'Sim. Cada técnico tem o próprio acesso e vê a agenda dele.'],
+      ['Dá para cobrar contrato mensal?', 'Sim, com mensalidades que geram o link de Pix e lembram o cliente.'],
+      ['Emite nota de serviço?', 'A NFS-e depende da prefeitura e de um emissor homologado; a ativação é feita sob solicitação.']],
+  },
   mercadinho: {
-    name: 'Mercadinhos e mercearias', short: 'mercadinho', icon: '🛒',
+    name: 'Mercadinhos e mercearias', short: 'mercadinho', icon: '🛒', type: 'mercadinho',
     title: 'Sistema para mercadinho com PDV, estoque e fiado',
     desc: 'Sistema online para mercadinho e mercearia: PDV com leitor de código de barras, controle de estoque e validade, fiado no credário, Pix e relatórios. Teste grátis.',
     h1: 'O sistema para mercadinho que agiliza o caixa e controla o fiado.',
@@ -26,7 +110,7 @@ const SEGMENTS = {
       ['Emite nota fiscal?', 'A emissão de NFC-e depende de um emissor homologado e do certificado digital da loja. O cadastro fiscal já está no sistema e a ativação é feita sob solicitação; até lá, o cupom sai como comprovante sem valor fiscal.']],
   },
   'loja-de-roupas': {
-    name: 'Lojas de roupas e calçados', short: 'loja de roupas', icon: '👗',
+    name: 'Lojas de roupas e calçados', short: 'loja de roupas', icon: '👗', type: 'roupas',
     title: 'Sistema para loja de roupas com crediário e trocas',
     desc: 'Sistema online para loja de roupas e calçados: crediário, vale-troca, cashback, metas e comissão de vendedoras, etiquetas e WhatsApp. Teste grátis.',
     h1: 'O sistema para loja de roupas que fideliza clientes e motiva a equipe.',
@@ -40,7 +124,7 @@ const SEGMENTS = {
       ['As vendedoras veem o faturamento da loja?', 'Não, a menos que você libere. Cada funcionário tem permissões próprias.']],
   },
   farmacia: {
-    name: 'Farmácias e drogarias', short: 'farmácia', icon: '💊',
+    name: 'Farmácias e drogarias', short: 'farmácia', icon: '💊', type: 'farmacia',
     title: 'Sistema para farmácia com controle de lote e validade',
     desc: 'Sistema online para farmácia e drogaria: PDV rápido, controle de lotes e validade, estoque mínimo, crediário de convênio e relatórios. Teste grátis.',
     h1: 'O sistema para farmácia que controla lote, validade e caixa.',
@@ -54,7 +138,7 @@ const SEGMENTS = {
       ['Funciona em mais de um caixa?', 'Sim. Vários usuários podem vender ao mesmo tempo, cada um com o seu acesso.']],
   },
   'material-de-construcao': {
-    name: 'Materiais de construção', short: 'loja de material de construção', icon: '🧱',
+    name: 'Materiais de construção', short: 'loja de material de construção', icon: '🧱', type: 'material',
     title: 'Sistema para material de construção com orçamento',
     desc: 'Sistema online para loja de material de construção: orçamentos pelo WhatsApp, crediário, estoque por unidade, metro e quilo, compras e contas a pagar. Teste grátis.',
     h1: 'O sistema para material de construção que transforma orçamento em venda.',
@@ -68,7 +152,7 @@ const SEGMENTS = {
       ['Tem controle de compras?', 'Sim, no plano Profissional ou superior: pedido ao fornecedor, recebimento e atualização do custo.']],
   },
   padaria: {
-    name: 'Padarias e confeitarias', short: 'padaria', icon: '🥖',
+    name: 'Padarias e confeitarias', short: 'padaria', icon: '🥖', type: 'lanchonete',
     title: 'Sistema para padaria com PDV rápido e venda por peso',
     desc: 'Sistema online para padaria e confeitaria: PDV rápido com venda por quilo, encomendas por orçamento, controle de caixa, fiado e relatórios. Teste grátis.',
     h1: 'O sistema para padaria que acompanha o ritmo do balcão.',
@@ -82,7 +166,7 @@ const SEGMENTS = {
       ['E se a internet cair às 7h da manhã?', 'O PDV continua vendendo e envia as vendas quando a conexão volta, sem duplicar nada.']],
   },
   'pet-shop': {
-    name: 'Pet shops', short: 'pet shop', icon: '🐾',
+    name: 'Pet shops', short: 'pet shop', icon: '🐾', type: 'petshop',
     title: 'Sistema para pet shop com cashback e clientes',
     desc: 'Sistema online para pet shop: PDV, estoque de rações e acessórios, serviços como item avulso, cashback, aniversário e lembretes no WhatsApp. Teste grátis.',
     h1: 'O sistema para pet shop que faz o cliente voltar.',
@@ -96,7 +180,7 @@ const SEGMENTS = {
       ['Como funciona o cashback?', 'Você define a porcentagem; o cliente acumula saldo a cada compra e usa como pagamento no PDV.']],
   },
   'loja-de-celulares': {
-    name: 'Lojas de celulares e acessórios', short: 'loja de celulares', icon: '📱',
+    name: 'Lojas de celulares e acessórios', short: 'loja de celulares', icon: '📱', type: 'celulares',
     title: 'Sistema para loja de celular e assistência',
     desc: 'Sistema online para loja de celulares e acessórios: PDV, estoque, orçamento de serviços pelo WhatsApp, crediário, taxas de cartão e relatórios. Teste grátis.',
     h1: 'O sistema para loja de celular que separa produto, serviço e lucro.',
@@ -110,7 +194,7 @@ const SEGMENTS = {
       ['Tem ordem de serviço?', 'O fluxo de serviço é feito por orçamento e venda. Uma ordem de serviço dedicada não faz parte do sistema hoje.']],
   },
   conveniencia: {
-    name: 'Conveniências e adegas', short: 'conveniência', icon: '🥤',
+    name: 'Conveniências e adegas', short: 'conveniência', icon: '🥤', type: 'conveniencia',
     title: 'Sistema para conveniência e adega com caixa rápido',
     desc: 'Sistema online para loja de conveniência e adega: caixa rápido, Pix com QR Code, controle de estoque, sangria, fechamento de caixa e relatórios. Teste grátis.',
     h1: 'O sistema para conveniência que fecha o caixa sem diferença.',
@@ -198,7 +282,7 @@ async function segmentPage(slug) {
   const min = ps.length ? brl(Math.min(...ps.map((p) => Number(p.price_monthly)))) : null;
   const body = `<header class="site-hero"><div class="lp-wrap site-hero-in"><div>
       <span class="lp-pill"><span class="dot"></span> ${s.icon} Para ${esc(s.name.toLowerCase())}</span><h1>${esc(s.h1)}</h1><p>${esc(s.intro)}</p>
-      <div class="lp-cta"><button class="btn green lg lp-shine" data-demo>Testar agora, sem cadastro →</button><a class="btn lg lp-ghost" href="/#/cadastro">Criar conta grátis</a></div>
+      <div class="lp-cta"><button class="btn green lg lp-shine" data-demo data-ramo="${s.type || ''}">Testar agora, sem cadastro →</button><a class="btn lg lp-ghost" href="/#/cadastro?ramo=${s.type || ''}">Criar conta grátis</a></div>
       <div class="lp-checks"><span>✓ Sem instalação</span><span>✓ Funciona no celular</span>${min ? `<span>✓ A partir de ${min}/mês</span>` : ''}</div></div>
       ${leadForm(s.name)}</div></header>
     <section class="lp-wrap lp-sec"><div class="lp-head"><span class="lp-kicker">Os problemas que o ARCA resolve</span><h2>Feito para a rotina de ${esc(s.short === 'conveniência' ? 'uma conveniência' : 'quem tem ' + s.short)}</h2></div>
@@ -208,7 +292,7 @@ async function segmentPage(slug) {
     <section class="lp-wrap lp-sec"><div class="lp-head"><span class="lp-kicker">Dúvidas</span><h2>Perguntas frequentes</h2></div>
       <div class="lp-faq">${s.faq.map(([q, a]) => `<details><summary>${esc(q)}<span>+</span></summary><p>${esc(a)}</p></details>`).join('')}</div></section>
     <section class="lp-wrap"><div class="lp-final"><div><h2>Veja funcionando agora</h2><p>Abra uma loja de demonstração com produtos e vendas de exemplo. Sem cadastro e sem cartão.</p></div>
-      <button class="btn lg lp-white" data-demo>Testar agora →</button></div></section>
+      <button class="btn lg lp-white" data-demo data-ramo="${s.type || ''}">Testar agora →</button></div></section>
     <section class="lp-wrap lp-sec"><div class="lp-head"><span class="lp-kicker">Outros segmentos</span></div><div class="site-segs">${Object.entries(SEGMENTS).filter(([k]) => k !== slug).map(([k, o]) => `<a href="/para/${k}">${o.icon} ${esc(o.name)}</a>`).join('')}</div></section>`;
   return page({ title: `${s.title} | ${BRAND}`, desc: s.desc, url, body, ld: [softwareLd(ps),
     { '@context': 'https://schema.org', '@type': 'FAQPage', mainEntity: s.faq.map(([q, a]) => ({ '@type': 'Question', name: q, acceptedAnswer: { '@type': 'Answer', text: a } })) },
@@ -528,6 +612,17 @@ module.exports = function register(app) {
     res.type('html').set('Cache-Control', 'no-store').set('X-Robots-Tag', 'noindex').send(`<!doctype html><html lang="pt-BR"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex">
 <title>Pagamento da mensalidade</title><link rel="stylesheet" href="/css/pay.css"></head><body><main id="pay" data-token="${req.params.token}"><p class="muted">Carregando…</p></main>
 <footer>Cobrança gerada pelo sistema ARCA PRO em nome da loja.</footer><script src="/js/pay.js"></script></body></html>`);
+  });
+  // Agendamento online da loja e check-in do aluno (paginas publicas leves)
+  const mini = (title, body, js) => `<!doctype html><html lang="pt-BR"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex"><meta name="theme-color" content="#13a36e">
+<title>${title}</title><link rel="stylesheet" href="/css/pay.css"></head><body>${body}<footer>Feito com o sistema ARCA PRO</footer><script src="/js/${js}"></script></body></html>`;
+  app.get('/agendar/:slug', (req, res) => {
+    if (!/^[a-z0-9-]{3,40}$/.test(req.params.slug)) return res.status(404).type('html').send('Agenda não encontrada');
+    res.type('html').set('Cache-Control', 'no-cache').send(mini('Agendar horário', `<main id="bk" data-slug="${req.params.slug}"><p class="muted">Carregando…</p></main>`, 'booking.js'));
+  });
+  app.get('/checkin/:token', (req, res) => {
+    if (!/^[A-Za-z0-9_-]{16,40}$/.test(req.params.token)) return res.status(404).type('html').send('Link inválido');
+    res.type('html').set('Cache-Control', 'no-store').send(mini('Check-in', `<main id="ck" data-token="${req.params.token}"><p class="muted">Carregando…</p></main>`, 'checkin.js'));
   });
   app.get('/para/:slug', async (req, res, next) => {
     if (!SEGMENTS[req.params.slug]) return next();

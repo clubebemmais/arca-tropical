@@ -66,7 +66,7 @@ test('avisos na hora: cliente novo, pagamento com comissao, fatura atrasada e sa
 });
 
 test('campanhas: ranking ao vivo, minimo, encerramento com vencedores e privacidade', async () => {
-  const today = new Date().toISOString().slice(0, 10);
+  const today = new Date().toLocaleDateString('en-CA', { timeZone: 'America/Sao_Paulo' });
   assert.equal((await api(rt, 'POST', '/api/master/reseller-campaigns', {})).status, 403);
   const cp = await api(admin, 'POST', '/api/master/reseller-campaigns', { title: 'Corrida de dezembro', metric: 'new_signups', starts_on: today, ends_on: today, prizes: [{ place: '1º', prize: 'R$ 500 em Pix' }, { place: '2º', prize: 'Fone' }], min_target: 1 });
   assert.equal(cp.status, 201, JSON.stringify(cp.data));

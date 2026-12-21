@@ -32,15 +32,29 @@ services:
       ADMIN_INITIAL_PASSWORD: ${ADMIN_INITIAL_PASSWORD}
     volumes:
       - backups:/backups
-    # A cada reinício baixa a versão mais recente do GitHub (atualização = reiniciar o projeto)
+      - app_src:/srv/arca
+    # Reinicio rapido: so baixa o que mudou no GitHub e so reinstala pacotes se o package-lock mudar.
+    # Se o GitHub estiver fora do ar, sobe com a versao que ja esta no servidor.
     command:
       - sh
       - -c
       - |
         set -e
-        apt-get update -qq && apt-get install -y -qq --no-install-recommends postgresql-client >/dev/null
-        rm -rf /srv/arca && git clone --depth 1 https://github.com/clubebemmais/arca-tropical /srv/arca
-        cd /srv/arca && npm ci --omit=dev --no-audit --no-fund
+        command -v pg_dump >/dev/null || (apt-get update -qq && apt-get install -y -qq --no-install-recommends postgresql-client >/dev/null)
+        git config --global --add safe.directory /srv/arca
+        if [ -d /srv/arca/.git ]; then
+          cd /srv/arca && (git fetch -q --depth 1 origin main && git reset -q --hard FETCH_HEAD) || echo "[deploy] GitHub indisponivel: usando a versao atual"
+        else
+          rm -rf /srv/arca/* /srv/arca/.[!.]* 2>/dev/null || true
+          git clone -q --depth 1 https://github.com/clubebemmais/arca-tropical /srv/arca
+        fi
+        cd /srv/arca
+        H=$$(sha256sum package-lock.json | cut -c1-64)
+        if [ ! -d node_modules ] || [ "$$(cat .deps-hash 2>/dev/null)" != "$$H" ]; then
+          npm ci --omit=dev --no-audit --no-fund && echo "$$H" > .deps-hash
+        else
+          echo "[deploy] pacotes sem mudanca: instalacao pulada"
+        fi
         chown -R node:node /srv/arca /backups
         exec setpriv --reuid=node --regid=node --init-groups node src/server.js
     healthcheck:
@@ -63,11 +77,25 @@ services:
       - sh
       - -c
       - |
-        printf 'arcasistemas.online, www.arcasistemas.online {\n  encode gzip\n  reverse_proxy app:3000\n}\n' > /etc/caddy/Caddyfile
+        cat > /etc/caddy/Caddyfile <<'CADDY'
+        {
+          servers {
+            protocols h1 h2
+          }
+        }
+        arcasistemas.online, www.arcasistemas.online {
+          encode zstd gzip
+          reverse_proxy app:3000
+        }
+        painel.arcasistemas.online {
+          redir https://arcasistemas.online/#/login permanent
+        }
+        CADDY
         exec caddy run --config /etc/caddy/Caddyfile --adapter caddyfile
 
 volumes:
   pgdata:
   backups:
+  app_src:
   caddy_data:
   caddy_config:

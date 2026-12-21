@@ -26,7 +26,8 @@
     if (b.disabled) return;
     const label = b.innerHTML; b.disabled = true; b.textContent = 'Preparando sua loja de demonstração…';
     try {
-      await post('/public/demo', {});
+      const ramo = b.dataset.ramo || document.querySelector('[data-ramo]')?.dataset.ramo;
+      await post('/public/demo', ramo ? { business_type: ramo } : {});
       try { App.state.me = null; } catch { /* fora do aplicativo */ }
       if (inApp() && location.hash === '#/loja' && window.renderRoute) window.renderRoute();
       else location.href = '/#/loja';

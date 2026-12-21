@@ -5,6 +5,7 @@ const ALL = ['support', 'finance', 'sales'];
 // [metodo ('*' = qualquer, 'GET' = so leitura), regex do caminho dentro de /api/master, perfis liberados]
 const RULES = [
   ['*', /^\/(search|notifications|customer-health|dashboard|my-access|chat|tasks)(\/|$)/, ALL],
+  ['GET', /^\/business-report$/, ALL],
   ['GET', /^\/usage(\/|$)/, ['support', 'sales']],
   ['GET', /^\/forecast$/, ['finance']],
   ['*', /^\/nfse(\/|$)/, ['finance']],
@@ -45,8 +46,8 @@ function allowed(profile, method, path) {
 // Menus do painel liberados por perfil (o frontend usa esta lista)
 const MENU = {
   support: ['/master', '/master/equipe', '/master/tarefas', '/master/uso', '/master/atendimento', '/master/busca', '/master/empresas', '/master/empresa', '/master/saude-clientes', '/master/usuarios', '/master/suporte', '/master/sugestoes', '/master/novidades', '/master/comunicados', '/master/site'],
-  finance: ['/master', '/master/equipe', '/master/tarefas', '/master/previsao', '/master/nfse', '/master/busca', '/master/empresas', '/master/empresa', '/master/saude-clientes', '/master/assinaturas', '/master/pagamentos', '/master/conciliacao', '/master/comissoes', '/master/saques', '/master/cobranca', '/master/credito', '/master/metricas'],
-  sales: ['/master', '/master/equipe', '/master/tarefas', '/master/uso', '/master/campanhas', '/master/atendimento', '/master/busca', '/master/empresas', '/master/empresa', '/master/saude-clientes', '/master/revendedores', '/master/planos', '/master/leads', '/master/metricas', '/master/comunicados', '/master/site'],
+  finance: ['/master', '/master/ramos', '/master/equipe', '/master/tarefas', '/master/previsao', '/master/nfse', '/master/busca', '/master/empresas', '/master/empresa', '/master/saude-clientes', '/master/assinaturas', '/master/pagamentos', '/master/conciliacao', '/master/comissoes', '/master/saques', '/master/cobranca', '/master/credito', '/master/metricas'],
+  sales: ['/master', '/master/ramos', '/master/equipe', '/master/tarefas', '/master/uso', '/master/campanhas', '/master/atendimento', '/master/busca', '/master/empresas', '/master/empresa', '/master/saude-clientes', '/master/revendedores', '/master/planos', '/master/leads', '/master/metricas', '/master/comunicados', '/master/site'],
 };
 
 module.exports = { PROFILES, allowed, MENU };

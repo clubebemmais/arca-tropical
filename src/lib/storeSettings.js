@@ -15,8 +15,11 @@ const DEFAULTS = {
   wa_templates: { collect: '', bill: '', birthday: '', missing: '', receipt_footer: '' },
   quotes: { valid_days: 7 },
   daily_summary: { enabled: true, hour: 20 },
-  tables: { enabled: false, service_pct: 10 },
-  services: { enabled: false, wa_ready: '', wa_reminder: '' },
+  tables: { enabled: false, service_pct: 10, kitchen: true, quick_notes: ['Sem cebola', 'Sem gelo', 'Bem passado', 'Ao ponto', 'Para viagem', 'Sem açúcar'] },
+  services: { enabled: false, wa_ready: '', wa_reminder: '', warranty_days: 90, commission_pct: 0, commission_by_user: {} },
+  booking: { enabled: false, services: [], staff: [], days: [1, 2, 3, 4, 5, 6], start: '09:00', end: '18:00', step: 30, min_notice_hours: 2, advance_days: 30, message: '' },
+  scale: { enabled: false, code_digits: 4, mode: 'price' },
+  gym: { absent_days: 10 },
   plans: { remind_days_before: 3, remind_after_days: 3, email_reminders: true },
   onboarding_dismissed: false,
 };
@@ -36,6 +39,10 @@ async function patch(companyId, partial, client = db) {
   const next = merge(cur, partial);
   // metas por vendedor sao substituidas por inteiro (permite remover)
   if (partial?.goals?.sellers) next.goals.sellers = partial.goals.sellers;
+  // listas e mapas substituidos por inteiro
+  if (partial?.services?.commission_by_user) next.services.commission_by_user = partial.services.commission_by_user;
+  if (partial?.tables?.quick_notes) next.tables.quick_notes = partial.tables.quick_notes;
+  for (const k of ['services', 'staff', 'days']) if (partial?.booking?.[k]) next.booking[k] = partial.booking[k];
   await client.query('UPDATE companies SET settings=$2, updated_at=now() WHERE id=$1', [companyId, JSON.stringify(next)]);
   return merge(DEFAULTS, next);
 }

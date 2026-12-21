@@ -182,6 +182,32 @@ router.put('/companies/:id/business-type', async (req, res) => {
   res.json({ ok: true, business_type: d.type });
 });
 
+// Clientes por ramo: quantos, quanto pagam, quanto cancelam e quanto usam (para decidir onde anunciar)
+router.get('/business-report', async (_req, res) => {
+  const { TYPES } = require('../lib/businessTypes');
+  const M = `(s.price - s.discount) / CASE s.billing_cycle WHEN 'monthly' THEN 1 WHEN 'quarterly' THEN 3 WHEN 'semiannual' THEN 6 ELSE 12 END`;
+  const rows = (await db.query(`SELECT COALESCE(c.business_type,'none') AS type,
+      count(*) FILTER (WHERE c.status NOT IN ('cancelled'))::int AS companies,
+      count(*) FILTER (WHERE s.status IN ('active','expiring','overdue'))::int AS paying,
+      count(*) FILTER (WHERE s.status = 'trial')::int AS trial,
+      count(*) FILTER (WHERE s.status = 'overdue')::int AS overdue,
+      round(COALESCE(sum(${M}) FILTER (WHERE s.status IN ('active','expiring','overdue')),0), 2) AS mrr,
+      count(*) FILTER (WHERE c.created_at > now() - interval '30 days')::int AS new_30d,
+      count(*) FILTER (WHERE c.status='cancelled' AND c.updated_at > now() - interval '90 days')::int AS cancelled_90d,
+      round(COALESCE(avg(v.n) FILTER (WHERE c.status NOT IN ('cancelled')),0), 1) AS sales_30d_avg
+    FROM companies c LEFT JOIN subscriptions s ON s.company_id=c.id AND s.status NOT IN ('cancelled','ended')
+      LEFT JOIN LATERAL (SELECT count(*) AS n FROM sales v WHERE v.company_id=c.id AND v.created_at > now() - interval '30 days' AND v.status='completed') v ON true
+    WHERE NOT c.is_demo GROUP BY 1 ORDER BY mrr DESC, companies DESC`)).rows;
+  const demos = (await db.query("SELECT COALESCE(business_type,'none') AS type, count(*)::int AS n FROM companies WHERE is_demo AND created_at > now() - interval '30 days' GROUP BY 1")).rows;
+  for (const r of rows) {
+    r.label = TYPES[r.type]?.label || 'Não escolhido'; r.icon = TYPES[r.type]?.icon || '❔';
+    r.demos_30d = demos.find((d) => d.type === r.type)?.n || 0;
+    r.churn_pct = r.paying + r.cancelled_90d ? Math.round(r.cancelled_90d / (r.paying + r.cancelled_90d) * 1000) / 10 : 0;
+  }
+  for (const d of demos) if (!rows.some((r) => r.type === d.type)) rows.push({ type: d.type, label: TYPES[d.type]?.label || 'Não escolhido', icon: TYPES[d.type]?.icon || '❔', companies: 0, paying: 0, trial: 0, overdue: 0, mrr: 0, new_30d: 0, cancelled_90d: 0, sales_30d_avg: 0, churn_pct: 0, demos_30d: d.n });
+  res.json({ rows, total_mrr: Math.round(rows.reduce((t, r) => t + Number(r.mrr), 0) * 100) / 100 });
+});
+
 // Acoes de status: ativar, suspender, bloquear, cancelar. Nunca apagam dados.
 router.post('/companies/:id/status', async (req, res) => {
   const { action, reason } = parse(z.object({ action: z.enum(['activate', 'suspend', 'block', 'cancel']), reason: opt }), req.body);

@@ -1132,6 +1132,7 @@ require('./store-nfe')(router, { cid, stockMove, actor, defaultBranch });
 require('./store-community').storeRoutes(router, { cid });
 require('./store-pro').storeRoutes(router, { cid });
 require('./store-ops').storeRoutes(router, { cid });
+require('./store-biz').storeRoutes(router, { cid });
 require('./team-chat')(router, (req) => ({ scope: 'company', companyId: cid(req), canManage: ['owner', 'manager'].includes(req.user.role) }));
 
 module.exports = router;

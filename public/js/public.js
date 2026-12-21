@@ -46,6 +46,9 @@ const LP_SEG_PAGES = [
   ['farmacia', '💊', 'Farmácias', 'Lotes, validade e margem'], ['material-de-construcao', '🧱', 'Material de construção', 'Orçamentos que viram venda'],
   ['padaria', '🥖', 'Padarias', 'Venda por quilo e encomendas'], ['pet-shop', '🐾', 'Pet shops', 'Cashback e clientes fiéis'],
   ['loja-de-celulares', '📱', 'Lojas de celular', 'Serviços, peças e taxas'], ['conveniencia', '🥤', 'Conveniências', 'Caixa por turno sem diferença'],
+  ['academia', '🏋️', 'Academias', 'Mensalidade no Pix e check-in'], ['oficina-mecanica', '🔧', 'Oficinas mecânicas', 'OS por placa e revisões'],
+  ['assistencia-tecnica', '🛠️', 'Assistências técnicas', 'IMEI, checklist e garantia'], ['bar-e-restaurante', '🍽️', 'Bares e restaurantes', 'Comandas e tela da cozinha'],
+  ['salao-e-barbearia', '💇', 'Salões e barbearias', 'Agendamento online e comissão'], ['prestacao-de-servicos', '🧰', 'Prestadores de serviço', 'Agenda, OS e contratos'],
 ];
 const LP_DEMO = [['Café torrado 500g', 18.9], ['Arroz tipo 1 5kg', 27.5], ['Leite integral 1L', 5.29], ['Pão de forma', 8.49]];
 
@@ -202,6 +205,7 @@ route('/cadastro', async (q) => {
       <label class="f c6">Razão social *<input name="legal_name" required></label><label class="f c6">Nome fantasia *<input name="trade_name" required></label>
       <label class="f c6">CNPJ<input name="cnpj"></label><label class="f c3">Telefone<input name="phone"></label><label class="f c3">UF<input name="state" maxlength="2"></label>
       <label class="f c6">Cidade<input name="city"></label>
+      <label class="f c6">Tipo de comércio<select name="business_type"><option value="">Escolher depois</option>${typeof BIZ !== 'undefined' ? Object.entries(BIZ).map(([k, b]) => html`<option value="${k}" ${q.ramo === k ? raw('selected') : ''}>${b.icon} ${b.label}</option>`) : ''}</select></label>
       <div class="sec">Responsável e acesso</div>
       <label class="f c6">Nome completo *<input name="name" required></label><label class="f c6">E-mail *<input name="email" type="email" required autocomplete="email"></label>
       <label class="f c6">Senha *<input name="password" type="password" required autocomplete="new-password"><span class="muted small" style="font-weight:400">Mínimo 10 caracteres, com maiúscula, minúscula e número.</span></label>
@@ -223,6 +227,7 @@ route('/cadastro', async (q) => {
     const out = await POST('/public/signup', {
       company: { legal_name: f.legal_name.value, trade_name: f.trade_name.value, cnpj: f.cnpj.value || null, phone: f.phone.value || null, city: f.city.value || null, state: f.state.value.toUpperCase() || null },
       owner: { name: f.name.value, email: f.email.value, password: f.password.value }, plan_id: Number(f.plan_id.value), coupon: f.coupon.value || null, ref: f.ref.value || null, accept_terms: true, pay_now: f.mode.value === 'pay',
+      business_type: f.business_type.value || null,
     });
     const r = await POST('/auth/login', { email: f.email.value, password: f.password.value });
     App.state.me = null; toast('Conta criada! Bem-vindo.', 'ok'); void r;

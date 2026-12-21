@@ -161,7 +161,7 @@ test('resumo do dia: aviso com total, lucro e mais vendido, uma vez por dia', as
   await api(s.token, 'POST', '/api/store/cash/open', {});
   await api(s.token, 'POST', '/api/store/sales', { client_uuid: h.uuid(), items: [{ product_id: p.id, quantity: 3 }], payments: [{ method: 'pix', amount: 30 }] });
   await api(s.token, 'PUT', '/api/store/settings', { daily_summary: { enabled: true, hour: 12 } });
-  const late = new Date(); late.setUTCHours(23, 50, 0, 0); // 20h50 em Sao Paulo
+  const late = new Date(new Date().toLocaleDateString('en-CA', { timeZone: 'America/Sao_Paulo' }) + 'T20:50:00-03:00'); // 20h50 de hoje em Sao Paulo
   await ops.runAll(late);
   const n = (await db.query("SELECT * FROM notifications WHERE company_id=$1 AND kind='daily_summary'", [s.companyId])).rows;
   assert.equal(n.length, 1);

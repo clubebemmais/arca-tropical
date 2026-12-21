@@ -46,6 +46,7 @@ router.post('/signup', signupLimiter, async (req, res) => {
     ref: z.string().optional().nullable(),
     accept_terms: z.literal(true, { message: 'É necessário aceitar os termos e a política de privacidade' }),
     pay_now: z.boolean().optional(),
+    business_type: z.string().max(40).optional().nullable(),
   }), req.body);
   let resellerId = null, refKind = null;
   if (d.ref) {
@@ -63,6 +64,7 @@ router.post('/signup', signupLimiter, async (req, res) => {
   });
   await db.query("INSERT INTO audit_logs (company_id, action, entity, data, ip) VALUES ($1,'consent.terms_accepted','companies',$2,$3)",
     [out.company.id, JSON.stringify({ email: d.owner.email, at: new Date().toISOString() }), req.ip]);
+  if (d.business_type && require('../lib/businessTypes').TYPES[d.business_type]) await require('../lib/businessTypes').applyBusinessType(out.company.id, d.business_type);
   await db.query("INSERT INTO notifications (kind, title, body) VALUES ('signup', $1, $2)", [`Nova loja cadastrada: ${d.company.trade_name || d.company.legal_name}`, [d.owner.name, d.owner.email, resellerId ? 'por indicação' : null].filter(Boolean).join(' · ')]);
   // Indicado por contador parceiro: o contador ja fica com acesso de consulta (a loja pode retirar em Contabilidade)
   if (refKind === 'accountant') {
@@ -121,7 +123,9 @@ router.post('/leads', leadLimiter, async (req, res) => {
 // "Testar agora": loja de demonstracao pronta, sem cadastro, apagada automaticamente
 router.post('/demo', demoLimiter, async (req, res) => {
   const cfg = await siteCfg();
+  const ramo = typeof req.body?.business_type === 'string' ? req.body.business_type : null;
   const out = await require('../services/demo').createDemo({ ip: req.ip, hours: Number(cfg.demo_hours) || 24 });
+  if (ramo && require('../lib/businessTypes').TYPES[ramo]) await require('../services/demo').seedBusiness(out.company_id, ramo).catch((e) => console.error('[demo] ramo', ramo, e.message));
   const secure = process.env.NODE_ENV === 'production' ? '; Secure' : '';
   res.setHeader('Set-Cookie', `${COOKIE}=${out.token}; HttpOnly; SameSite=Strict; Path=/; Max-Age=${out.hours * 3600}${secure}`);
   res.status(201).json({ ok: true, expires_at: out.expires_at });
@@ -172,6 +176,7 @@ router.post('/accountant-apply', signupLimiter, async (req, res) => {
 
 require('./store-pro').publicRoutes(router);
 require('./store-ops').publicRoutes(router);
+require('./store-biz').publicRoutes(router);
 require('./site-ops').publicRoutes(router);
 
 // Erros que acontecem no aparelho do usuario (para a equipe ver nos registros do servidor)

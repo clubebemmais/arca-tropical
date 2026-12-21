@@ -2,18 +2,20 @@
    Nada e removido de verdade: "Mostrar todas as funções" traz o menu completo de volta. */
 'use strict';
 
-const BIZ_OPTIONAL = ['/loja/comandas', '/loja/servicos', '/loja/mensalidades', '/loja/orcamentos', '/loja/catalogo', '/loja/metas'];
+const BIZ_OPTIONAL = ['/loja/comandas', '/loja/servicos', '/loja/mensalidades', '/loja/orcamentos', '/loja/catalogo', '/loja/metas', '/loja/fichas', '/loja/cozinha', '/loja/checkin'];
+/** Telas que so aparecem quando o ramo usa (ou com "mostrar todas as funcoes"). */
+const BIZ_ONLY = ['/loja/fichas', '/loja/cozinha', '/loja/checkin'];
 const BIZ = {
   varejo: { label: 'Loja / varejo em geral', icon: '🏬', desc: 'Venda no balcão, estoque, orçamentos e catálogo online.', use: ['/loja/orcamentos', '/loja/catalogo', '/loja/metas'], first: ['/loja/pdv', '/loja/produtos', '/loja/estoque'] },
   mercadinho: { label: 'Mercadinho / mercearia', icon: '🛒', desc: 'Caixa rápido, fiado, estoque e validade dos produtos.', use: ['/loja/catalogo', '/loja/metas'], first: ['/loja/pdv', '/loja/estoque', '/loja/produtos'] },
   farmacia: { label: 'Farmácia / drogaria', icon: '💊', desc: 'Lotes e validade, estoque mínimo e margem por produto.', use: ['/loja/catalogo', '/loja/orcamentos'], first: ['/loja/pdv', '/loja/estoque', '/loja/produtos'] },
-  petshop: { label: 'Pet shop', icon: '🐾', desc: 'Banho e tosa com agenda, venda de produtos e pacotes mensais.', use: ['/loja/servicos', '/loja/catalogo', '/loja/mensalidades'], first: ['/loja/servicos', '/loja/pdv', '/loja/clientes'], rename: { '/loja/servicos': 'Banho, tosa e agenda', '/loja/mensalidades': 'Pacotes mensais' } },
-  academia: { label: 'Academia / estúdio', icon: '🏋️', desc: 'Alunos, mensalidades com Pix e lembrete, agenda de aulas.', use: ['/loja/mensalidades', '/loja/servicos'], first: ['/loja/mensalidades', '/loja/clientes', '/loja/servicos'], rename: { '/loja/clientes': 'Alunos', '/loja/servicos': 'Agenda de aulas', '/loja/mensalidades': 'Mensalidades dos alunos' } },
-  oficina: { label: 'Oficina mecânica', icon: '🔧', desc: 'Ordens de serviço por veículo, orçamentos, peças e agenda.', use: ['/loja/servicos', '/loja/orcamentos'], first: ['/loja/servicos', '/loja/orcamentos', '/loja/pdv'], rename: { '/loja/servicos': 'Ordens de serviço e agenda', '/loja/produtos': 'Peças e produtos' } },
-  celulares: { label: 'Loja de celulares', icon: '📱', desc: 'Venda de aparelhos e acessórios, assistência e garantia.', use: ['/loja/servicos', '/loja/orcamentos', '/loja/catalogo', '/loja/metas'], first: ['/loja/pdv', '/loja/servicos', '/loja/produtos'], rename: { '/loja/servicos': 'Assistência e agenda' } },
-  assistencia: { label: 'Assistência técnica', icon: '🛠️', desc: 'Ordens de serviço com etapas, aviso no WhatsApp e peças.', use: ['/loja/servicos', '/loja/orcamentos'], first: ['/loja/servicos', '/loja/orcamentos', '/loja/pdv'], rename: { '/loja/servicos': 'Ordens de serviço', '/loja/produtos': 'Peças e produtos' } },
-  bar_restaurante: { label: 'Bar e restaurante', icon: '🍽️', desc: 'Mesas e comandas no celular, cardápio online e fechamento no caixa.', use: ['/loja/comandas', '/loja/catalogo'], first: ['/loja/comandas', '/loja/pdv', '/loja/produtos'], rename: { '/loja/catalogo': 'Cardápio online', '/loja/produtos': 'Cardápio e produtos' } },
-  lanchonete: { label: 'Lanchonete / padaria', icon: '🥖', desc: 'Balcão rápido, comandas, encomendas e venda por quilo.', use: ['/loja/comandas', '/loja/catalogo', '/loja/orcamentos'], first: ['/loja/pdv', '/loja/comandas', '/loja/produtos'], rename: { '/loja/catalogo': 'Cardápio online', '/loja/orcamentos': 'Encomendas' } },
+  petshop: { label: 'Pet shop', icon: '🐾', desc: 'Banho e tosa com agenda, venda de produtos e pacotes mensais.', use: ['/loja/fichas', '/loja/servicos', '/loja/catalogo', '/loja/mensalidades'], first: ['/loja/servicos', '/loja/pdv', '/loja/clientes'], rename: { '/loja/fichas': 'Pets e pacotes', '/loja/servicos': 'Banho, tosa e agenda', '/loja/mensalidades': 'Pacotes mensais' } },
+  academia: { label: 'Academia / estúdio', icon: '🏋️', desc: 'Alunos, mensalidades com Pix e lembrete, agenda de aulas.', use: ['/loja/checkin', '/loja/mensalidades', '/loja/servicos'], first: ['/loja/checkin', '/loja/mensalidades', '/loja/clientes', '/loja/servicos'], rename: { '/loja/clientes': 'Alunos', '/loja/servicos': 'Agenda de aulas', '/loja/mensalidades': 'Mensalidades dos alunos' } },
+  oficina: { label: 'Oficina mecânica', icon: '🔧', desc: 'Ordens de serviço por veículo, orçamentos, peças e agenda.', use: ['/loja/fichas', '/loja/servicos', '/loja/orcamentos'], first: ['/loja/servicos', '/loja/fichas', '/loja/orcamentos', '/loja/pdv'], rename: { '/loja/fichas': 'Veículos', '/loja/servicos': 'Ordens de serviço e agenda', '/loja/produtos': 'Peças e produtos' } },
+  celulares: { label: 'Loja de celulares', icon: '📱', desc: 'Venda de aparelhos e acessórios, assistência e garantia.', use: ['/loja/fichas', '/loja/servicos', '/loja/orcamentos', '/loja/catalogo', '/loja/metas'], first: ['/loja/pdv', '/loja/servicos', '/loja/produtos'], rename: { '/loja/fichas': 'Aparelhos e garantias', '/loja/servicos': 'Assistência e agenda' } },
+  assistencia: { label: 'Assistência técnica', icon: '🛠️', desc: 'Ordens de serviço com etapas, aviso no WhatsApp e peças.', use: ['/loja/fichas', '/loja/servicos', '/loja/orcamentos'], first: ['/loja/servicos', '/loja/orcamentos', '/loja/pdv'], rename: { '/loja/fichas': 'Aparelhos e garantias', '/loja/servicos': 'Ordens de serviço', '/loja/produtos': 'Peças e produtos' } },
+  bar_restaurante: { label: 'Bar e restaurante', icon: '🍽️', desc: 'Mesas e comandas no celular, cardápio online e fechamento no caixa.', use: ['/loja/cozinha', '/loja/comandas', '/loja/catalogo'], first: ['/loja/comandas', '/loja/cozinha', '/loja/pdv', '/loja/produtos'], rename: { '/loja/catalogo': 'Cardápio online', '/loja/produtos': 'Cardápio e produtos' } },
+  lanchonete: { label: 'Lanchonete / padaria', icon: '🥖', desc: 'Balcão rápido, comandas, encomendas e venda por quilo.', use: ['/loja/cozinha', '/loja/comandas', '/loja/catalogo', '/loja/orcamentos'], first: ['/loja/pdv', '/loja/comandas', '/loja/produtos'], rename: { '/loja/catalogo': 'Cardápio online', '/loja/orcamentos': 'Encomendas' } },
   roupas: { label: 'Loja de roupas e calçados', icon: '👗', desc: 'Grade de tamanhos e cores, crediário, trocas e metas.', use: ['/loja/catalogo', '/loja/metas', '/loja/orcamentos'], first: ['/loja/pdv', '/loja/produtos', '/loja/clientes'] },
   material: { label: 'Material de construção', icon: '🧱', desc: 'Orçamentos que viram venda, entrega e estoque grande.', use: ['/loja/orcamentos', '/loja/catalogo'], first: ['/loja/orcamentos', '/loja/pdv', '/loja/estoque'] },
   salao: { label: 'Salão de beleza / barbearia', icon: '💇', desc: 'Agenda por profissional, pacotes mensais e venda de produtos.', use: ['/loja/servicos', '/loja/mensalidades', '/loja/catalogo'], first: ['/loja/servicos', '/loja/pdv', '/loja/clientes'], rename: { '/loja/servicos': 'Agenda', '/loja/mensalidades': 'Pacotes e assinaturas' } },
@@ -44,7 +46,7 @@ const bizCur = () => BIZ[App.state.me?.company?.business_type] || null;
 
 /** Ajusta o menu da loja ao tipo de comercio (ordem, nomes e funcoes que nao se aplicam). */
 function bizMenu(items) {
-  const b = bizCur(); if (!b) return items;
+  const b = bizCur(); if (!b) return App.state.me?.company?.business_show_all ? items : items.filter((it) => !BIZ_ONLY.includes(it[0]));
   const showAll = App.state.me.company.business_show_all;
   let list = items.map((it) => (b.rename?.[it[0]] ? [it[0], b.rename[it[0]], it[2]] : it));
   if (!showAll) list = list.filter((it) => !BIZ_OPTIONAL.includes(it[0]) || b.use.includes(it[0]));
@@ -85,16 +87,20 @@ async function bizDashboard(page) {
   let kpis = [], acts = [];
   if (d.focus === 'gym') {
     kpis = [k('Alunos ativos', fmt.num(d.members || 0), '/loja/mensalidades?t=planos'), k('Mensalidades atrasadas', `${d.late_n || 0} · ${fmt.money(d.late_v || 0)}`, '/loja/mensalidades?s=late', d.late_n ? 'red' : ''), k('Vencem em 7 dias', fmt.num(d.due_week || 0), '/loja/mensalidades'), k('Recebido no mês', fmt.money(d.paid_month || 0), '/loja/mensalidades?s=paid', 'green'), k('Aulas hoje', fmt.num(d.agenda_today || 0), '/loja/servicos')];
-    acts = [a('Nova mensalidade', '/loja/mensalidades?novo=1', '➕'), a('Cobrar atrasados', '/loja/mensalidades?s=late', '💬'), a('Agenda de aulas', '/loja/servicos', '📅'), a('Novo aluno', '/loja/clientes', '👤')];
+    kpis.unshift(k('Check-ins hoje', fmt.num(d.checkins_today || 0), '/loja/checkin', 'green'), k(`Sem treinar há ${d.absent_days || 10}+ dias`, fmt.num(d.absent_n || 0), '/loja/checkin?v=ausentes', d.absent_n ? 'amber' : ''));
+    acts = [a('Fazer check-in', '/loja/checkin', '✅'), a('Nova mensalidade', '/loja/mensalidades?novo=1', '➕'), a('Cobrar atrasados', '/loja/mensalidades?s=late', '💬'), a('Agenda de aulas', '/loja/servicos', '📅'), a('Novo aluno', '/loja/clientes', '👤')];
   } else if (d.focus === 'service' || d.focus === 'agenda') {
     kpis = [k('Agenda de hoje', fmt.num(d.agenda_today || 0), '/loja/servicos'), d.focus === 'service' ? k('OS em andamento', fmt.num(d.os_open || 0), '/loja/servicos?v=os') : null, d.focus === 'service' ? k('Prontas para entregar', fmt.num(d.os_ready || 0), '/loja/servicos?v=os&s=done', d.os_ready ? 'green' : '') : null,
       d.focus === 'service' ? k('Aguardando peça/cliente', fmt.num(d.os_waiting || 0), '/loja/servicos?v=os', d.os_waiting ? 'amber' : '') : null, k('Serviços cobrados no mês', fmt.money(d.services_month || 0), '/loja/vendas', 'green'),
-      d.members !== undefined ? k('Pacotes ativos', fmt.num(d.members || 0), '/loja/mensalidades?t=planos') : null].filter(Boolean);
-    acts = [d.focus === 'service' ? a('Nova ordem de serviço', '/loja/servicos?v=os&novo=os', '🛠️') : null, a('Novo agendamento', '/loja/servicos?novo=agenda', '📅'), a('Vender', '/loja/pdv', '🧾')].filter(Boolean);
+      d.members !== undefined ? k('Pacotes ativos', fmt.num(d.members || 0), '/loja/mensalidades?t=planos') : null,
+      k('Retornos nos próximos 7 dias', fmt.num(d.returns_due || 0), '/loja/servicos?v=ret', d.returns_due ? 'amber' : ''), d.online_week ? k('Agendados pelo link (7 dias)', fmt.num(d.online_week), '/loja/servicos', 'green') : null].filter(Boolean);
+    const ak = typeof bizAssetKind === 'function' ? bizAssetKind() : null;
+    acts = [d.focus === 'service' ? a('Nova ordem de serviço', '/loja/servicos?v=os&novo=os', '🛠️') : null, a('Novo agendamento', '/loja/servicos?novo=agenda', '📅'),
+      ak ? a(ASSET_KIND[ak].plural, '/loja/fichas', ASSET_KIND[ak].icon) : null, a('Retornos', '/loja/servicos?v=ret', '🔁'), a('Vender', '/loja/pdv', '🧾')].filter(Boolean);
   } else if (d.focus === 'food') {
     kpis = [k('Mesas ocupadas', `${d.tables_busy || 0}/${d.tables || 0}`, '/loja/comandas'), k('Comandas abertas', fmt.num(d.tabs_open || 0), '/loja/comandas'), k('Em aberto nas comandas', fmt.money(d.tabs_total || 0), '/loja/comandas', 'amber'),
-      k('Mais pedido hoje', d.top_today?.[0]?.name || '—', '/loja/relatorios?r=products')];
-    acts = [a('Abrir comanda', '/loja/comandas', '🍽️'), a('Vender no balcão', '/loja/pdv', '🧾'), a('Cardápio online', '/loja/catalogo', '📲')];
+      k('Na cozinha agora', fmt.num(d.kitchen_waiting || 0), '/loja/cozinha', d.kitchen_waiting ? 'amber' : ''), k('Mais pedido hoje', d.top_today?.[0]?.name || '—', '/loja/relatorios?r=products')];
+    acts = [a('Abrir comanda', '/loja/comandas', '🍽️'), a('Tela da cozinha', '/loja/cozinha', '👨‍🍳'), a('Vender no balcão', '/loja/pdv', '🧾'), a('Cardápio online', '/loja/catalogo', '📲')];
   } else {
     const exp = can('stock.view') ? await GET('/store/stock/expiring').catch(() => []) : [];
     kpis = [d.focus === 'grocery' ? k('Lotes vencendo (30 dias)', fmt.num(exp.length), '/loja/produtos?f=expiring', exp.length ? 'red' : '') : null, k('Orçamentos em aberto', `${d.quotes_open || 0} · ${fmt.money(d.quotes_v || 0)}`, '/loja/orcamentos'),

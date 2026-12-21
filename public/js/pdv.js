@@ -60,6 +60,20 @@ route('/loja/pdv', async (rq) => {
   catch (e) { if (!e.network) throw e; products = JSON.parse(localStorage.getItem(PDV.prodKey()) || '[]'); toast('Sem conexão: usando catálogo salvo neste aparelho', 'err'); }
   products = products.filter((p) => p.active && p.kind !== 'group');
   const pById = (id) => products.find((x) => Number(x.id) === Number(id));
+  // validade proxima (alerta no caixa) e etiqueta de balanca
+  let expiry = {}; GET('/store/pdv/expiry').then((r) => { expiry = r || {}; }).catch(() => {});
+  const scaleCfg = Store.cfg().scale || {};
+  /** Codigo de balanca (EAN-13 que comeca com 2): 2 + codigo do produto + preco ou peso + digito. */
+  const scaleRead = (t) => {
+    if (!scaleCfg.enabled || !/^2\d{12}$/.test(t)) return null;
+    const n = Number(scaleCfg.code_digits) || 4;
+    const code = t.slice(1, 1 + n).replace(/^0+/, '') || '0';
+    const val = Number(t.slice(1 + n, 12));
+    const p = products.find((x) => [x.internal_code, x.sku, x.barcode].some((c) => c && String(c).replace(/^0+/, '') === code));
+    if (!p) return { missing: code };
+    const qty = scaleCfg.mode === 'weight' ? val / 1000 : Number(p.price) > 0 ? val / 100 / Number(p.price) : 0;
+    return qty > 0 ? { p, qty: Math.round(qty * 1000) / 1000 } : { missing: code };
+  };
   // preco efetivo (promocao / atacado) recalculado conforme a quantidade
   const reprice = () => { for (const i of cart) { if (i.free) continue; const p = pById(i.product_id); if (p) { const r = productUnitPrice(p, i.quantity); i.price = r.price; i.rule = r.rule; } } };
   let cash = null, customers = [], staff = [];
@@ -177,13 +191,23 @@ route('/loja/pdv', async (rq) => {
   };
   const refresh = () => { reprice(); drawCart(); drawPay(); };
 
-  const add = (p) => {
+  const isWeight = (p) => ['KG', 'G', 'L'].includes(String(p.unit || '').toUpperCase());
+  const add = (p, q = null) => {
     if (!p || !writable()) return;
     if (cash && !cash.open && !quoteMode) { beep(false); return toast('Abra o caixa antes de vender', 'err'); }
+    // produto a granel sem etiqueta de balanca: pede o peso
+    if (q == null && isWeight(p)) {
+      return openForm({ title: `⚖️ ${p.name}`, size: 'sm', intro: html`<p class="small muted">Preço: ${fmt.money(p.price)} por ${String(p.unit).toUpperCase()}. Informe a quantidade pesada.</p>`,
+        fields: [{ name: 'q', label: `Quantidade (${String(p.unit).toUpperCase()})`, type: 'number', required: true, step: 'any' }], submitLabel: 'Adicionar',
+        onSubmit: async (v) => { const n = Number(String(v.q).replace(',', '.')); if (!(n > 0)) throw new Error('Quantidade inválida'); add(p, n); } });
+    }
+    const step = q == null ? 1 : q;
     const it = cart.find((x) => !x.free && x.product_id === p.id);
-    const qtyAfter = (it ? it.quantity : 0) + 1;
+    const qtyAfter = (it ? it.quantity : 0) + step;
     if (Number(p.stock) < qtyAfter && !quoteMode) { beep(false); toast(`Estoque insuficiente: ${p.name} (${fmt.num(p.stock)} disponível)`, 'err'); return; }
-    if (it) it.quantity += 1; else cart.unshift({ product_id: p.id, name: p.name, price: productUnitPrice(p, 1).price, unit: p.unit, quantity: 1 });
+    const ex = expiry[p.id];
+    if (ex && !quoteMode) { const past = ex < today(); toast(past ? `⚠ ${p.name}: há lote VENCIDO (${fmt.date(ex)}). Confira a validade antes de vender.` : `⚠ ${p.name}: lote vence em ${fmt.date(ex)}.`, past ? 'err' : ''); }
+    if (it) it.quantity = Math.round((it.quantity + step) * 1000) / 1000; else cart.unshift({ product_id: p.id, name: p.name, price: productUnitPrice(p, step).price, unit: p.unit, quantity: step });
     lastAdded = p.id; beep(true);
     if (pays.length === 1) pays[0].amount = '';
     refresh();
@@ -215,6 +239,9 @@ route('/loja/pdv', async (rq) => {
   scan.onkeydown = (e) => {
     if (e.key !== 'Enter') return;
     e.preventDefault(); const t = scan.value.trim(); if (!t) return;
+    const sc = scaleRead(t);
+    if (sc?.p) { add(sc.p, sc.qty); scan.value = ''; term = ''; drawTiles(); return; }
+    if (sc?.missing) { beep(false); toast(`Etiqueta de balança: produto com código ${sc.missing} não encontrado. Cadastre o código interno igual ao da balança.`, 'err'); scan.value = ''; return; }
     const exact = products.find((p) => p.barcode === t || p.sku === t || p.internal_code === t);
     const first = exact || products.find((p) => (!cat || p.category === cat) && p.name.toLowerCase().includes(t.toLowerCase()));
     if (first) add(first);
