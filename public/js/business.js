@@ -120,7 +120,7 @@ route('/loja/ramo', async () => {
   const page = layout('Ramo do negócio');
   const me = App.state.me; const co = me.company; const mgr = ['owner', 'manager'].includes(me.user.role);
   const cur = co.business_type; const b = BIZ[cur];
-  const labels = Object.fromEntries((typeof storeMenuItems === 'function' ? storeMenuItems() : []).map((it) => [it[0], it[1]]));
+  const labels = { '/loja/pdv': 'PDV', '/loja/produtos': 'Produtos', '/loja/estoque': 'Estoque', '/loja/clientes': 'Clientes', '/loja/servicos': 'Serviços e agenda', '/loja/comandas': 'Comandas e mesas', '/loja/cozinha': 'Tela da cozinha', '/loja/mensalidades': 'Mensalidades', '/loja/orcamentos': 'Orçamentos', '/loja/catalogo': 'Catálogo online', '/loja/metas': 'Metas', '/loja/fichas': 'Fichas', '/loja/checkin': 'Check-in', '/loja/vendas': 'Vendas', '/loja/compras': 'Compras' };
   const menuOf = (k) => (BIZ[k]?.first || []).map((p) => BIZ[k].rename?.[p] || labels[p]).filter(Boolean).slice(0, 4);
   mount(page, html`${pgHero({ pill: '🏪 Ramo do negócio', title: b ? `${b.icon} ${b.label}` : 'Ramo ainda não escolhido', text: b ? `${b.desc.replace(/\.$/, "")}. O menu, os nomes das telas e o painel inicial seguem este ramo. Mude quando quiser: nenhum dado é apagado.` : 'Escolha o ramo do seu negócio para o menu e o painel mostrarem primeiro o que você usa.',
       stats: [['Menu', co.business_show_all ? 'Todas as funções' : b ? 'Funções do ramo' : 'Padrão']] })}
