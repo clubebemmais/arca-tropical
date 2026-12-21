@@ -96,8 +96,10 @@ function saleActions(s, footer) {
   mount(footer, html`<div class="row" style="flex-wrap:wrap;gap:8px;width:100%">
     <button class="btn ghost" data-pp="${cfg.receipt?.width || '80'}">🖨️ Imprimir</button>
     <select class="paper" title="Papel"><option value="58">Bobina 58 mm</option><option value="80">Bobina 80 mm</option><option value="a4">A4</option></select>
+    ${typeof Thermal !== 'undefined' && (Thermal.can().bluetooth || Thermal.can().usb) ? html`<button class="btn ghost" data-tp title="Impressora térmica Bluetooth/USB">🧾 Térmica</button>` : ''}
     <button class="btn wa" data-wa>WhatsApp</button><div class="grow"></div><span data-extra></span></div>`);
   const sel = $('.paper', footer); sel.value = cfg.receipt?.width || '80';
+  const tp = $('[data-tp]', footer); if (tp) tp.onclick = () => guard(async () => { if (!Thermal.cfg().type) return thermalSetup(); await thermalPrintSale(s); toast('Comprovante enviado à impressora', 'ok'); });
   $('[data-pp]', footer).onclick = () => printHtml(receiptHtml(s), sel.value);
   $('[data-wa]', footer).onclick = () => {
     if (s.customer_phone) return openWa(s.customer_phone, receiptText(s));
@@ -369,7 +371,7 @@ async function storeSettingsPanel(container) {
     form.onsubmit = (e) => { e.preventDefault(); guard(async () => { await PUT('/store/settings', build(readForm(form, fields))); await Store.settings(true); toast('Configurações salvas', 'ok'); }); };
     return form;
   };
-  tabs($('#stabs', container), ['🧾 Cupom', '🎁 Cashback', '💳 Taxas', '📧 Avisos', '⚡ Pix automático', '📝 Orçamentos', '⭐ Fidelidade', '💬 Mensagens WhatsApp', '📊 Resumo mensal', '⚖️ Balança e serviços'], (i, body) => {
+  tabs($('#stabs', container), ['🧾 Cupom', '🎁 Cashback', '💳 Taxas', '📧 Avisos', '⚡ Pix automático', '📝 Orçamentos', '⭐ Fidelidade', '💬 Mensagens WhatsApp', '📊 Resumo mensal', '⚖️ Balança e serviços', '⌨️ PDV: atalhos e caixa'], (i, body) => {
     mount(body, '');
     if (i === 0) sectionForm(body, [{ name: 'width', label: 'Papel padrão do cupom', type: 'select', empty: false, options: [['58', 'Bobina 58 mm'], ['80', 'Bobina 80 mm'], ['a4', 'Folha A4']], col: 6 },
       { name: 'show_cashback', label: 'Mostrar cashback e saldo no cupom', type: 'checkbox', col: 6 }, { name: 'footer', label: 'Mensagem no rodapé do cupom', type: 'textarea', placeholder: 'Ex.: Trocas em até 30 dias com este comprovante. Obrigado e volte sempre!' }],
@@ -417,6 +419,21 @@ async function storeSettingsPanel(container) {
       { ...(s.scale || {}), code_digits: String(s.scale?.code_digits || 4), warranty_days: s.services?.warranty_days ?? 90, absent_days: s.gym?.absent_days ?? 10 },
       (v) => ({ scale: { enabled: v.enabled, code_digits: Number(v.code_digits), mode: v.mode }, services: { warranty_days: Number(v.warranty_days ?? 90) }, gym: { absent_days: Number(v.absent_days || 10) } }),
       html`<p class="small muted c12">Balança: cadastre no produto o <b>código interno</b> igual ao código da balança e a unidade KG. Exemplo de etiqueta: 2 0123 01590 X = produto 0123, R$ 15,90 (ou 1,590 kg).</p>`);
+    if (i === 10) {
+      const ACTS = [['finish', 'Finalizar venda'], ['customer', 'Escolher cliente'], ['discount', 'Desconto'], ['free', 'Item avulso'], ['exchange', 'Troca'], ['clear', 'Limpar carrinho'], ['quote', 'Salvar orçamento'], ['max', 'Tela cheia']];
+      const KEYS = [['', 'Sem atalho'], ...Array.from({ length: 12 }, (_, k) => ['F' + (k + 1), 'F' + (k + 1)])];
+      const sc = { finish: 'F2', customer: 'F3', discount: 'F4', free: 'F6', exchange: 'F7', clear: 'F8', quote: 'F9', max: 'F10', ...(s.pdv?.shortcuts || {}) };
+      sectionForm(body, [{ type: 'section', label: '🧮 Fechamento de caixa' }, { name: 'blind_close', label: 'Fechamento cego: o operador conta o dinheiro sem ver quanto deveria ter. Só o gerente vê a diferença (e recebe um aviso).', type: 'checkbox' },
+        { type: 'section', label: '⌨️ Teclas de atalho do PDV' }, ...ACTS.map(([k, l]) => ({ name: 'k_' + k, label: l, type: 'select', empty: false, options: KEYS, col: 3 }))],
+        { blind_close: !!s.pdv?.blind_close, ...Object.fromEntries(ACTS.map(([k]) => ['k_' + k, sc[k]])) },
+        (v) => {
+          const shortcuts = Object.fromEntries(ACTS.map(([k]) => [k, v['k_' + k] || '']));
+          const used = Object.values(shortcuts).filter(Boolean); const dup = used.find((x, n) => used.indexOf(x) !== n);
+          if (dup) throw new Error(`A tecla ${dup} está em duas funções. Escolha teclas diferentes.`);
+          return { pdv: { blind_close: !!v.blind_close, shortcuts } };
+        },
+        html`<p class="small muted c12">Os atalhos valem em todos os caixas da loja. Dica: deixe F5 livre (no navegador ele recarrega a página). O leitor de código de barras faz 1 bip curto quando acha o produto e 3 toques graves (e vibra no celular) quando não acha.</p>`);
+    }
   });
 }
 

@@ -20,6 +20,7 @@ const DEFAULTS = {
   booking: { enabled: false, services: [], staff: [], days: [1, 2, 3, 4, 5, 6], start: '09:00', end: '18:00', step: 30, min_notice_hours: 2, advance_days: 30, message: '' },
   scale: { enabled: false, code_digits: 4, mode: 'price' },
   gym: { absent_days: 10 },
+  pdv: { blind_close: false, shortcuts: { finish: 'F2', customer: 'F3', discount: 'F4', free: 'F6', exchange: 'F7', clear: 'F8', quote: 'F9', max: 'F10' } },
   plans: { remind_days_before: 3, remind_after_days: 3, email_reminders: true },
   onboarding_dismissed: false,
 };
@@ -39,6 +40,7 @@ async function patch(companyId, partial, client = db) {
   const next = merge(cur, partial);
   // metas por vendedor sao substituidas por inteiro (permite remover)
   if (partial?.goals?.sellers) next.goals.sellers = partial.goals.sellers;
+  if (partial?.pdv?.shortcuts) next.pdv.shortcuts = { ...DEFAULTS.pdv.shortcuts, ...partial.pdv.shortcuts };
   // listas e mapas substituidos por inteiro
   if (partial?.services?.commission_by_user) next.services.commission_by_user = partial.services.commission_by_user;
   if (partial?.tables?.quick_notes) next.tables.quick_notes = partial.tables.quick_notes;

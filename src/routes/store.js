@@ -401,8 +401,12 @@ router.get('/cash/current', async (req, res) => {
   if (!cr) return res.json({ open: false, branch_id: branch });
   const sum = (await db.query(`SELECT method, kind, sum(amount) AS total FROM cash_movements WHERE cash_register_id=$1 GROUP BY method, kind ORDER BY method, kind`, [cr.id])).rows;
   const expectedCash = (await db.query(`SELECT COALESCE(sum(amount),0) AS v FROM cash_movements WHERE cash_register_id=$1 AND method='cash'`, [cr.id])).rows[0].v;
+  // fechamento cego: o operador nao ve quanto deveria ter na gaveta (so o gerente)
+  if (await blindFor(req)) return res.json({ open: true, register: cr, summary: null, expected_cash: null, blind: true });
   res.json({ open: true, register: cr, summary: sum, expected_cash: expectedCash });
 });
+const isManagerRole = (u) => ['owner', 'manager'].includes(u.role) || (u.permissions || []).includes('finance.view');
+async function blindFor(req) { return !isManagerRole(req.user) && Boolean((await storeSettings.get(cid(req))).pdv?.blind_close); }
 router.post('/cash/open', requirePermission('sales.create'), async (req, res) => {
   const d = parse(z.object({ branch_id: z.coerce.number().int().optional(), opening_amount: money.default(0) }), req.body);
   const out = await db.tx(async (c) => {
@@ -423,7 +427,7 @@ router.post('/cash/:id/movement', requirePermission('sales.create'), async (req,
     if (!cr) throw new HttpError(404, 'Caixa aberto não encontrado');
     if (d.kind === 'withdrawal') {
       const cash = (await c.query(`SELECT COALESCE(sum(amount),0) AS v FROM cash_movements WHERE cash_register_id=$1 AND method='cash'`, [cr.id])).rows[0].v;
-      if (d.amount > cash) throw new HttpError(400, `Saldo em dinheiro insuficiente (R$ ${cash.toFixed(2)})`);
+      if (d.amount > cash) throw new HttpError(400, (await blindFor(req)) ? 'Valor maior que o dinheiro do caixa' : `Saldo em dinheiro insuficiente (R$ ${cash.toFixed(2)})`);
     }
     await c.query(`INSERT INTO cash_movements (company_id, cash_register_id, kind, method, amount, notes, user_id) VALUES ($1,$2,$3,'cash',$4,$5,$6)`,
       [cid(req), cr.id, d.kind, d.kind === 'withdrawal' ? -d.amount : d.amount, d.notes, req.user.id]);
@@ -441,15 +445,20 @@ router.post('/cash/:id/close', requirePermission('sales.create'), async (req, re
     const r = (await c.query(`UPDATE cash_registers SET status='closed', closed_by=$2, closed_at=now(), expected_amount=$3, closing_amount=$4, difference=$5 WHERE id=$1 RETURNING *`,
       [cr.id, req.user.id, expected, d.closing_amount, diff])).rows[0];
     await audit({ client: c, req, action: 'cash.closed', entity: 'cash_registers', entityId: cr.id, data: { expected, closing: d.closing_amount, difference: diff } });
+    // diferenca no caixa: o gerente fica sabendo na hora
+    if (Math.abs(diff) >= 0.01) await c.query("INSERT INTO notifications (company_id, kind, title, body) VALUES ($1,'message',$2,$3)",
+      [cid(req), `🧮 Caixa #${cr.id} fechado com ${diff > 0 ? 'sobra' : 'falta'} de R$ ${Math.abs(diff).toFixed(2).replace('.', ',')}`, `Fechado por ${req.user.name}. Esperado R$ ${Number(expected).toFixed(2).replace('.', ',')}, contado R$ ${Number(d.closing_amount).toFixed(2).replace('.', ',')}. Veja em Relatórios → Caixa.`]);
     return r;
   });
+  if (await blindFor(req)) return res.json({ id: out.id, status: out.status, closed_at: out.closed_at, closing_amount: out.closing_amount, blind: true });
   res.json(out);
 });
 router.get('/cash/history', async (req, res) => {
+  const blind = await blindFor(req);
   const { rows } = await db.query(`SELECT cr.*, b.name AS branch, uo.name AS opened_by_name, uc.name AS closed_by_name FROM cash_registers cr
     JOIN branches b ON b.id=cr.branch_id JOIN users uo ON uo.id=cr.opened_by LEFT JOIN users uc ON uc.id=cr.closed_by
     WHERE cr.company_id=$1 ORDER BY cr.id DESC LIMIT 200`, [cid(req)]);
-  res.json(rows);
+  res.json(blind ? rows.map(({ expected_amount, difference, ...r }) => r) : rows);
 });
 
 // ================= VENDAS (PDV) =================
@@ -465,7 +474,8 @@ const saleSchema = z.object({
   ])).min(1).max(500),
   discount: money.optional(),
   payments: z.array(z.object({
-    method: z.enum(['cash', 'pix', 'debit', 'credit', 'transfer', 'store_credit', 'balance']), amount: qty,
+    method: z.enum(['cash', 'pix', 'debit', 'credit', 'transfer', 'store_credit', 'balance', 'exchange']), amount: qty,
+    exchange_id: z.coerce.number().int().optional().nullable(),
     installments: z.coerce.number().int().min(1).max(24).optional(),
     pix_charge_id: z.coerce.number().int().optional().nullable(),
   })).max(20),
@@ -556,6 +566,16 @@ router.post('/sales', requirePermission('sales.create'), async (req, res) => {
       const maxUse = round2(total * Number(cfg.cashback.max_use_pct ?? 100) / 100);
       if (balanceUsed > maxUse) throw new HttpError(400, `O saldo pode pagar no máximo R$ ${maxUse.toFixed(2)} desta venda`);
     }
+    // Troca no balcao: credito da devolucao usado como pagamento
+    const exchangeUsed = round2(d.payments.filter((p) => p.method === 'exchange').reduce((t, p) => t + p.amount, 0));
+    for (const p of d.payments.filter((x) => x.method === 'exchange')) {
+      if (!p.exchange_id) throw new HttpError(400, 'Troca sem identificação');
+      const ex = (await c.query("SELECT * FROM sale_returns WHERE id=$1 AND company_id=$2 AND refund='exchange' FOR UPDATE", [p.exchange_id, cid(req)])).rows[0];
+      if (!ex || ex.settled_at) throw new HttpError(400, 'Crédito de troca inválido ou já usado');
+      const left = round2(Number(ex.amount) - Number(ex.used_amount));
+      if (p.amount > left + 0.001) throw new HttpError(400, `O crédito desta troca é de R$ ${left.toFixed(2)}`);
+    }
+    if (exchangeUsed > total + 0.001) throw new HttpError(400, 'O crédito da troca é maior que a venda: use só o valor da venda e devolva a diferença');
     // Pix confirmado pelo Mercado Pago da loja
     const pixCharges = [];
     for (const p of d.payments.filter((x) => x.pix_charge_id)) {
@@ -599,7 +619,11 @@ router.post('/sales', requirePermission('sales.create'), async (req, res) => {
       if (amount <= 0) continue;
       const fee = storeSettings.feeFor(cfg, p.method, amount, p.installments || 1);
       feeTotal = round2(feeTotal + fee);
-      await c.query('INSERT INTO payments (company_id, sale_id, method, amount, installments, fee, pix_charge_id) VALUES ($1,$2,$3,$4,$5,$6,$7)', [cid(req), sale.id, p.method, amount, p.installments || 1, fee, p.pix_charge_id || null]);
+      await c.query('INSERT INTO payments (company_id, sale_id, method, amount, installments, fee, pix_charge_id, exchange_id) VALUES ($1,$2,$3,$4,$5,$6,$7,$8)', [cid(req), sale.id, p.method, amount, p.installments || 1, fee, p.pix_charge_id || null, p.method === 'exchange' ? p.exchange_id : null]);
+      if (p.method === 'exchange') {
+        await c.query('UPDATE sale_returns SET used_amount = used_amount + $2, used_sale_id=$3, settled_at = CASE WHEN used_amount + $2 >= amount - 0.001 THEN now() ELSE settled_at END WHERE id=$1', [p.exchange_id, amount, sale.id]);
+        continue;
+      }
       if (p.method === 'balance') { await balanceMove(c, { companyId: cid(req), customerId: customer.id, saleId: sale.id, kind: 'use', amount: -amount, notes: `Venda #${sale.id}`, userId: req.user.id }); continue; }
       await c.query(`INSERT INTO cash_movements (company_id, cash_register_id, kind, method, amount, sale_id, user_id) VALUES ($1,$2,'sale',$3,$4,$5,$6)`,
         [cid(req), cr.id, p.method, amount, sale.id, req.user.id]);
@@ -614,7 +638,7 @@ router.post('/sales', requirePermission('sales.create'), async (req, res) => {
     }
     if (feeTotal > 0) await c.query('UPDATE sales SET fee_total=$2 WHERE id=$1', [sale.id, feeTotal]);
     if (cashback > 0) await balanceMove(c, { companyId: cid(req), customerId: customer.id, saleId: sale.id, kind: 'cashback', amount: cashback, notes: `Cashback venda #${sale.id}`, userId: req.user.id });
-    const received = round2(total - credit - balanceUsed);
+    const received = round2(total - credit - balanceUsed - exchangeUsed);
     if (received > 0) await c.query(`INSERT INTO financial_transactions (company_id, kind, category, description, amount, source, source_id) VALUES ($1,'income','Vendas',$2,$3,'sale',$4)`,
       [cid(req), `Venda #${sale.id}`, received, sale.id]);
     if (customer) await c.query('UPDATE customers SET loyalty_points = loyalty_points + $2 WHERE id=$1', [customer.id, Math.floor(total)]);
@@ -679,7 +703,10 @@ async function reverseSale(req, id, mode, reason, refund = 'cash') {
       if (Array.isArray(i.components)) for (const k of i.components) await stockMove(c, { companyId: cid(req), branchId: s.branch_id, productId: k.product_id, kind, delta: round3(k.quantity * i.quantity), userId: req.user.id, reference: ref });
       else await stockMove(c, { companyId: cid(req), branchId: s.branch_id, productId: i.product_id, kind, delta: i.quantity, userId: req.user.id, reference: ref });
     }
-    const pays = (await c.query("SELECT * FROM payments WHERE sale_id=$1 AND method NOT IN ('store_credit','balance')", [s.id])).rows;
+    const pays = (await c.query("SELECT * FROM payments WHERE sale_id=$1 AND method NOT IN ('store_credit','balance','exchange')", [s.id])).rows;
+    // venda paga com credito de troca: o credito volta a ficar disponivel
+    for (const p of (await c.query("SELECT exchange_id, amount FROM payments WHERE sale_id=$1 AND method='exchange'", [s.id])).rows)
+      await c.query('UPDATE sale_returns SET used_amount = GREATEST(0, used_amount - $2), settled_at = NULL, used_sale_id = NULL WHERE id=$1', [p.exchange_id, p.amount]);
     const usedBal = (await c.query("SELECT COALESCE(sum(amount),0) AS v FROM payments WHERE sale_id=$1 AND method='balance'", [s.id])).rows[0].v;
     if (usedBal > 0) await balanceMove(c, { companyId: cid(req), customerId: s.customer_id, saleId: s.id, kind: 'use_reversal', amount: usedBal, notes: `Estorno venda #${s.id}`, userId: req.user.id });
     if (Number(s.cashback) > 0 && s.customer_id) {
@@ -731,7 +758,7 @@ router.post('/sales/:id/return', async (req, res) => {
 
 // Devolucao parcial: so os itens escolhidos, com valor proporcional (inclui o desconto da venda).
 router.post('/sales/:id/return-items', async (req, res) => {
-  const d = parse(z.object({ reason: z.string().trim().min(3, 'Informe o motivo'), refund: z.enum(['cash', 'pix', 'voucher']).default('cash'),
+  const d = parse(z.object({ reason: z.string().trim().min(3, 'Informe o motivo'), refund: z.enum(['cash', 'pix', 'voucher', 'exchange']).default('cash'),
     items: z.array(z.object({ sale_item_id: z.coerce.number().int().positive(), quantity: itemQty })).min(1).max(500), authorization: authzSchema }), req.body);
   await authorize(req, 'sales.cancel', d.authorization);
   const out = await db.tx(async (c) => {
@@ -764,7 +791,9 @@ router.post('/sales/:id/return-items', async (req, res) => {
     }
     // nao devolve mais do que entrou (arredondamentos)
     value = Math.min(value, round2(Number(s.total) - Number(s.returned_total)));
-    if (d.refund === 'voucher') {
+    if (d.refund === 'exchange') {
+      // troca no balcao: o valor fica como credito para a proxima venda (sem sair dinheiro do caixa)
+    } else if (d.refund === 'voucher') {
       if (value > 0) await balanceMove(c, { companyId: cid(req), customerId: s.customer_id, saleId: s.id, kind: 'voucher', amount: value, notes: `Vale-troca da devolução parcial da venda #${s.id}`, userId: req.user.id });
     } else if (value > 0) {
       await c.query(`INSERT INTO cash_movements (company_id, cash_register_id, kind, method, amount, sale_id, notes, user_id) VALUES ($1,$2,'cancel',$3,$4,$5,$6,$7)`,
@@ -782,9 +811,55 @@ router.post('/sales/:id/return-items', async (req, res) => {
     await c.query('UPDATE sales SET returned_cost = LEAST(cost_total, returned_cost + $2) WHERE id=$1', [s.id, costBack]);
     await c.query(`UPDATE sales SET returned_total = returned_total + $2, status = CASE WHEN $3::boolean THEN 'returned' ELSE status END,
       cancelled_by = CASE WHEN $3::boolean THEN $4 ELSE cancelled_by END, cancel_reason = CASE WHEN $3::boolean THEN $5 ELSE cancel_reason END WHERE id=$1`, [s.id, value, !!allBack, req.user.id, d.reason]);
-    await c.query('INSERT INTO sale_returns (company_id, sale_id, items, amount, refund, reason, user_id) VALUES ($1,$2,$3,$4,$5,$6,$7)', [cid(req), s.id, JSON.stringify(done), value, d.refund, d.reason, req.user.id]);
+    const ret = (await c.query('INSERT INTO sale_returns (company_id, sale_id, items, amount, refund, reason, user_id) VALUES ($1,$2,$3,$4,$5,$6,$7) RETURNING id', [cid(req), s.id, JSON.stringify(done), value, d.refund, d.reason, req.user.id])).rows[0];
     await audit({ client: c, req, action: 'sale.partial_return', entity: 'sales', entityId: s.id, data: { items: done, value, refund: d.refund, reason: d.reason } });
-    return { ok: true, refunded: value, refund: d.refund, sale_status: allBack ? 'returned' : 'completed' };
+    return { ok: true, refunded: value, refund: d.refund, sale_status: allBack ? 'returned' : 'completed', exchange_id: d.refund === 'exchange' ? ret.id : null, customer_id: s.customer_id };
+  });
+  res.json(out);
+});
+
+// Creditos de troca ainda nao usados e acerto da diferenca (dinheiro, Pix ou vale-troca)
+// Venda para troca (o operador de caixa pode consultar so para trocar)
+router.get('/exchanges/sale/:id', requirePermission('sales.create'), async (req, res) => {
+  const id = Number(String(req.params.id).replace(/\D/g, '')) || 0;
+  const s = (await db.query(`SELECT s.id, s.created_at, s.status, s.total, s.returned_total, s.customer_id, c.name AS customer FROM sales s LEFT JOIN customers c ON c.id=s.customer_id
+    WHERE s.id=$1 AND s.company_id=$2`, [id, cid(req)])).rows[0];
+  if (!s) throw new HttpError(404, 'Venda não encontrada nesta loja');
+  if (s.status !== 'completed') throw new HttpError(400, 'Esta venda foi cancelada ou já devolvida');
+  if (Date.now() - new Date(s.created_at).getTime() > 90 * 86400000) throw new HttpError(400, 'Venda com mais de 90 dias: troca só com o gerente, pela tela de Vendas');
+  s.items = (await db.query(`SELECT si.id, COALESCE(p.name, si.description) AS name, si.quantity, si.returned_qty, si.total, si.unit_price, p.unit
+    FROM sale_items si LEFT JOIN products p ON p.id=si.product_id WHERE si.sale_id=$1 ORDER BY si.id`, [s.id])).rows.filter((i) => Number(i.quantity) - Number(i.returned_qty) > 0);
+  const pm = (await db.query("SELECT 1 FROM payments WHERE sale_id=$1 AND method IN ('store_credit','balance')", [s.id])).rowCount;
+  s.blocked = pm ? 'Venda paga no crediário ou com saldo do cliente: a troca precisa ser feita pelo gerente.' : null;
+  res.json(s);
+});
+router.get('/exchanges/open', requirePermission('sales.create'), async (req, res) => {
+  res.json((await db.query(`SELECT r.id, r.sale_id, r.amount, r.used_amount, round(r.amount - r.used_amount, 2) AS remaining, r.reason, r.created_at, u.name AS user_name, s.customer_id, c.name AS customer
+    FROM sale_returns r JOIN sales s ON s.id=r.sale_id LEFT JOIN users u ON u.id=r.user_id LEFT JOIN customers c ON c.id=s.customer_id
+    WHERE r.company_id=$1 AND r.refund='exchange' AND r.settled_at IS NULL ORDER BY r.id DESC LIMIT 100`, [cid(req)])).rows);
+});
+router.post('/exchanges/:id/settle', requirePermission('sales.create'), async (req, res) => {
+  const d = parse(z.object({ refund: z.enum(['cash', 'pix', 'voucher']), customer_id: z.coerce.number().int().optional().nullable() }), req.body);
+  const out = await db.tx(async (c) => {
+    const ex = (await c.query("SELECT r.*, s.customer_id AS sale_customer, s.branch_id FROM sale_returns r JOIN sales s ON s.id=r.sale_id WHERE r.id=$1 AND r.company_id=$2 AND r.refund='exchange' FOR UPDATE OF r", [req.params.id, cid(req)])).rows[0];
+    if (!ex || ex.settled_at) throw new HttpError(404, 'Crédito de troca não encontrado ou já acertado');
+    const left = round2(Number(ex.amount) - Number(ex.used_amount));
+    if (left <= 0) throw new HttpError(400, 'Não há diferença a devolver');
+    if (d.refund === 'voucher') {
+      const cust = d.customer_id || ex.sale_customer;
+      if (!cust || !(await c.query('SELECT 1 FROM customers WHERE id=$1 AND company_id=$2', [cust, cid(req)])).rowCount) throw new HttpError(400, 'Escolha o cliente para o vale-troca');
+      await balanceMove(c, { companyId: cid(req), customerId: cust, saleId: ex.sale_id, kind: 'voucher', amount: left, notes: `Diferença da troca da venda #${ex.sale_id}`, userId: req.user.id });
+    } else {
+      const cr = (await c.query("SELECT id FROM cash_registers WHERE company_id=$1 AND branch_id=$2 AND status='open'", [cid(req), ex.branch_id])).rows[0];
+      if (!cr) throw new HttpError(409, 'Abra o caixa para devolver a diferença');
+      await c.query("INSERT INTO cash_movements (company_id, cash_register_id, kind, method, amount, sale_id, notes, user_id) VALUES ($1,$2,'cancel',$3,$4,$5,$6,$7)",
+        [cid(req), cr.id, d.refund, -left, ex.sale_id, 'Diferença de troca', req.user.id]);
+      await c.query("INSERT INTO financial_transactions (company_id, kind, category, description, amount, source, source_id) VALUES ($1,'expense','Estornos de vendas',$2,$3,'sale',$4)",
+        [cid(req), `Diferença de troca da venda #${ex.sale_id}`, left, ex.sale_id]);
+    }
+    await c.query('UPDATE sale_returns SET used_amount = amount, settled_at = now() WHERE id=$1', [ex.id]);
+    await audit({ client: c, req, action: 'exchange.settled', entity: 'sale_returns', entityId: ex.id, data: { refund: d.refund, amount: left } });
+    return { ok: true, amount: left, refund: d.refund };
   });
   res.json(out);
 });
@@ -1053,6 +1128,22 @@ const REPORTS = {
   suppliers: { perm: 'reports.view', module: 'suppliers', cols: [['name', 'Fornecedor'], ['purchases', 'Compras'], ['total', 'Total']],
     sql: `SELECT s.name, count(p.id) AS purchases, COALESCE(sum(p.total),0) AS total FROM suppliers s LEFT JOIN purchases p ON p.supplier_id=s.id AND p.status='received' AND p.created_at::date BETWEEN $2 AND $3
       WHERE s.company_id=$1 GROUP BY s.id ORDER BY total DESC` },
+  returns_by_user: { perm: 'finance.view', cols: [['name', 'Operador'], ['sales_n', 'Vendas'], ['sales_total', 'Vendido'], ['discount_value', 'Descontos dados'], ['cancel_n', 'Cancelamentos'], ['cancel_value', 'Valor cancelado'],
+      ['return_n', 'Devoluções'], ['return_value', 'Valor devolvido'], ['exchange_n', 'Trocas'], ['pct', '% cancelado + devolvido'], ['cash_difference', 'Diferenças de caixa'], ['cash_diff_count', 'Caixas com diferença']],
+    sql: `WITH sold AS (SELECT seller_id AS uid, count(*) AS n, sum(total) AS v, sum(discount) AS disc FROM sales WHERE company_id=$1 AND created_at::date BETWEEN $2 AND $3 GROUP BY 1),
+      canc AS (SELECT cancelled_by AS uid, count(*) FILTER (WHERE status='cancelled') AS cn, COALESCE(sum(total) FILTER (WHERE status='cancelled'),0) AS cv,
+          count(*) FILTER (WHERE status='returned' AND returned_total=0) AS rn, COALESCE(sum(total) FILTER (WHERE status='returned' AND returned_total=0),0) AS rv
+        FROM sales WHERE company_id=$1 AND cancelled_by IS NOT NULL AND created_at::date BETWEEN $2 AND $3 GROUP BY 1),
+      part AS (SELECT user_id AS uid, count(*) FILTER (WHERE refund<>'exchange') AS n, COALESCE(sum(amount) FILTER (WHERE refund<>'exchange'),0) AS v, count(*) FILTER (WHERE refund='exchange') AS en, COALESCE(sum(amount) FILTER (WHERE refund='exchange'),0) AS ev
+        FROM sale_returns WHERE company_id=$1 AND created_at::date BETWEEN $2 AND $3 GROUP BY 1),
+      cx AS (SELECT closed_by AS uid, COALESCE(sum(difference),0) AS d, count(*) FILTER (WHERE abs(difference) >= 0.01) AS n FROM cash_registers WHERE company_id=$1 AND status='closed' AND closed_at::date BETWEEN $2 AND $3 GROUP BY 1)
+      SELECT u.name, COALESCE(sold.n,0) AS sales_n, COALESCE(sold.v,0) AS sales_total, COALESCE(sold.disc,0) AS discount_value, COALESCE(canc.cn,0) AS cancel_n, COALESCE(canc.cv,0) AS cancel_value,
+        COALESCE(canc.rn,0) + COALESCE(part.n,0) AS return_n, COALESCE(canc.rv,0) + COALESCE(part.v,0) + COALESCE(part.ev,0) AS return_value, COALESCE(part.en,0) AS exchange_n,
+        CASE WHEN COALESCE(sold.v,0) > 0 THEN round((COALESCE(canc.cv,0) + COALESCE(canc.rv,0) + COALESCE(part.v,0) + COALESCE(part.ev,0)) / sold.v * 100, 1) ELSE 0 END AS pct,
+        COALESCE(cx.d,0) AS cash_difference, COALESCE(cx.n,0) AS cash_diff_count
+      FROM users u LEFT JOIN sold ON sold.uid=u.id LEFT JOIN canc ON canc.uid=u.id LEFT JOIN part ON part.uid=u.id LEFT JOIN cx ON cx.uid=u.id
+      WHERE u.company_id=$1 AND (sold.uid IS NOT NULL OR canc.uid IS NOT NULL OR part.uid IS NOT NULL OR cx.uid IS NOT NULL)
+      ORDER BY pct DESC, cancel_value DESC` },
   finance: { perm: 'finance.view', module: 'finance', cols: [['occurred_on', 'Data'], ['kind', 'Tipo'], ['category', 'Categoria'], ['description', 'Descrição'], ['amount', 'Valor']],
     sql: `SELECT to_char(occurred_on,'YYYY-MM-DD') AS occurred_on, CASE kind WHEN 'income' THEN 'Receita' WHEN 'expense' THEN 'Despesa' ELSE 'Transferência' END AS kind, category, description, amount
       FROM financial_transactions WHERE company_id=$1 AND occurred_on BETWEEN $2 AND $3 ORDER BY occurred_on, id` },

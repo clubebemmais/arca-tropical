@@ -33,7 +33,7 @@ const STATUS = {
 };
 const badge = (s) => { const [t, c] = STATUS[s] || [s, '']; return html`<span class="badge ${c}">${t}</span>`; };
 const ROLE_NAMES = { admin: 'Administrador', reseller: 'Revendedor', owner: 'Proprietário', manager: 'Gerente', cashier: 'Operador de caixa', stockist: 'Estoquista', finance: 'Financeiro', seller: 'Vendedor', accountant: 'Contador' };
-const PAY_NAMES = { cash: 'Dinheiro', pix: 'Pix', debit: 'Débito', credit: 'Crédito', transfer: 'Transferência', store_credit: 'Credário', balance: 'Saldo do cliente' };
+const PAY_NAMES = { cash: 'Dinheiro', pix: 'Pix', debit: 'Débito', credit: 'Crédito', transfer: 'Transferência', store_credit: 'Credário', balance: 'Saldo do cliente', exchange: 'Troca' };
 const PERM_NAMES = { 'sales.view': 'Visualizar vendas', 'sales.create': 'Realizar vendas', 'sales.discount': 'Aplicar descontos', 'sales.cancel': 'Cancelar vendas', 'finance.view': 'Consultar financeiro', 'products.edit': 'Alterar produtos', 'stock.view': 'Consultar estoque', 'staff.manage': 'Gerenciar funcionários', 'reports.view': 'Visualizar relatórios', 'hr.manage': 'Departamento pessoal e ponto' };
 const CYCLES = { monthly: 'Mensal', quarterly: 'Trimestral', semiannual: 'Semestral', annual: 'Anual' };
 const localISO = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;

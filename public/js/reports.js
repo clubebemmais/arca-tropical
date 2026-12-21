@@ -12,6 +12,7 @@ const RPT = [
   { k: 'suppliers', n: 'Fornecedores', ic: '🚚', d: 'Compras por fornecedor', perm: 'reports.view', mod: 'suppliers', grp: 'Estoque e compras' },
   { k: 'finance', n: 'Financeiro', ic: '💰', d: 'Receitas, despesas e saldo', perm: 'finance.view', mod: 'finance', grp: 'Financeiro' },
   { k: 'cash', n: 'Caixa', ic: '🧮', d: 'Fechamentos e diferenças', perm: 'finance.view', grp: 'Financeiro' },
+  { k: 'returns_by_user', n: 'Cancelamentos e devoluções', ic: '🕵️', d: 'Por operador: cancelamentos, devoluções, trocas, descontos e diferenças de caixa', perm: 'finance.view', grp: 'Equipe e clientes' },
 ];
 const PRESETS = [['today', 'Hoje'], ['yesterday', 'Ontem'], ['7', '7 dias'], ['30', '30 dias'], ['month', 'Este mês'], ['lastmonth', 'Mês passado'], ['90', '90 dias'], ['year', 'Este ano']];
 const iso = (d) => new Date(d.getTime() - d.getTimezoneOffset() * 60000).toISOString().slice(0, 10);
@@ -118,6 +119,11 @@ route('/loja/relatorios', async (q) => {
   } else if (cur.k === 'finance') {
     const inc = sum(rows.filter((r) => r.kind === 'Receita'), 'amount'), exp = sum(rows.filter((r) => r.kind === 'Despesa'), 'amount');
     K = [{ label: 'Receitas', v: fmt.money(inc) }, { label: 'Despesas', v: fmt.money(exp), bad: exp > inc }, { label: 'Saldo do período', v: fmt.money(inc - exp), bad: inc - exp < 0, good: inc - exp >= 0 }, { label: 'Lançamentos', v: rows.length }];
+  } else if (cur.k === 'returns_by_user') {
+    const lost = R('cancel_value') + R('return_value'), sold = R('sales_total'), worst = [...rows].sort((a, b) => Number(b.pct) - Number(a.pct))[0];
+    K = [{ label: 'Cancelado + devolvido', v: fmt.money(lost), hint: `${fmt.num(R('cancel_n'), 0)} cancelamentos · ${fmt.num(R('return_n'), 0)} devoluções · ${fmt.num(R('exchange_n'), 0)} trocas` },
+      { label: '% sobre o vendido', v: sold ? fmt.pct(lost / sold * 100) : '—', bad: sold && lost / sold > 0.05 }, { label: 'Maior % por operador', v: worst && Number(worst.pct) > 0 ? `${worst.name} (${fmt.num(worst.pct)}%)` : '—', bad: worst && Number(worst.pct) > 10 },
+      { label: 'Diferenças de caixa', v: fmt.money(R('cash_difference')), bad: R('cash_difference') < 0, hint: `${fmt.num(R('cash_diff_count'), 0)} fechamento(s) com diferença` }];
   } else if (cur.k === 'cash') {
     const closed = rows.filter((r) => r.closed_at), diff = sum(closed, 'difference'), bad = closed.filter((r) => Number(r.difference) !== 0);
     K = [{ label: 'Caixas fechados', v: closed.length, hint: `${rows.length - closed.length} aberto(s)` }, { label: 'Diferença acumulada', v: fmt.money(diff), bad: diff < 0, good: diff === 0 }, { label: 'Fechamentos com diferença', v: bad.length, bad: bad.length > 0 }, { label: 'Dinheiro contado', v: fmt.money(sum(closed, 'closing_amount')) }];
@@ -209,6 +215,11 @@ route('/loja/relatorios', async (q) => {
     const cats = {}; rows.filter((r) => r.kind === 'Despesa').forEach((r) => { cats[r.category || 'Outras'] = (cats[r.category || 'Outras'] || 0) + r.amount; });
     const ce = Object.entries(cats).sort((a, b) => b[1] - a[1]); const ct = ce.reduce((t, x) => t + x[1], 0);
     if (ce.length) mount($('#extra'), html`<h4 style="margin:16px 0 8px">Para onde foi o dinheiro</h4>${ce.slice(0, 8).map(([k, v], i) => html`<div class="rp-bar"><span>${k}</span><div class="track"><div class="fill go" style="--w:${Math.max(3, v / ce[0][1] * 100)}%;background:${RCOL[i % RCOL.length]}"></div></div><b>${fmt.money(v)}</b><small>${fmt.pct(v / ct * 100)}</small></div>`)}`);
+  } else if (cur.k === 'returns_by_user') {
+    $('#ct').textContent = 'Cancelado e devolvido por operador';
+    draw({ type: 'bar', data: { labels: rows.map((r) => r.name), datasets: [{ label: 'Cancelado', data: rows.map((r) => Number(r.cancel_value)), backgroundColor: '#d64545', borderRadius: 6 }, { label: 'Devolvido', data: rows.map((r) => Number(r.return_value)), backgroundColor: '#c98a0b', borderRadius: 6 }] },
+      options: baseOpts({ plugins: { legend: { display: true }, tooltip: { backgroundColor: '#0b2545', ...tipMoney } }, scales: { x: { stacked: true, grid: { display: false } }, y: { stacked: true, beginAtZero: true, ticks: { callback: (v) => 'R$ ' + Number(v).toLocaleString('pt-BR') } } } }) });
+    mount($('#extra'), html`<p class="small muted">Atenção a quem tem % alto, muitos cancelamentos logo depois da venda ou diferenças de caixa repetidas. Cada cancelamento e devolução fica registrado na auditoria, com motivo e horário.</p>`);
   } else if (cur.k === 'cash') {
     $('#ct').textContent = 'Diferença em cada fechamento';
     const closed = rows.filter((r) => r.closed_at).reverse();

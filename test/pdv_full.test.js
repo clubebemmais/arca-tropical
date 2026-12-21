@@ -185,3 +185,75 @@ test('relatorios descontam a devolucao parcial (faturamento e lucro)', async () 
   const row = (await db.query('SELECT returned_total, returned_cost FROM sales WHERE id=$1', [v.data.id])).rows[0];
   assert.equal(Number(row.returned_total), 18.5); assert.equal(Number(row.returned_cost), 11);
 });
+
+test('troca no balcao: devolve um item e o valor paga a nova venda; sobra devolvida; cancelar a nova venda devolve o credito', async () => {
+  const camisa = (await api(s.token, 'POST', '/api/store/products', { name: 'Camiseta M', price: 50, cost: 20, initial_stock: 10 })).data;
+  const camisaG = (await api(s.token, 'POST', '/api/store/products', { name: 'Camiseta G', price: 50, cost: 20, initial_stock: 10 })).data;
+  const v = (await sale({ items: [{ product_id: camisa.id, quantity: 2 }], payments: [{ method: 'pix', amount: 100 }] })).data;
+  const e0 = await expected();
+  const r = (await api(s.token, 'POST', `/api/store/sales/${v.id}/return-items`, { reason: 'Troca de tamanho', refund: 'exchange', items: [{ sale_item_id: v.items[0].id, quantity: 1 }] })).data;
+  assert.ok(r.exchange_id); assert.equal(r.refunded, 50);
+  assert.equal(await expected(), e0); // nao saiu dinheiro
+  assert.ok((await api(s.token, 'GET', '/api/store/exchanges/open')).data.some((x) => x.id === r.exchange_id));
+  // nova venda paga com o credito
+  const n = await sale({ items: [{ product_id: camisaG.id, quantity: 1 }], payments: [{ method: 'exchange', amount: 50, exchange_id: r.exchange_id }] });
+  assert.equal(n.status, 201, JSON.stringify(n.data));
+  assert.equal(await stockOf(camisaG.id), 9); assert.equal(await stockOf(camisa.id), 9);
+  // o credito nao pode ser usado de novo
+  assert.equal((await sale({ items: [{ product_id: camisaG.id, quantity: 1 }], payments: [{ method: 'exchange', amount: 50, exchange_id: r.exchange_id }] })).status, 400);
+  // cancelar a nova venda devolve o credito
+  await api(s.token, 'POST', `/api/store/sales/${n.data.id}/cancel`, { reason: 'Errou' });
+  assert.ok((await api(s.token, 'GET', '/api/store/exchanges/open')).data.some((x) => x.id === r.exchange_id && Number(x.remaining) === 50));
+  // troca por produto mais barato: usa 30 e devolve 20 em dinheiro
+  const meia = (await api(s.token, 'POST', '/api/store/products', { name: 'Meia', price: 30, initial_stock: 5 })).data;
+  assert.equal((await sale({ items: [{ product_id: meia.id, quantity: 1 }], payments: [{ method: 'exchange', amount: 50, exchange_id: r.exchange_id }] })).status, 400);
+  assert.equal((await sale({ items: [{ product_id: meia.id, quantity: 1 }], payments: [{ method: 'exchange', amount: 30, exchange_id: r.exchange_id }] })).status, 201);
+  const e1 = await expected();
+  const st = (await api(s.token, 'POST', `/api/store/exchanges/${r.exchange_id}/settle`, { refund: 'cash' })).data;
+  assert.equal(st.amount, 20); assert.equal(await expected(), e1 - 20);
+  assert.equal((await api(s.token, 'POST', `/api/store/exchanges/${r.exchange_id}/settle`, { refund: 'cash' })).status, 404);
+  // troca por produto mais caro: credito + dinheiro
+  const v2 = (await sale({ items: [{ product_id: camisa.id, quantity: 1 }], payments: [{ method: 'pix', amount: 50 }] })).data;
+  const r2 = (await api(s.token, 'POST', `/api/store/sales/${v2.id}/return-items`, { reason: 'Troca', refund: 'exchange', items: [{ sale_item_id: v2.items[0].id, quantity: 1 }] })).data;
+  const tenis = (await api(s.token, 'POST', '/api/store/products', { name: 'Tênis', price: 80, initial_stock: 5 })).data;
+  const n2 = await sale({ items: [{ product_id: tenis.id, quantity: 1 }], payments: [{ method: 'exchange', amount: 50, exchange_id: r2.exchange_id }, { method: 'cash', amount: 50 }] });
+  assert.equal(n2.status, 201); assert.equal(Number(n2.data.change), 20);
+  // outra loja nao usa o credito
+  const s2 = await h.createStore(admin, { plan: 'PROFISSIONAL' });
+  await api(s2.token, 'POST', '/api/store/cash/open', { opening_amount: 0 });
+  const p2 = (await api(s2.token, 'POST', '/api/store/products', { name: 'X', price: 10, initial_stock: 5 })).data;
+  assert.equal((await api(s2.token, 'POST', '/api/store/sales', { client_uuid: h.uuid(), items: [{ product_id: p2.id, quantity: 1 }], payments: [{ method: 'exchange', amount: 10, exchange_id: r.exchange_id }] })).status, 400);
+});
+
+test('fechamento cego: operador nao ve o esperado; gerente ve a diferenca e recebe aviso', async () => {
+  await api(s.token, 'PUT', '/api/store/settings', { pdv: { blind_close: true } });
+  const op = await cashierOf(s.token);
+  const cur = (await api(op.token, 'GET', '/api/store/cash/current')).data;
+  assert.equal(cur.blind, true); assert.equal(cur.expected_cash, null); assert.equal(cur.summary, null);
+  const own = (await api(s.token, 'GET', '/api/store/cash/current')).data;
+  assert.ok(own.expected_cash != null);
+  const big = await api(op.token, 'POST', `/api/store/cash/${cur.register.id}/movement`, { kind: 'supply', amount: 5 });
+  assert.equal(big.status, 201);
+  const exp = await expected();
+  const closed = (await api(op.token, 'POST', `/api/store/cash/${cur.register.id}/close`, { closing_amount: exp - 3 })).data;
+  assert.equal(closed.blind, true); assert.equal(closed.difference, undefined); assert.equal(closed.expected_amount, undefined);
+  const hist = (await api(op.token, 'GET', '/api/store/cash/history')).data;
+  assert.equal(hist[0].difference, undefined);
+  assert.equal(Number((await api(s.token, 'GET', '/api/store/cash/history')).data[0].difference), -3);
+  assert.equal((await db.query("SELECT count(*)::int AS n FROM notifications WHERE company_id=$1 AND title LIKE '%fechado com falta de R$ 3,00'", [s.companyId])).rows[0].n, 1);
+  await api(s.token, 'PUT', '/api/store/settings', { pdv: { blind_close: false } });
+  // atalhos: nao pode repetir tecla
+  assert.equal((await api(s.token, 'PUT', '/api/store/settings', { pdv: { shortcuts: { finish: 'F2', discount: 'F2' } } })).status, 400);
+  const cfg = (await api(s.token, 'PUT', '/api/store/settings', { pdv: { shortcuts: { finish: 'F12' } } })).data.settings;
+  assert.equal(cfg.pdv.shortcuts.finish, 'F12'); assert.equal(cfg.pdv.shortcuts.discount, 'F4');
+});
+
+test('relatorio de cancelamentos e devolucoes por operador', async () => {
+  const r = (await api(s.token, 'GET', '/api/store/reports/returns_by_user?format=json')).data;
+  const rows = Array.isArray(r) ? r : r.rows;
+  assert.ok(rows.length >= 1);
+  const me = rows.find((x) => Number(x.cancel_n) > 0);
+  assert.ok(me, JSON.stringify(rows));
+  assert.ok(Number(me.return_n) > 0); assert.ok(Number(me.exchange_n) > 0); assert.ok(Number(me.pct) > 0);
+  assert.ok(rows.some((x) => Number(x.cash_diff_count) > 0));
+});

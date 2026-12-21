@@ -36,15 +36,17 @@ window.addEventListener('online', () => PDV.sync());
 window.addEventListener('offline', () => PDV.badge());
 setInterval(() => PDV.sync(), 30000);
 
-const PAY_ICONS = { cash: '💵', pix: '⚡', debit: '💳', credit: '💳', transfer: '🏦', store_credit: '📒' };
+const PAY_ICONS = { cash: '💵', pix: '⚡', debit: '💳', credit: '💳', transfer: '🏦', store_credit: '📒', balance: '🎁', exchange: '🔄' };
 let pdvSound = (() => { try { return localStorage.getItem('arca_pdv_sound') !== '0'; } catch { return true; } })();
+/** Bip do leitor: acerto = 1 bip curto e agudo; erro = 3 toques graves (e vibra no celular), bem diferente para o caixa perceber sem olhar. */
 function beep(ok = true) {
+  if (!ok) { try { navigator.vibrate?.([90, 50, 90, 50, 90]); } catch { /* sem vibracao */ } }
   if (!pdvSound) return;
   try {
     const ctx = beep.ctx || (beep.ctx = new (window.AudioContext || window.webkitAudioContext)());
-    const o = ctx.createOscillator(), g = ctx.createGain();
-    o.frequency.value = ok ? 1250 : 320; o.type = 'square'; g.gain.value = 0.04;
-    o.connect(g); g.connect(ctx.destination); o.start(); o.stop(ctx.currentTime + (ok ? 0.07 : 0.25));
+    const tone = (f, at, dur, type) => { const o = ctx.createOscillator(), g = ctx.createGain(); o.frequency.value = f; o.type = type; g.gain.value = ok ? 0.04 : 0.07; o.connect(g); g.connect(ctx.destination); o.start(ctx.currentTime + at); o.stop(ctx.currentTime + at + dur); };
+    if (ok) tone(1250, 0, 0.07, 'square');
+    else { tone(220, 0, 0.12, 'sawtooth'); tone(180, 0.16, 0.12, 'sawtooth'); tone(150, 0.32, 0.2, 'sawtooth'); }
   } catch { /* sem audio */ }
 }
 
@@ -53,6 +55,9 @@ route('/loja/pdv', async (rq) => {
   const page = layout(quoteMode ? 'Novo orçamento' : 'PDV – Frente de caixa');
   await Store.settings().catch(() => null);
   const mpOn = Boolean(Store.cache?.mp_configured);
+  // teclas de atalho configuraveis (Configuracoes -> PDV)
+  const SC = { finish: 'F2', customer: 'F3', discount: 'F4', free: 'F6', exchange: 'F7', clear: 'F8', quote: 'F9', max: 'F10', ...(Store.cfg().pdv?.shortcuts || {}) };
+  const K = (n) => SC[n] || '';
   $('.content').classList.add('pdv-content');
   PDV.badge(); PDV.sync();
   let products = [];
@@ -89,6 +94,8 @@ route('/loja/pdv', async (rq) => {
   const totals = () => {
     const sub = money2(cart.reduce((t, i) => t + i.price * i.quantity, 0));
     const total = Math.max(0, money2(sub - discount));
+    // credito de troca: usa no maximo o valor da venda (a sobra e devolvida no fim)
+    pays.filter((p) => p.method === 'exchange').forEach((p) => { p.amount = Math.min(Number(p.credit), total).toFixed(2); });
     const paid = money2(pays.reduce((t, p) => t + Number(p.amount || 0), 0));
     const cashPaid = money2(pays.filter((p) => p.method === 'cash').reduce((t, p) => t + Number(p.amount || 0), 0));
     const change = Math.max(0, money2(paid - total));
@@ -101,31 +108,32 @@ route('/loja/pdv', async (rq) => {
     ${errQ.length ? html`<div class="banner err">${errQ.length} venda(s) da fila offline foram recusadas pelo servidor: ${errQ.map((x) => html`<div class="small">• ${fmt.dt(x.at)} – ${fmt.money(x.total)}: ${x.error} <button class="btn sm ghost" data-drop="${x.payload.client_uuid}">Descartar</button></div>`)}</div>` : ''}
     ${quoteMode ? html`<div class="banner ok">Modo orçamento: monte os itens e toque em <b>Salvar orçamento</b>. O estoque e o caixa não são alterados.</div>` : ''}
   <div class="pos-bar">
-      <div class="pos-status">${cash?.open ? html`<span class="cash-pill on"><span class="dot"></span>Caixa #${cash.register.id} aberto</span><span class="muted small">desde ${fmt.dt(cash.register.opened_at)} · dinheiro na gaveta <b>${fmt.money(cash.expected_cash)}</b></span>`
+      <div class="pos-status">${cash?.open ? html`<span class="cash-pill on"><span class="dot"></span>Caixa #${cash.register.id} aberto</span><span class="muted small">desde ${fmt.dt(cash.register.opened_at)}${cash.blind ? '' : html` · dinheiro na gaveta <b>${fmt.money(cash.expected_cash)}</b>`}</span>`
         : cash ? html`<span class="cash-pill off"><span class="dot"></span>Caixa fechado</span>` : html`<span class="cash-pill off"><span class="dot"></span>Offline</span>`}</div>
       <div class="pos-clock" id="clock"></div>
       <div class="row">${cash && !cash.open && writable() ? html`<button class="btn green" id="open">🔓 Abrir caixa</button>` : ''}
         ${cash?.open ? html`<button class="btn ghost sm" id="sup">＋ Suprimento</button><button class="btn ghost sm" id="san">－ Sangria</button><button class="btn danger sm" id="close">Fechar caixa</button>` : ''}
-        <button class="iconbtn" id="snd" title="Som do leitor">${pdvSound ? '🔊' : '🔇'}</button><button class="btn ghost sm pos-maxbtn" id="pmax" title="Ampliar a tela (F10)">⛶ <span>Tela cheia</span></button></div>
+        <button class="iconbtn" id="tprn" title="Impressora térmica (Bluetooth/USB)">🖨️</button><button class="iconbtn" id="snd" title="Som do leitor">${pdvSound ? '🔊' : '🔇'}</button><button class="btn ghost sm pos-maxbtn" id="pmax" title="Ampliar a tela (${K('max') || 'sem atalho'})">⛶ <span>Tela cheia</span></button></div>
     </div>
     <div class="pos">
       <section class="pos-left">
         <div class="pos-scan"><span class="ic">${icon('cart')}</span><input id="scan" placeholder="Leia o código de barras ou digite o nome / SKU" autocomplete="off" ${!writable() ? raw('disabled') : ''}><kbd>Enter</kbd>
           <button class="btn ghost pos-cam" id="cam" title="Ler código de barras com a câmera" ${!writable() ? raw('disabled') : ''}>📷</button>
-          <button class="btn ghost pos-free" id="free" title="Vender produto não cadastrado com valor livre" ${!writable() ? raw('disabled') : ''}>✍️ Item avulso <kbd>F6</kbd></button></div>
+          <button class="btn ghost pos-free" id="free" title="Vender produto não cadastrado com valor livre" ${!writable() ? raw('disabled') : ''}>✍️ Item avulso ${K('free') ? html`<kbd>${K('free')}</kbd>` : ''}</button>
+          ${!quoteMode ? html`<button class="btn ghost pos-free" id="xchg" title="Troca: devolver item de uma venda e usar o valor nesta compra" ${!writable() ? raw('disabled') : ''}>🔄 Troca ${K('exchange') ? html`<kbd>${K('exchange')}</kbd>` : ''}</button>` : ''}</div>
         <div class="pos-cats" id="cats"><button data-c="" class="on">Todos</button>${cats.map((c) => html`<button data-c="${c}">${c}</button>`)}</div>
         <div class="pos-tiles" id="tiles"></div>
-        <div class="pos-cart-h"><h3>Carrinho <span class="badge" id="cnt">0</span></h3><div class="row"><button class="btn ghost sm" id="quote" title="Salvar o carrinho como orçamento">📝 Orçamento <kbd>F9</kbd></button><button class="btn ghost sm" id="disc">% Desconto <kbd>F4</kbd></button><button class="btn ghost sm" id="clear">Limpar <kbd>F8</kbd></button></div></div>
+        <div class="pos-cart-h"><h3>Carrinho <span class="badge" id="cnt">0</span></h3><div class="row"><button class="btn ghost sm" id="quote" title="Salvar o carrinho como orçamento">📝 Orçamento ${K('quote') ? html`<kbd>${K('quote')}</kbd>` : ''}</button><button class="btn ghost sm" id="disc">% Desconto ${K('discount') ? html`<kbd>${K('discount')}</kbd>` : ''}</button><button class="btn ghost sm" id="clear">Limpar ${K('clear') ? html`<kbd>${K('clear')}</kbd>` : ''}</button></div></div>
         <div class="pos-cart" id="cart"></div>
       </section>
       <aside class="pos-right">
         <div class="pos-total"><div class="lbl">Total a pagar</div><div class="val" id="tot">R$ 0,00</div><div class="sub" id="totsub"></div></div>
         <div class="pos-who"><label>👤 Cliente <span class="cbal" id="cbal"></span><select id="cust"><option value="">Consumidor final</option>${customers.filter((c) => c.active).map((c) => html`<option value="${c.id}">${c.name}${c.document ? ` · ${c.document}` : ''}</option>`)}</select></label>
           <label>🧑‍💼 Vendedor<select id="seller"><option value="">${App.state.me.user.name}</option>${staff.filter((s2) => s2.id !== App.state.me.user.id && s2.status === 'active').map((s2) => html`<option value="${s2.id}">${s2.name}</option>`)}</select></label></div>
-        <div class="pos-methods" id="methods">${Object.entries(PAY_NAMES).map(([m, l]) => html`<button data-m="${m}"><span>${PAY_ICONS[m]}</span>${l}</button>`)}</div>
+        <div class="pos-methods" id="methods">${Object.entries(PAY_NAMES).filter(([m]) => m !== 'exchange').map(([m, l]) => html`<button data-m="${m}"><span>${PAY_ICONS[m]}</span>${l}</button>`)}</div>
         <div class="pos-pays" id="pays"></div>
         <div class="pos-change" id="chg"></div>
-        ${quoteMode ? html`<button class="pos-finish" id="qsave">📝 Salvar orçamento</button>` : html`<button class="pos-finish" id="fin" disabled>Finalizar venda <kbd>F2</kbd></button>`}
+        ${quoteMode ? html`<button class="pos-finish" id="qsave">📝 Salvar orçamento</button>` : html`<button class="pos-finish" id="fin" disabled>Finalizar venda ${K('finish') ? html`<kbd>${K('finish')}</kbd>` : ''}</button>`}
       </aside>
     </div>
     <div class="pos-mbar"><div><span>Total</span><b id="mtot">R$ 0,00</b></div><button class="btn green lg" id="mpay">Pagar →</button></div>`);
@@ -165,7 +173,8 @@ route('/loja/pdv', async (rq) => {
     const bb = $('#methods [data-m="balance"]'); if (bb) bb.classList.toggle('hidden', !(custBal() > 0));
     const cb = $('#cbal'); if (cb) cb.textContent = custBal() > 0 ? `saldo ${fmt.money(custBal())}` : '';
     mount($('#pays'), pays.map((p, k) => html`<div class="pos-pay"><span class="ic">${PAY_ICONS[p.method]}</span><b>${PAY_NAMES[p.method]}</b>
-        <input type="number" step="0.01" min="0" value="${p.amount}" data-pa="${k}" placeholder="0,00" ${p.pix_charge_id ? raw('readonly') : ''}>
+        <input type="number" step="0.01" min="0" value="${p.amount}" data-pa="${k}" placeholder="0,00" ${p.pix_charge_id || p.method === 'exchange' ? raw('readonly') : ''}>
+        ${p.method === 'exchange' ? html`<span class="small muted">venda #${p.sale_id} · crédito ${fmt.money(p.credit)}${Number(p.credit) > Number(p.amount) ? html` · sobra <b>${fmt.money(Number(p.credit) - Number(p.amount))}</b>` : ''}</span>` : ''}
       ${p.method === 'pix' && mpOn && !quoteMode ? (p.pix_charge_id ? html`<span class="badge green">✓ Pix confirmado</span>` : html`<button class="btn sm pixqr" data-qr="${k}">QR Pix</button>`) : ''}
         ${['credit', 'store_credit'].includes(p.method) ? html`<select data-pi="${k}" title="Parcelas">${Array.from({ length: 12 }, (_, i) => i + 1).map((n) => html`<option value="${n}" ${Number(p.installments || 1) === n ? raw('selected') : ''}>${n}x</option>`)}</select>` : ''}
         <button class="iconbtn" data-pr="${k}">${icon('x')}</button>
@@ -281,6 +290,7 @@ route('/loja/pdv', async (rq) => {
   const qs2 = $('#qsave'); if (qs2) qs2.onclick = () => saveQuote();
   $('#quote').onclick = () => saveQuote();
   $('#mpay').onclick = () => $('.pos-right').scrollIntoView({ behavior: 'smooth' });
+  $('#tprn').onclick = () => thermalSetup();
   $('#snd').onclick = (e) => { pdvSound = !pdvSound; localStorage.setItem('arca_pdv_sound', pdvSound ? '1' : '0'); e.currentTarget.textContent = pdvSound ? '🔊' : '🔇'; };
   $$('[data-drop]').forEach((b) => b.onclick = () => { PDV.save(PDV.queue().filter((x) => x.payload.client_uuid !== b.dataset.drop)); renderRoute(); });
   // ---------- tela cheia (esconde menu e barra; usa a tela inteira do navegador quando permitido) ----------
@@ -302,12 +312,11 @@ route('/loja/pdv', async (rq) => {
 
   document.onkeydown = (e) => {
     if (currentRoute().path !== '/loja/pdv' || $('.modal-bg')) return;
-    if (e.key === 'F2' && !quoteMode) { e.preventDefault(); finish(); }
-    if (e.key === 'F10') { e.preventDefault(); setMax(!document.body.classList.contains('pdv-max')); }
-    if (e.key === 'F4') { e.preventDefault(); askDiscount(); }
-    if (e.key === 'F8') { e.preventDefault(); $('#clear').click(); }
-    if (e.key === 'F6') { e.preventDefault(); addFree(); }
-    if (e.key === 'F9') { e.preventDefault(); saveQuote(); }
+    const act = Object.keys(SC).find((n) => SC[n] && SC[n] === e.key);
+    if (!act) return;
+    e.preventDefault();
+    ({ finish: () => !quoteMode && finish(), max: () => setMax(!document.body.classList.contains('pdv-max')), discount: askDiscount, clear: () => $('#clear').click(), free: () => addFree(),
+      quote: () => saveQuote(), customer: () => $('#cust')?.focus(), exchange: () => !quoteMode && $('#xchg')?.click() })[act]?.();
   };
   const clock = () => { const el = $('#clock'); if (!el) return clearInterval(tClock); el.textContent = new Date().toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit', second: '2-digit' }); };
   const tClock = setInterval(clock, 1000); clock();
@@ -320,9 +329,9 @@ route('/loja/pdv', async (rq) => {
     openForm({ title: kind === 'withdrawal' ? 'Sangria' : 'Suprimento', size: 'sm', fields, onSubmit: async (v) => { await POST(`/store/cash/${cash.register.id}/movement`, { kind, amount: v.amount, notes: v.notes, authorization: v.email ? { email: v.email, password: v.password } : undefined }); toast('Registrado', 'ok'); renderRoute(); } });
   };
   const su = $('#sup'); if (su) { su.onclick = mv('supply'); $('#san').onclick = mv('withdrawal'); }
-  const cl = $('#close'); if (cl) cl.onclick = () => openForm({ title: 'Fechamento de caixa', size: 'sm', intro: html`<p>Dinheiro esperado em caixa: <b>${fmt.money(cash.expected_cash)}</b></p>${cash.summary.length ? html`<table>${cash.summary.map((x) => html`<tr><td>${PAY_NAMES[x.method] || x.method} · ${x.kind}</td><td class="num">${fmt.money(x.total)}</td></tr>`)}</table>` : ''}`,
+  const cl = $('#close'); if (cl) cl.onclick = () => openForm({ title: 'Fechamento de caixa', size: 'sm', intro: cash.blind ? html`<p>Conte o dinheiro da gaveta (notas e moedas) e digite o total. A conferência vai para o gerente.</p>` : html`<p>Dinheiro esperado em caixa: <b>${fmt.money(cash.expected_cash)}</b></p>${cash.summary.length ? html`<table>${cash.summary.map((x) => html`<tr><td>${PAY_NAMES[x.method] || x.method} · ${x.kind}</td><td class="num">${fmt.money(x.total)}</td></tr>`)}</table>` : ''}`,
     fields: [{ name: 'closing_amount', label: 'Valor contado em dinheiro (R$)', type: 'money', required: true }], submitLabel: 'Fechar caixa',
-    onSubmit: async (v) => { const r = await POST(`/store/cash/${cash.register.id}/close`, v); toast(`Caixa fechado. Diferença: ${fmt.money(r.difference)}`, r.difference === 0 ? 'ok' : 'err'); renderRoute(); } });
+    onSubmit: async (v) => { const r = await POST(`/store/cash/${cash.register.id}/close`, v); if (r.blind) toast('Caixa fechado. A conferência foi enviada ao gerente.', 'ok'); else toast(`Caixa fechado. Diferença: ${fmt.money(r.difference)}`, Number(r.difference) === 0 ? 'ok' : 'err'); renderRoute(); } });
 
   // ---------- Pix com QR Code (Mercado Pago da loja) ----------
   const pixQr = async (k) => {
@@ -396,7 +405,8 @@ route('/loja/pdv', async (rq) => {
     if (!cart.length || !writable()) return;
     if (cash && !cash.open) return toast('Abra o caixa antes de vender', 'err');
     if (!pays.length && t.total > 0.001) return toast('Escolha a forma de pagamento', 'err');
-    const payments = pays.filter((p) => Number(p.amount) > 0).map((p) => ({ method: p.method, amount: money2(Number(p.amount)), installments: p.installments || 1, ...(p.pix_charge_id ? { pix_charge_id: p.pix_charge_id } : {}) }));
+    const payments = pays.filter((p) => Number(p.amount) > 0).map((p) => ({ method: p.method, amount: money2(Number(p.amount)), installments: p.installments || 1, ...(p.pix_charge_id ? { pix_charge_id: p.pix_charge_id } : {}), ...(p.exchange_id ? { exchange_id: p.exchange_id } : {}) }));
+    if (!navigator.onLine && pays.some((p) => p.method === 'exchange')) return toast('Troca exige internet', 'err');
     if (!navigator.onLine && payments.some((p) => p.method === 'balance')) return toast('Pagamento com saldo do cliente exige internet', 'err');
     if (t.missing > 0) return toast(`Falta receber ${fmt.money(t.missing)}`, 'err');
     if (t.change > t.cashPaid + 0.001) return toast('Troco só é possível sobre pagamento em dinheiro', 'err');
@@ -414,7 +424,9 @@ route('/loja/pdv', async (rq) => {
   const send = async (payload, t) => {
     try {
       const sale = await api('POST', '/store/sales', payload);
+      const left = pays.filter((p) => p.method === 'exchange').map((p) => ({ id: p.exchange_id, rest: money2(Number(p.credit) - Number(p.amount)), customer_id: p.customer_id })).filter((x) => x.rest > 0.009);
       done(); successScreen(sale, t);
+      for (const x of left) await settleExchange(x);
       cash = await GET('/store/cash/current').catch(() => cash);
       products = (await GET('/store/products').catch(() => products)).filter((p) => p.active && p.kind !== 'group');
       customers = await GET('/store/customers').catch(() => customers); drawTiles();
@@ -433,10 +445,62 @@ route('/loja/pdv', async (rq) => {
       ${sale ? '' : html`<p class="small muted">Sem internet: a venda ficou na fila deste aparelho e será enviada automaticamente.</p>`}
       ${sale ? html`<details><summary>Ver comprovante</summary>${receiptHtml(sale)}</details>` : ''}</div>` });
     if (sale) mount(saleActions(sale, m.footer), html`<button class="btn green" data-close id="nv">Nova venda (Enter)</button>`);
+    if (sale && Thermal.cfg().auto && Thermal.cfg().type) thermalPrintSale(sale).catch((e) => toast('Impressora: ' + e.message, 'err'));
     else mount(m.footer, html`<button class="btn green" data-close id="nv">Nova venda (Enter)</button>`);
     setTimeout(() => $('#nv', m.footer)?.focus(), 50);
     m.el.addEventListener('click', (e) => { if (e.target.closest('[data-close]')) setTimeout(() => $('#scan')?.focus(), 50); });
   };
+  // ---------- Troca no balcao ----------
+  const addExchangeCredit = (r, saleId) => {
+    pays = pays.filter((p) => !(p.method === 'exchange' && p.exchange_id === r.exchange_id));
+    pays.push({ method: 'exchange', exchange_id: r.exchange_id, credit: money2(r.refunded ?? r.remaining), amount: '0', sale_id: saleId, customer_id: r.customer_id || null });
+    if (r.customer_id && !customerId && customers.some((c) => Number(c.id) === Number(r.customer_id))) { customerId = String(r.customer_id); $('#cust').value = customerId; }
+    refresh(); toast(`Crédito de troca de ${fmt.money(r.refunded ?? r.remaining)} aplicado. Agora passe os produtos novos.`, 'ok'); $('#scan')?.focus();
+  };
+  const exchangeFlow = async () => {
+    if (!navigator.onLine) return toast('Troca exige internet', 'err');
+    if (cash && !cash.open) return toast('Abra o caixa antes', 'err');
+    const open = await GET('/store/exchanges/open').catch(() => []);
+    const m = modal({ title: '🔄 Troca no balcão', size: 'sm', footer: true, body: html`<p class="small muted">Digite o número da venda (está no comprovante). Escolha o que o cliente está devolvendo; o valor vira crédito para os produtos novos.</p>
+      <form id="xf" class="row" style="gap:8px"><input id="xn" inputmode="numeric" placeholder="Nº da venda, ex.: 1234" style="flex:1" autocomplete="off"><button class="btn green">Buscar</button></form>
+      ${open.length ? html`<div class="sec" style="margin-top:12px">Créditos de troca em aberto</div>${open.map((x) => html`<div class="row space" style="margin:4px 0"><span class="small">Venda #${x.sale_id} · ${fmt.money(x.remaining)}${x.customer ? ' · ' + x.customer : ''}</span><span><button class="btn sm green" data-use="${x.id}">Usar</button> <button class="btn sm ghost" data-set="${x.id}">Devolver</button></span></div>`)}` : ''}` });
+    mount(m.footer, html`<button class="btn ghost" data-close>Fechar</button>`);
+    $$('[data-use]', m.body).forEach((b) => b.onclick = () => { const x = open.find((y) => String(y.id) === b.dataset.use); m.close(); addExchangeCredit({ exchange_id: x.id, remaining: Number(x.remaining), customer_id: x.customer_id }, x.sale_id); });
+    $$('[data-set]', m.body).forEach((b) => b.onclick = () => { const x = open.find((y) => String(y.id) === b.dataset.set); m.close(); settleExchange({ id: x.id, rest: Number(x.remaining), customer_id: x.customer_id }); });
+    setTimeout(() => $('#xn', m.body)?.focus(), 50);
+    $('#xf', m.body).onsubmit = (e) => { e.preventDefault(); guard(async () => {
+      const sv = await GET('/store/exchanges/sale/' + encodeURIComponent($('#xn', m.body).value.trim()));
+      if (sv.blocked) throw new Error(sv.blocked);
+      if (!sv.items.length) throw new Error('Todos os itens desta venda já foram devolvidos');
+      m.close();
+      const fields = [{ type: 'section', label: `Venda #${sv.id} de ${fmt.dt(sv.created_at)}${sv.customer ? ' · ' + sv.customer : ''}` },
+        ...sv.items.map((i) => ({ name: 'q' + i.id, label: `${i.name} — ${fmt.money(Number(i.total) / Number(i.quantity))} cada · pode devolver ${fmt.num(Number(i.quantity) - Number(i.returned_qty))}`, type: 'number', step: 'any', col: 12 })),
+        { name: 'reason', label: 'Motivo', required: true, placeholder: 'Troca de tamanho, cor, defeito…' }];
+      if (!can('sales.cancel')) fields.push({ type: 'section', label: 'Autorização do supervisor' }, { name: 'email', label: 'E-mail do supervisor', type: 'email', required: true, col: 6 }, { name: 'password', label: 'Senha', type: 'password', required: true, col: 6 });
+      openForm({ title: '🔄 O que o cliente está devolvendo?', size: 'sm', fields, values: Object.fromEntries(sv.items.map((i) => ['q' + i.id, sv.items.length === 1 && Number(i.quantity) === 1 ? 1 : 0])), submitLabel: 'Gerar crédito da troca',
+        onSubmit: async (v) => {
+          const items = sv.items.map((i) => ({ sale_item_id: i.id, quantity: Number(String(v['q' + i.id] || 0).replace(',', '.')) })).filter((x) => x.quantity > 0);
+          if (!items.length) throw new Error('Informe a quantidade de pelo menos um item');
+          const r = await POST(`/store/sales/${sv.id}/return-items`, { items, reason: v.reason, refund: 'exchange', authorization: v.email ? { email: v.email, password: v.password } : undefined });
+          beep(true); addExchangeCredit(r, sv.id);
+        } });
+    }); };
+  };
+  const settleExchange = (x) => new Promise((resolve) => {
+    const mm = modal({ title: '🔄 Sobrou crédito da troca', size: 'sm', footer: true, body: html`<p>O cliente ainda tem <b>${fmt.money(x.rest)}</b> de crédito da troca. Como devolver?</p>` });
+    const go2 = (refund) => guard(async () => {
+      const body = { refund };
+      if (refund === 'voucher') { body.customer_id = x.customer_id || (customerId ? Number(customerId) : null); if (!body.customer_id) throw new Error('Para vale-troca, a venda precisa ter cliente. Devolva em dinheiro ou Pix.'); }
+      await POST(`/store/exchanges/${x.id}/settle`, body); mm.close();
+      toast(refund === 'voucher' ? `${fmt.money(x.rest)} no saldo do cliente` : `Devolva ${fmt.money(x.rest)} ao cliente`, 'ok');
+      cash = await GET('/store/cash/current').catch(() => cash); resolve();
+    });
+    mount(mm.footer, html`<button class="btn ghost" id="xl">Deixar em aberto</button><div class="grow"></div><button class="btn" id="xv">Vale-troca</button><button class="btn" id="xp">Pix</button><button class="btn green" id="xc">💵 Dinheiro</button>`);
+    $('#xc', mm.footer).onclick = () => go2('cash'); $('#xp', mm.footer).onclick = () => go2('pix'); $('#xv', mm.footer).onclick = () => go2('voucher');
+    $('#xl', mm.footer).onclick = () => { mm.close(); toast('O crédito fica em aberto: use depois no botão Troca'); resolve(); };
+  });
+  const xb = $('#xchg'); if (xb) xb.onclick = () => guard(exchangeFlow);
+
   const done = () => { cart.length = 0; pays = []; discount = 0; customerId = ''; sellerId = ''; quoteId = null; tabId = null; soId = null; $('#qbanner')?.remove(); $('#cust').value = ''; $('#seller').value = ''; refresh(); };
 
   drawTiles(); refresh();

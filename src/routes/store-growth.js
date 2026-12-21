@@ -46,6 +46,9 @@ module.exports = function register(router, { cid, balanceMove }) {
       step: z.coerce.number().int().refine((v) => [15, 20, 30, 45, 60].includes(v), 'Intervalo inválido').optional(),
       min_notice_hours: z.coerce.number().int().min(0).max(72).optional(), advance_days: z.coerce.number().int().min(1).max(120).optional(), message: z.string().max(500).optional() }).optional(),
     scale: z.object({ enabled: z.boolean().optional(), code_digits: z.coerce.number().int().refine((v) => [4, 5, 6].includes(v), 'Use 4, 5 ou 6 dígitos').optional(), mode: z.enum(['price', 'weight']).optional() }).optional(),
+    pdv: z.object({ blind_close: z.boolean().optional(),
+      shortcuts: z.object(Object.fromEntries(['finish', 'customer', 'discount', 'free', 'exchange', 'clear', 'quote', 'max'].map((k) => [k, z.string().regex(/^(F([1-9]|1[0-2])|)$/, 'Use as teclas F1 a F12').optional()]))).refine((o) => {
+        const v = Object.values(o).filter(Boolean); return new Set(v).size === v.length; }, 'A mesma tecla não pode ter duas funções').optional() }).optional(),
     gym: z.object({ absent_days: z.coerce.number().int().min(3).max(60).optional() }).optional(),
     plans: z.object({ remind_days_before: z.coerce.number().int().min(0).max(15).optional(), remind_after_days: z.coerce.number().int().min(1).max(30).optional(), email_reminders: z.boolean().optional() }).optional(),
     wa_templates: z.object(Object.fromEntries(['collect', 'bill', 'birthday', 'missing', 'receipt_footer'].map((k) => [k, z.string().max(1000).optional()]))).optional(),
