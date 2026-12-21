@@ -205,7 +205,7 @@ function storeRoutes(router, { cid }) {
   router.put('/business-type', async (req, res) => {
     if (!['owner', 'manager'].includes(req.user.role)) throw new HttpError(403, 'Apenas o proprietário ou o gerente');
     const { KEYS } = require('../lib/businessTypes');
-    const d = parse(z.object({ type: z.enum(KEYS).optional(), show_all: z.boolean().optional() }), req.body);
+    const d = parse(z.object({ type: z.enum(KEYS).nullable().optional(), show_all: z.boolean().optional() }), req.body);
     await require('../lib/businessTypes').applyBusinessType(cid(req), d.type, d.show_all);
     await audit({ req, action: 'store.business_type', entity: 'companies', entityId: cid(req), data: d });
     res.json({ ok: true });
@@ -331,7 +331,16 @@ function storeRoutes(router, { cid }) {
   router.post('/tabs/:id/items', async (req, res) => {
     need(req, 'sales.create');
     const t = await openTab(req);
-    const d = parse(z.object({ product_id: z.coerce.number().int(), quantity: z.coerce.number().positive().max(10000).default(1), notes: opt(200) }), req.body);
+    const d = parse(z.object({ product_id: z.coerce.number().int().optional().nullable(), quantity: z.coerce.number().positive().max(10000).default(1), notes: opt(200),
+      name: z.string().trim().max(120).optional(), unit_price: z.coerce.number().min(0.01, 'Informe o valor').max(100000).optional() }), req.body);
+    // item avulso (nao cadastrado): descricao e valor digitados na hora
+    if (!d.product_id) {
+      if (!d.name || d.name.length < 2) throw new HttpError(400, 'Informe a descrição do item avulso');
+      if (!d.unit_price) throw new HttpError(400, 'Informe o valor do item avulso');
+      await db.query('INSERT INTO tab_items (tab_id, company_id, product_id, name, quantity, unit_price, notes, added_by) VALUES ($1,$2,NULL,$3,$4,$5,$6,$7)', [t.id, cid(req), d.name, d.quantity, round2(d.unit_price), d.notes, req.user.id]);
+      await audit({ req, action: 'tab.free_item', entity: 'tabs', entityId: t.id, data: { item: d.name, quantity: d.quantity, unit_price: round2(d.unit_price) } });
+      return res.status(201).json(await tabLoad(req, t.id));
+    }
     const p = (await db.query("SELECT id, name, price, kind FROM products WHERE id=$1 AND company_id=$2 AND active", [d.product_id, cid(req)])).rows[0];
     if (!p) throw new HttpError(400, 'Produto inválido');
     if (p.kind === 'group') throw new HttpError(400, `Escolha a variação de ${p.name}`);

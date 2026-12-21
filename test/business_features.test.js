@@ -176,3 +176,22 @@ test('vendas por ramo: demonstracao do ramo, cadastro com ramo, paginas e relato
   const s = await h.createStore(admin, { plan: 'START' });
   assert.equal((await api(s.token, 'GET', '/api/master/business-report')).status, 403);
 });
+
+test('comanda: item avulso digitado na hora vai para a cozinha e para o fechamento; ramo pode ser limpo', async () => {
+  const s = await h.createStore(admin, { plan: 'PROFISSIONAL' });
+  const t = (await api(s.token, 'POST', '/api/store/tabs', { label: 'Mesa 9' })).data;
+  assert.equal((await api(s.token, 'POST', `/api/store/tabs/${t.id}/items`, { name: 'Prato do dia' })).status, 400);
+  assert.equal((await api(s.token, 'POST', `/api/store/tabs/${t.id}/items`, { unit_price: 10 })).status, 400);
+  const r = await api(s.token, 'POST', `/api/store/tabs/${t.id}/items`, { name: 'Prato do dia', unit_price: 32.5, quantity: 2, notes: 'Sem feijão' });
+  assert.equal(r.status, 201);
+  const it = r.data.items.find((i) => i.name === 'Prato do dia');
+  assert.equal(it.product_id, null); assert.equal(Number(it.unit_price), 32.5);
+  assert.ok((await api(s.token, 'GET', '/api/store/kitchen')).data.rows.some((x) => x.name === 'Prato do dia'));
+  const pdv = (await api(s.token, 'POST', `/api/store/tabs/${t.id}/to-pdv`, { service: false })).data;
+  assert.deepEqual(pdv.items.map((i) => [i.product_id, i.name, i.quantity, i.unit_price]), [[null, 'Prato do dia', 2, 32.5]]);
+  // ramo: escolher e depois voltar ao padrao
+  await api(s.token, 'PUT', '/api/store/business-type', { type: 'bar_restaurante' });
+  assert.equal((await api(s.token, 'GET', '/api/auth/me')).data.company.business_type, 'bar_restaurante');
+  assert.equal((await api(s.token, 'PUT', '/api/store/business-type', { type: null })).status, 200);
+  assert.equal((await api(s.token, 'GET', '/api/auth/me')).data.company.business_type, null);
+});

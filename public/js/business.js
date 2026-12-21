@@ -41,7 +41,7 @@ function bizCard() {
     <p class="small muted">${co.business_type ? 'O menu, os nomes e o painel inicial seguem este ramo.' : 'Escolha o ramo para o menu e o painel mostrarem primeiro o que você usa.'}${co.business_show_all ? ' Todas as funções aparecem no menu.' : ''}</p>
     ${canEdit ? html`<button class="btn green" data-bizch>${co.business_type ? 'Mudar tipo de comércio' : 'Escolher tipo de comércio'}</button>` : html`<p class="small muted">Só o proprietário ou o gerente pode mudar.</p>`}</div>`;
 }
-function bizCardBind(root) { const b = $('[data-bizch]', root); if (b) b.onclick = () => bizPicker(); }
+function bizCardBind(root) { const b = $('[data-bizch]', root); if (b) b.onclick = () => go('/loja/ramo'); }
 const bizCur = () => BIZ[App.state.me?.company?.business_type] || null;
 
 /** Ajusta o menu da loja ao tipo de comercio (ordem, nomes e funcoes que nao se aplicam). */
@@ -113,3 +113,34 @@ async function bizDashboard(page) {
   anchor.after(box);
   const c = $('#bzc', box); if (c) c.onclick = () => bizPicker();
 }
+
+
+/* Tela "Ramo do negocio": ver e trocar o tipo de comercio a qualquer momento. */
+route('/loja/ramo', async () => {
+  const page = layout('Ramo do negócio');
+  const me = App.state.me; const co = me.company; const mgr = ['owner', 'manager'].includes(me.user.role);
+  const cur = co.business_type; const b = BIZ[cur];
+  const labels = Object.fromEntries((typeof storeMenuItems === 'function' ? storeMenuItems() : []).map((it) => [it[0], it[1]]));
+  const menuOf = (k) => (BIZ[k]?.first || []).map((p) => BIZ[k].rename?.[p] || labels[p]).filter(Boolean).slice(0, 4);
+  mount(page, html`${pgHero({ pill: '🏪 Ramo do negócio', title: b ? `${b.icon} ${b.label}` : 'Ramo ainda não escolhido', text: b ? `${b.desc.replace(/\.$/, "")}. O menu, os nomes das telas e o painel inicial seguem este ramo. Mude quando quiser: nenhum dado é apagado.` : 'Escolha o ramo do seu negócio para o menu e o painel mostrarem primeiro o que você usa.',
+      stats: [['Menu', co.business_show_all ? 'Todas as funções' : b ? 'Funções do ramo' : 'Padrão']] })}
+    ${mgr ? '' : html`<div class="card"><p class="muted" style="margin:0">Só o proprietário ou o gerente pode mudar o ramo.</p></div>`}
+    <div class="card"><h3 style="margin-top:0">${cur ? 'Mudar de ramo' : 'Escolha o ramo'}</h3>
+      <div class="biz-grid">${Object.entries(BIZ).map(([k, x]) => html`<button class="biz-opt ${k === cur ? 'on' : ''}" data-b="${k}" ${!mgr ? raw('disabled') : ''}><span>${x.icon}</span><b>${x.label}</b><small>${x.desc}</small>${menuOf(k).length ? html`<small class="biz-first">Primeiro no menu: ${menuOf(k).join(' · ')}</small>` : ''}${k === cur ? html`<em class="biz-cur-tag">✓ ramo atual</em>` : ''}</button>`)}</div>
+      <label class="ax-sw" style="margin-top:12px"><input type="checkbox" id="rmall" ${co.business_show_all ? raw('checked') : ''} ${!mgr ? raw('disabled') : ''}> <span class="grow">Mostrar todas as funções no menu, mesmo as que não são do meu ramo</span></label>
+      ${cur && mgr ? html`<p style="margin:10px 0 0"><button class="linkbtn" id="rmclr">Voltar ao menu padrão (sem ramo)</button></p>` : ''}</div>`);
+  if (!mgr) return;
+  const save = (type, label) => guard(async () => {
+    await PUT('/store/business-type', { type, show_all: $('#rmall').checked });
+    co.business_type = type; co.business_show_all = $('#rmall').checked;
+    await Store.settings(true).catch(() => {});
+    toast(label, 'ok'); renderRoute();
+  });
+  $$('[data-b]', page).forEach((x) => x.onclick = async () => {
+    const k = x.dataset.b; if (k === cur) return;
+    if (cur && !(await confirmBox(`Mudar de ${BIZ[cur].label} para ${BIZ[k].label}? O menu e o painel mudam. Nenhum dado é apagado e você pode voltar quando quiser.`, { danger: false, okLabel: 'Mudar ramo' }))) return;
+    save(k, `Ramo alterado para ${BIZ[k].label}`);
+  });
+  $('#rmall').onchange = () => save(cur || null, $('#rmall').checked ? 'Todas as funções aparecem no menu' : 'O menu mostra só as funções do ramo');
+  const c = $('#rmclr'); if (c) c.onclick = async () => { if (await confirmBox('Voltar ao menu padrão, sem ramo? Nenhum dado é apagado.', { danger: false, okLabel: 'Voltar ao padrão' })) save(null, 'Menu padrão'); };
+}, { ...S });
