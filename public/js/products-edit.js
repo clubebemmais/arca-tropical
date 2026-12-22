@@ -7,7 +7,7 @@ const pfDate = (v) => (v ? String(v).slice(0, 10) : '');
 
 /** Cadastro / edicao. dup=true abre como copia (produto novo). onSaved(produto) e chamado depois de salvar. */
 async function productForm(p, { dup = false, onSaved, fresh = false } = {}) {
-  const [cats, brands, suppliers] = await Promise.all([GET('/store/categories'), GET('/store/brands'), hasModule('suppliers') ? GET('/store/suppliers').catch(() => []) : []]);
+  const [cats, brands, suppliers] = await Promise.all([GET('/store/categories'), GET('/store/brands'), hasModule('suppliers') ? GET('/store/suppliers').catch(() => []) : [], Store.settings().catch(() => null)]);
   const isNew = !p || dup || fresh;
   const kind = isNew ? 'simple' : p.kind || 'simple';
   const base = p ? { active: true, unit: 'UN', fiscal_origin: '0', ...p, promo_start: pfDate(p.promo_start), promo_end: pfDate(p.promo_end) } : { active: true, unit: 'UN', fiscal_origin: '0' };
@@ -92,6 +92,12 @@ async function productForm(p, { dup = false, onSaved, fresh = false } = {}) {
     const { suggestion: sg } = await GET('/store/ncm/suggest' + qs({ name }));
     if (!sg) return toast('Sem sugestão para este nome. Confirme o NCM com o seu contador.', 'err');
     el('ncm').value = sg.ncm; toast(`Sugestão: ${sg.ncm_fmt} – ${sg.description}. Confirme com o seu contador.`, 'ok');
+  }]]);
+  if (Store.cache?.ai_enabled && typeof cxDescribe === 'function') addBtns('description', [['✨ Escrever com IA', 'Escreve uma descrição para o catálogo a partir do nome', async () => {
+    const name = el('name').value.trim(); if (!name) return toast('Preencha o nome primeiro', 'err');
+    if (el('description').value.trim() && !(await confirmBox('Substituir a descrição atual pela sugerida pela IA?', { okLabel: 'Substituir', danger: false }))) return;
+    toast('Escrevendo a descrição…');
+    el('description').value = await cxDescribe(!isNew && p?.id && name === p.name ? p.id : null, name); toast('Descrição pronta. Confira e ajuste se quiser.', 'ok');
   }]]);
   if (isNew) el('barcode').addEventListener('change', () => guard(() => lookup(true)));
   if (fresh && base.barcode) setTimeout(() => guard(() => lookup(true)), 50);

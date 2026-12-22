@@ -23,7 +23,8 @@ module.exports = function register(router, { cid, balanceMove }) {
     const s = await storeSettings.get(cid(req));
     const co = (await db.query('SELECT mp_access_token_enc IS NOT NULL AS mp FROM companies WHERE id=$1', [cid(req)])).rows[0];
     if (!hasPermission(req.user, 'staff.manage') && req.user.role !== 'owner') { delete s.alerts; delete s.goals; }
-    res.json({ settings: s, mp_configured: co.mp, smtp_configured: require('../lib/mailer').smtpConfigured() });
+    await require('../lib/integrations').load();
+    res.json({ settings: s, mp_configured: co.mp, smtp_configured: require('../lib/mailer').smtpConfigured(), ai_enabled: require('../services/ai').enabled() });
   });
 
   const settingsSchema = z.object({

@@ -620,6 +620,20 @@ module.exports = function register(app) {
     if (!/^[a-z0-9-]{3,40}$/.test(req.params.slug)) return res.status(404).type('html').send('Agenda não encontrada');
     res.type('html').set('Cache-Control', 'no-cache').send(mini('Agendar horário', `<main id="bk" data-slug="${req.params.slug}"><p class="muted">Carregando…</p></main>`, 'booking.js'));
   });
+  // Comprovante da venda com a pesquisa de satisfacao (link enviado ao cliente)
+  app.get('/c/:token', (req, res) => {
+    if (!/^[A-Za-z0-9_-]{16,40}$/.test(req.params.token)) return res.status(404).type('html').send('Comprovante não encontrado');
+    res.type('html').set('Cache-Control', 'no-store').set('X-Robots-Tag', 'noindex').send(mini('Comprovante da compra', `<main id="rc" data-token="${req.params.token}"><p class="muted">Carregando…</p></main>`, 'receipt.js'));
+  });
+  // Agenda da loja para assinar no Google Agenda (ou no celular)
+  app.get('/agenda/:file', async (req, res, next) => {
+    const m = /^([A-Za-z0-9_-]{20,64})\.ics$/.exec(req.params.file);
+    if (!m) return next();
+    const staff = /^\d{1,12}$/.test(String(req.query.profissional || '')) ? Number(req.query.profissional) : null;
+    const ics = await require('./store-connect').calendarIcs(m[1], staff);
+    if (!ics) return res.status(404).type('text').send('Agenda não encontrada ou link trocado pela loja');
+    res.set({ 'Content-Type': 'text/calendar; charset=utf-8', 'Cache-Control': 'no-cache', 'X-Robots-Tag': 'noindex', 'Content-Disposition': 'inline; filename="agenda.ics"' }).send(ics);
+  });
   app.get('/checkin/:token', (req, res) => {
     if (!/^[A-Za-z0-9_-]{16,40}$/.test(req.params.token)) return res.status(404).type('html').send('Link inválido');
     res.type('html').set('Cache-Control', 'no-store').send(mini('Check-in', `<main id="ck" data-token="${req.params.token}"><p class="muted">Carregando…</p></main>`, 'checkin.js'));

@@ -5,7 +5,7 @@ const db = require('../db');
 const SQL = `
 SELECT c.id, c.trade_name, c.created_at, c.owner_name, c.owner_email, COALESCE(c.owner_whatsapp, c.whatsapp, c.owner_phone, c.phone) AS phone,
        c.status, s.status AS sub_status, s.current_period_end, p.name AS plan, (s.price - s.discount) AS price, s.billing_cycle,
-       r.full_name AS reseller,
+       r.full_name AS reseller, c.reseller_id, c.health_level,
        (SELECT max(created_at) FROM sales x WHERE x.company_id=c.id AND x.status='completed') AS last_sale,
        (SELECT count(*)::int FROM sales x WHERE x.company_id=c.id AND x.status='completed' AND x.created_at > now() - interval '14 days') AS sales14,
        (SELECT count(*)::int FROM sales x WHERE x.company_id=c.id AND x.status='completed' AND x.created_at BETWEEN now() - interval '56 days' AND now() - interval '14 days') AS sales_prev42,

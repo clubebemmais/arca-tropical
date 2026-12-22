@@ -565,6 +565,13 @@ route('/master/configuracoes', async () => {
       <label class="f c6">Bucket<input name="r2_bucket" value="${cfg.r2_bucket || 'arca-backups'}"></label>
       <label class="f c6">Access Key ID<input name="r2_access_key_id" value="${cfg.r2_access_key_id || ''}"></label>
       <label class="f c6">Secret Access Key<input name="r2_secret_access_key" type="password" autocomplete="off" placeholder="${sec('r2_secret_access_key')}"></label>
+      <div class="sec">Assistente com IA das lojas (Claude, da Anthropic) ${st(cfg.anthropic_api_key)}</div>
+      <label class="f c6">Chave da API da Anthropic<input name="anthropic_api_key" type="password" autocomplete="off" placeholder="${sec('anthropic_api_key') || 'sk-ant-...'}"></label>
+      <div class="small muted c6">Crie a chave em platform.claude.com (Configurações → API keys). O custo de cada pergunta é cobrado na sua conta da Anthropic; cada loja tem um limite diário de perguntas. Sem a chave, o assistente responde só as perguntas prontas.</div>
+      <div class="sec">iFood – pedidos na comanda e na cozinha ${st(cfg.ifood_client_id && cfg.ifood_client_secret)}</div>
+      <label class="f c6">Client ID do aplicativo iFood<input name="ifood_client_id" value="${cfg.ifood_client_id || ''}"></label>
+      <label class="f c6">Client Secret<input name="ifood_client_secret" type="password" autocomplete="off" placeholder="${sec('ifood_client_secret')}"></label>
+      <div class="small muted c12">Credenciais do aplicativo ARCA cadastrado no Portal do Desenvolvedor iFood (developer.ifood.com.br), no modelo centralizado. Cada loja informa o ID da própria loja no iFood e autoriza o aplicativo ARCA no Portal do Parceiro.</div>
       <div class="row c12"><button class="btn green">Salvar integrações</button><button type="button" class="btn ghost" data-test="mercadopago">Testar Mercado Pago</button><button type="button" class="btn ghost" data-test="smtp">Enviar e-mail de teste</button><button type="button" class="btn ghost" data-test="r2">Testar envio ao R2</button></div>
     </form>
     ${gw.events.length ? html`<h3 style="margin-top:18px">Últimos avisos do Mercado Pago</h3><div id="ev"></div>` : ''}`);

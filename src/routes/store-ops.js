@@ -188,6 +188,7 @@ function storeRoutes(router, { cid }) {
       await c.query('INSERT INTO service_order_events (order_id, company_id, status, note, user_id) VALUES ($1,$2,$3,$4,$5)', [cur.id, cid(req), d.status, d.note, req.user.id]);
     });
     await audit({ req, action: 'service_order.status', entity: 'service_orders', entityId: cur.id, data: { from: cur.status, to: d.status } });
+    if (d.status === 'done' && cur.status !== 'done' && cur.kind === 'os') require('./store-connect').notifyReady(cid(req), cur.id); // "ficou pronto" pelo WhatsApp
     res.json(await soLoad(req, cur.id));
   });
   router.post('/service-orders/:id/to-pdv', async (req, res) => {
@@ -586,7 +587,7 @@ async function runAll(now = new Date()) {
     for (const companyId of comps) {
       const cfg = await storeSettings.get(companyId);
       const co = (await db.query('SELECT trade_name FROM companies WHERE id=$1', [companyId])).rows[0];
-      const list = (await db.query(`SELECT x.*, c.name, c.email, pl.description FROM customer_plan_charges x JOIN customers c ON c.id=x.customer_id JOIN customer_plans pl ON pl.id=x.plan_id
+      const list = (await db.query(`SELECT x.*, c.name, c.email, COALESCE(c.whatsapp, c.phone) AS phone, pl.description FROM customer_plan_charges x JOIN customers c ON c.id=x.customer_id JOIN customer_plans pl ON pl.id=x.plan_id
         WHERE x.company_id=$1 AND x.status='open' AND (x.last_reminder_at IS NULL OR x.last_reminder_at < $2::date)`, [companyId, day])).rows;
       let dueToday = 0, late = 0;
       for (const x of list) {
@@ -594,9 +595,15 @@ async function runAll(now = new Date()) {
         const stage = due === addDays(day, cfg.plans.remind_days_before) ? 'before' : due === day ? 'today' : due === addDays(day, -cfg.plans.remind_after_days) ? 'after' : null;
         if (due === day) dueToday++;
         if (due < day) late++;
-        if (!stage || !cfg.plans.email_reminders || !x.email || !mailer.smtpConfigured()) continue;
+        if (!stage) continue;
         const link = `${appUrl}/pagar/${x.pay_token}`;
         const head = stage === 'before' ? `vence em ${dmy(due)}` : stage === 'today' ? 'vence hoje' : `venceu em ${dmy(due)}`;
+        const wa = require('../services/whatsapp');
+        const viaWa = x.phone ? (await wa.send(companyId, 'plan', x.phone, [wa.first(x.name), x.description, wa.brl(x.amount), dmy(due), link], `plan:${x.id}:${stage}`)).status === 'sent' : false;
+        if (!cfg.plans.email_reminders || !x.email || !mailer.smtpConfigured()) {
+          if (viaWa) { await db.query('UPDATE customer_plan_charges SET reminders=reminders+1, last_reminder_at=now() WHERE id=$1', [x.id]); out.reminders++; }
+          continue;
+        }
         await mailer.sendMail({ to: x.email, subject: `${co.trade_name}: sua mensalidade ${head}`, text: `Olá, ${String(x.name).split(' ')[0]}!\n\n${x.description} (${x.reference.split('-').reverse().join('/')}): ${brl(x.amount)} – ${head}.\n\nPague por Pix neste link: ${link}\n\nSe já pagou, desconsidere esta mensagem.\n${co.trade_name}` }).catch(() => null);
         await db.query('UPDATE customer_plan_charges SET reminders=reminders+1, last_reminder_at=now() WHERE id=$1', [x.id]);
         out.reminders++;

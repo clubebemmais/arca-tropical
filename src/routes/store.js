@@ -478,6 +478,7 @@ const saleSchema = z.object({
     exchange_id: z.coerce.number().int().optional().nullable(),
     installments: z.coerce.number().int().min(1).max(24).optional(),
     pix_charge_id: z.coerce.number().int().optional().nullable(),
+    point_order_id: z.coerce.number().int().optional().nullable(),
   })).max(20),
   quote_id: z.coerce.number().int().optional().nullable(),
   tab_id: z.coerce.number().int().optional().nullable(),
@@ -586,6 +587,16 @@ router.post('/sales', requirePermission('sales.create'), async (req, res) => {
       if (round2(ch.amount) !== round2(p.amount)) throw new HttpError(400, 'Valor do Pix diferente da cobrança confirmada');
       pixCharges.push(ch.id);
     }
+    // Cartao aprovado na maquininha Point do Mercado Pago
+    const pointOrders = [];
+    for (const p of d.payments.filter((x) => x.point_order_id)) {
+      if (!['debit', 'credit'].includes(p.method)) throw new HttpError(400, 'Pagamento da maquininha só pode ser débito ou crédito');
+      const po = (await c.query('SELECT * FROM point_orders WHERE id=$1 AND company_id=$2 FOR UPDATE', [p.point_order_id, cid(req)])).rows[0];
+      if (!po || po.status !== 'approved') throw new HttpError(400, 'Pagamento ainda não aprovado na maquininha');
+      if (po.sale_id || pointOrders.includes(po.id)) throw new HttpError(409, 'Este pagamento da maquininha já foi usado em outra venda');
+      if (round2(po.amount) !== round2(p.amount)) throw new HttpError(400, 'Valor diferente do aprovado na maquininha');
+      pointOrders.push(po.id);
+    }
     let quote = null;
     if (d.quote_id) {
       quote = (await c.query('SELECT * FROM quotes WHERE id=$1 AND company_id=$2 FOR UPDATE', [d.quote_id, cid(req)])).rows[0];
@@ -604,6 +615,8 @@ router.post('/sales', requirePermission('sales.create'), async (req, res) => {
     if (quote) await c.query("UPDATE quotes SET status='converted', sale_id=$2 WHERE id=$1", [quote.id, sale.id]);
     if (d.tab_id || d.service_order_id) await require('./store-ops').linkSale(c, cid(req), sale.id, d);
     if (pixCharges.length) await c.query('UPDATE pix_charges SET sale_id=$2 WHERE id = ANY($1)', [pixCharges, sale.id]);
+    if (pointOrders.length) await c.query('UPDATE point_orders SET sale_id=$2 WHERE id = ANY($1)', [pointOrders, sale.id]);
+    await c.query('UPDATE sales SET survey_token=$2 WHERE id=$1', [sale.id, sec.randomToken(18).replace(/[^A-Za-z0-9_-]/g, '').slice(0, 24)]);
     let feeTotal = 0;
 
     for (const l of lines) {
@@ -619,7 +632,7 @@ router.post('/sales', requirePermission('sales.create'), async (req, res) => {
       if (amount <= 0) continue;
       const fee = storeSettings.feeFor(cfg, p.method, amount, p.installments || 1);
       feeTotal = round2(feeTotal + fee);
-      await c.query('INSERT INTO payments (company_id, sale_id, method, amount, installments, fee, pix_charge_id, exchange_id) VALUES ($1,$2,$3,$4,$5,$6,$7,$8)', [cid(req), sale.id, p.method, amount, p.installments || 1, fee, p.pix_charge_id || null, p.method === 'exchange' ? p.exchange_id : null]);
+      await c.query('INSERT INTO payments (company_id, sale_id, method, amount, installments, fee, pix_charge_id, exchange_id, point_order_id) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)', [cid(req), sale.id, p.method, amount, p.installments || 1, fee, p.pix_charge_id || null, p.method === 'exchange' ? p.exchange_id : null, p.point_order_id || null]);
       if (p.method === 'exchange') {
         await c.query('UPDATE sale_returns SET used_amount = used_amount + $2, used_sale_id=$3, settled_at = CASE WHEN used_amount + $2 >= amount - 0.001 THEN now() ELSE settled_at END WHERE id=$1', [p.exchange_id, amount, sale.id]);
         continue;
@@ -653,6 +666,7 @@ router.post('/sales', requirePermission('sales.create'), async (req, res) => {
     throw e;
   });
   if (id < 0) return res.status(200).json({ ...(await loadSale(req, -id)), duplicate: true });
+  require('./store-connect').afterSale(cid(req), id); // comprovante pelo WhatsApp (em segundo plano)
   res.status(201).json(await loadSale(req, id));
 });
 
@@ -1301,6 +1315,7 @@ require('./store-community').storeRoutes(router, { cid });
 require('./store-pro').storeRoutes(router, { cid });
 require('./store-ops').storeRoutes(router, { cid });
 require('./store-biz').storeRoutes(router, { cid });
+require('./store-connect').storeRoutes(router, { cid });
 require('./team-chat')(router, (req) => ({ scope: 'company', companyId: cid(req), canManage: ['owner', 'manager'].includes(req.user.role) }));
 
 module.exports = router;

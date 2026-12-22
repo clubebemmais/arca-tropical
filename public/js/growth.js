@@ -101,10 +101,11 @@ function saleActions(s, footer) {
   const sel = $('.paper', footer); sel.value = cfg.receipt?.width || '80';
   const tp = $('[data-tp]', footer); if (tp) tp.onclick = () => guard(async () => { if (!Thermal.cfg().type) return thermalSetup(); await thermalPrintSale(s); toast('Comprovante enviado à impressora', 'ok'); });
   $('[data-pp]', footer).onclick = () => printHtml(receiptHtml(s), sel.value);
+  const waText = () => receiptText(s) + (s.survey_token && s.status === 'completed' ? `\n\n🧾 Comprovante online${Store.cfg().survey?.enabled !== false ? ' e avaliação da compra' : ''}: ${location.origin}/c/${s.survey_token}` : '');
   $('[data-wa]', footer).onclick = () => {
-    if (s.customer_phone) return openWa(s.customer_phone, receiptText(s));
+    if (s.customer_phone) return openWa(s.customer_phone, waText());
     openForm({ title: 'Enviar comprovante no WhatsApp', size: 'sm', fields: [{ name: 'phone', label: 'Número do cliente (com DDD)', required: true, placeholder: '(11) 99999-0000' }], submitLabel: 'Abrir WhatsApp',
-      onSubmit: async (v) => { if (String(v.phone).replace(/\D/g, '').length < 10) throw new Error('Informe o DDD e o número'); openWa(v.phone, receiptText(s)); } });
+      onSubmit: async (v) => { if (String(v.phone).replace(/\D/g, '').length < 10) throw new Error('Informe o DDD e o número'); openWa(v.phone, waText()); } });
   };
   return $('[data-extra]', footer);
 }

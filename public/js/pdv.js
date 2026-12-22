@@ -55,6 +55,7 @@ route('/loja/pdv', async (rq) => {
   const page = layout(quoteMode ? 'Novo orçamento' : 'PDV – Frente de caixa');
   await Store.settings().catch(() => null);
   const mpOn = Boolean(Store.cache?.mp_configured);
+  const pointOn = mpOn && Boolean(Store.cache?.settings?.point?.enabled && Store.cache?.settings?.point?.terminal_id);
   // teclas de atalho configuraveis (Configuracoes -> PDV)
   const SC = { finish: 'F2', customer: 'F3', discount: 'F4', free: 'F6', exchange: 'F7', clear: 'F8', quote: 'F9', max: 'F10', ...(Store.cfg().pdv?.shortcuts || {}) };
   const K = (n) => SC[n] || '';
@@ -173,16 +174,18 @@ route('/loja/pdv', async (rq) => {
     const bb = $('#methods [data-m="balance"]'); if (bb) bb.classList.toggle('hidden', !(custBal() > 0));
     const cb = $('#cbal'); if (cb) cb.textContent = custBal() > 0 ? `saldo ${fmt.money(custBal())}` : '';
     mount($('#pays'), pays.map((p, k) => html`<div class="pos-pay"><span class="ic">${PAY_ICONS[p.method]}</span><b>${PAY_NAMES[p.method]}</b>
-        <input type="number" step="0.01" min="0" value="${p.amount}" data-pa="${k}" placeholder="0,00" ${p.pix_charge_id || p.method === 'exchange' ? raw('readonly') : ''}>
+        <input type="number" step="0.01" min="0" value="${p.amount}" data-pa="${k}" placeholder="0,00" ${p.pix_charge_id || p.point_order_id || p.method === 'exchange' ? raw('readonly') : ''}>
         ${p.method === 'exchange' ? html`<span class="small muted">venda #${p.sale_id} · crédito ${fmt.money(p.credit)}${Number(p.credit) > Number(p.amount) ? html` · sobra <b>${fmt.money(Number(p.credit) - Number(p.amount))}</b>` : ''}</span>` : ''}
       ${p.method === 'pix' && mpOn && !quoteMode ? (p.pix_charge_id ? html`<span class="badge green">✓ Pix confirmado</span>` : html`<button class="btn sm pixqr" data-qr="${k}">QR Pix</button>`) : ''}
+      ${['debit', 'credit'].includes(p.method) && pointOn && !quoteMode ? (p.point_order_id ? html`<span class="badge green">✓ Cartão aprovado</span>` : html`<button class="btn sm pixqr" data-pt="${k}" title="Envia o valor para a maquininha">💳 Maquininha</button>`) : ''}
         ${['credit', 'store_credit'].includes(p.method) ? html`<select data-pi="${k}" title="Parcelas">${Array.from({ length: 12 }, (_, i) => i + 1).map((n) => html`<option value="${n}" ${Number(p.installments || 1) === n ? raw('selected') : ''}>${n}x</option>`)}</select>` : ''}
         <button class="iconbtn" data-pr="${k}">${icon('x')}</button>
         ${p.method === 'cash' ? html`<div class="quick"><small class="muted">Cliente entregou:</small>${['exato', 10, 20, 50, 100, 200].map((v) => html`<button data-qc="${v}" data-k="${k}">${v === 'exato' ? 'Valor exato' : 'R$ ' + v}</button>`)}</div>` : ''}</div>`));
     $$('[data-pa]').forEach((i) => i.oninput = () => { pays[i.dataset.pa].amount = i.value; pays[i.dataset.pa].auto = false; drawChange(); });
     $$('[data-pi]').forEach((i) => i.onchange = () => { pays[i.dataset.pi].installments = Number(i.value); });
-    $$('[data-pr]').forEach((b) => b.onclick = () => guard(async () => { if (pays[b.dataset.pr].pix_charge_id && !(await confirmBox('Este Pix já foi pago. Remover mesmo assim? O valor precisará ser devolvido pelo Mercado Pago.'))) return; pays.splice(b.dataset.pr, 1); drawPay(); }));
+    $$('[data-pr]').forEach((b) => b.onclick = () => guard(async () => { if ((pays[b.dataset.pr].pix_charge_id || pays[b.dataset.pr].point_order_id) && !(await confirmBox('Este pagamento já foi aprovado. Remover mesmo assim? O valor precisará ser devolvido pelo Mercado Pago.'))) return; pays.splice(b.dataset.pr, 1); drawPay(); }));
     $$('[data-qr]').forEach((b) => b.onclick = () => pixQr(Number(b.dataset.qr)));
+    $$('[data-pt]').forEach((b) => b.onclick = () => pointPay(Number(b.dataset.pt)));
     $$('[data-qc]').forEach((b) => b.onclick = () => {
       const k = Number(b.dataset.k); const other = pays.filter((_, j) => j !== k).reduce((s2, p) => s2 + Number(p.amount || 0), 0);
       const rest = Math.max(0, money2(totals().total - other));
@@ -368,6 +371,40 @@ route('/loja/pdv', async (rq) => {
     setTimeout(poll, 3000);
   };
 
+  // ---------- Maquininha Point (Mercado Pago da loja) ----------
+  const pointPay = async (k) => {
+    const p = pays[k]; const amount = money2(Number(p.amount));
+    if (!(amount > 0)) return toast('Informe o valor do cartão', 'err');
+    if (!navigator.onLine) return toast('A maquininha integrada exige internet', 'err');
+    let po;
+    try { po = await POST('/store/point/orders', { client_uuid: crypto.randomUUID(), amount, method: p.method, installments: p.method === 'credit' ? Number(p.installments || 1) : 1 }); } catch (e) { return fail(e); }
+    let stop = false;
+    const term = Store.cache?.settings?.point?.terminal_name || 'maquininha';
+    const m = modal({ title: `${PAY_NAMES[p.method]} de ${fmt.money(amount)}`, size: 'sm', footer: true, body: html`<div class="pixbox">
+      <div class="big" style="font-size:54px">💳</div>
+      <p>O valor foi enviado para a <b>${term}</b>. Peça para o cliente passar ou aproximar o cartão.${p.method === 'credit' && Number(p.installments || 1) > 1 ? html` Parcelado em <b>${p.installments}x</b>.` : ''}</p>
+      <div class="pixst" id="pst"><span class="spin"></span> Aguardando o cartão…</div></div>` });
+    mount(m.footer, html`<button class="btn ghost" id="ptc">Cancelar na maquininha</button>`);
+    const end = () => { stop = true; m.close(); };
+    $('#ptc', m.footer).onclick = () => guard(async () => { const r = await POST(`/store/point/orders/${po.id}/cancel`); if (r.status === 'approved') { $('#pst', m.body).textContent = 'O cartão já foi aprovado.'; return; } end(); toast('Cobrança cancelada'); });
+    m.el.addEventListener('click', (e) => { if (e.target.closest('[data-close]') || e.target === m.el) stop = true; });
+    const poll = async () => {
+      if (stop || !document.body.contains(m.el)) return;
+      try {
+        const r = await GET(`/store/point/orders/${po.id}`);
+        if (r.status === 'approved') {
+          end(); beep(true); pays[k].point_order_id = r.id; pays[k].amount = Number(r.amount).toFixed(2);
+          toast('Cartão aprovado! ✅', 'ok'); drawPay();
+          if (totals().missing <= 0) finish();
+          return;
+        }
+        if (r.status === 'cancelled') { beep(false); $('#pst', m.body).textContent = 'Pagamento recusado, cancelado ou expirado na maquininha. Tente de novo.'; return; }
+      } catch { /* tenta de novo */ }
+      setTimeout(poll, 2500);
+    };
+    setTimeout(poll, 2500);
+  };
+
   // ---------- orcamento ----------
   const saveQuote = () => {
     if (!cart.length) return toast('Adicione itens ao orçamento', 'err');
@@ -405,7 +442,7 @@ route('/loja/pdv', async (rq) => {
     if (!cart.length || !writable()) return;
     if (cash && !cash.open) return toast('Abra o caixa antes de vender', 'err');
     if (!pays.length && t.total > 0.001) return toast('Escolha a forma de pagamento', 'err');
-    const payments = pays.filter((p) => Number(p.amount) > 0).map((p) => ({ method: p.method, amount: money2(Number(p.amount)), installments: p.installments || 1, ...(p.pix_charge_id ? { pix_charge_id: p.pix_charge_id } : {}), ...(p.exchange_id ? { exchange_id: p.exchange_id } : {}) }));
+    const payments = pays.filter((p) => Number(p.amount) > 0).map((p) => ({ method: p.method, amount: money2(Number(p.amount)), installments: p.installments || 1, ...(p.pix_charge_id ? { pix_charge_id: p.pix_charge_id } : {}), ...(p.point_order_id ? { point_order_id: p.point_order_id } : {}), ...(p.exchange_id ? { exchange_id: p.exchange_id } : {}) }));
     if (!navigator.onLine && pays.some((p) => p.method === 'exchange')) return toast('Troca exige internet', 'err');
     if (!navigator.onLine && payments.some((p) => p.method === 'balance')) return toast('Pagamento com saldo do cliente exige internet', 'err');
     if (t.missing > 0) return toast(`Falta receber ${fmt.money(t.missing)}`, 'err');
