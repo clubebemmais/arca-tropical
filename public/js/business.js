@@ -3,7 +3,7 @@
 'use strict';
 
 /** Telas que so aparecem no menu quando o ramo escolhido usa (o resto fica escondido para nao poluir; "Mostrar todas as funções" traz de volta). */
-const BIZ_OPTIONAL = ['/loja/comandas', '/loja/servicos', '/loja/mensalidades', '/loja/orcamentos', '/loja/catalogo', '/loja/metas', '/loja/fichas', '/loja/cozinha', '/loja/checkin', '/loja/fornecedores', '/loja/compras', '/loja/estoque'];
+const BIZ_OPTIONAL = ['/loja/comandas', '/loja/servicos', '/loja/mensalidades', '/loja/orcamentos', '/loja/catalogo', '/loja/metas', '/loja/fichas', '/loja/cozinha', '/loja/checkin', '/loja/compras', '/loja/estoque'];
 /** Telas que so aparecem quando o ramo usa (ou com "mostrar todas as funcoes"). */
 const BIZ_ONLY = ['/loja/fichas', '/loja/cozinha', '/loja/checkin'];
 const BIZ = {
