@@ -224,11 +224,22 @@ async function purgeCompany(companyId) {
         try { await c.query(`DELETE FROM ${t} WHERE company_id=$1`, [companyId]); await c.query('RELEASE SAVEPOINT p'); } catch { await c.query('ROLLBACK TO SAVEPOINT p'); next.push(t); }
       }
       if (next.length === pending.length) {
-        // quebra referencias circulares (ex.: users referenciados por linhas ja apagadas)
-        for (const t of next) await c.query(`DELETE FROM ${t} WHERE company_id=$1`, [companyId]);
+        // Referencias circulares (ex.: comanda -> venda e venda -> comanda): esvazia as chaves opcionais
+        // entre as tabelas que restaram e tenta de novo na proxima volta.
+        const fks = (await c.query(
+          `SELECT DISTINCT cl.relname AS t, a.attname AS col
+             FROM pg_constraint k
+             JOIN pg_class cl ON cl.oid = k.conrelid JOIN pg_namespace n ON n.oid = cl.relnamespace
+             JOIN pg_class pc ON pc.oid = k.confrelid
+             JOIN pg_attribute a ON a.attrelid = k.conrelid AND a.attnum = ANY (k.conkey)
+            WHERE k.contype = 'f' AND n.nspname = $1 AND cl.relname = ANY ($2) AND pc.relname = ANY ($2) AND NOT a.attnotnull`,
+          [schema, next])).rows;
+        if (!fks.length) throw new Error(`não foi possível apagar: ${next.join(', ')}`);
+        for (const f of fks) await c.query(`UPDATE ${f.t} SET ${f.col}=NULL WHERE company_id=$1 AND ${f.col} IS NOT NULL`, [companyId]);
       }
       pending = next;
     }
+    if (pending.length) throw new Error(`não foi possível apagar: ${pending.join(', ')}`);
     await c.query('DELETE FROM companies WHERE id=$1', [companyId]);
     return true;
   });

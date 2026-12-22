@@ -54,6 +54,24 @@ test('demonstração: cria loja com dados de exemplo, bloqueia o que envia mensa
   await assert.rejects(require('../src/services/demo').purgeCompany(real.companyId));
 });
 
+test('demonstração com comanda e ordem de serviço já cobradas também é apagada', async () => {
+  const demo = require('../src/services/demo');
+  for (const ramo of ['bar_restaurante', 'oficina']) {
+    const d = await demo.createDemo({ ip: '10.9.9.' + ramo.length, hours: 1 });
+    await demo.seedBusiness(d.company_id, ramo);
+    const cid = d.company_id;
+    const sale = (await db.query('SELECT id FROM sales WHERE company_id=$1 ORDER BY id LIMIT 1', [cid])).rows[0].id;
+    // referencias nos dois sentidos, como acontece quando a comanda ou a OS e fechada no PDV
+    const tab = (await db.query('SELECT id FROM tabs WHERE company_id=$1 LIMIT 1', [cid])).rows[0];
+    if (tab) { await db.query('UPDATE tabs SET sale_id=$2 WHERE id=$1', [tab.id, sale]); await db.query('UPDATE sales SET tab_id=$2 WHERE id=$1', [sale, tab.id]); }
+    const os = (await db.query('SELECT id FROM service_orders WHERE company_id=$1 LIMIT 1', [cid])).rows[0];
+    if (os) { await db.query('UPDATE service_orders SET sale_id=$2 WHERE id=$1', [os.id, sale]); await db.query('UPDATE sales SET service_order_id=$2 WHERE id=$1', [sale, os.id]); }
+    assert.ok(tab || os, 'demo do ramo tem comanda ou OS');
+    assert.equal(await demo.purgeCompany(cid), true);
+    assert.equal((await db.query('SELECT count(*) AS n FROM companies WHERE id=$1', [cid])).rows[0].n, 0);
+  }
+});
+
 test('leads do site, candidatura de revendedor e aprovação', async () => {
   assert.equal((await raw('POST', '/api/public/leads', { body: { name: 'Zé', phone: '119', accept: true } })).status, 400);
   assert.equal((await raw('POST', '/api/public/leads', { body: { name: 'Zé da Silva', phone: '(11) 98888-7777', accept: true, source: 'whatsapp' } })).status, 201);
