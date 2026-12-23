@@ -22,7 +22,7 @@ const DEFAULTS = {
   gym: { absent_days: 10 },
   pdv: { blind_close: false, shortcuts: { finish: 'F2', customer: 'F3', discount: 'F4', free: 'F6', exchange: 'F7', clear: 'F8', quote: 'F9', max: 'F10' } },
   plans: { remind_days_before: 3, remind_after_days: 3, email_reminders: true },
-  whatsapp: { enabled: false, phone_number_id: '', language: 'pt_BR', phone: '', events: { receipt: { on: false, template: '' }, ready: { on: false, template: '' }, plan: { on: false, template: '' }, credit: { on: false, template: '', days_before: 1 } } },
+  whatsapp: { enabled: false, phone_number_id: '', language: 'pt_BR', phone: '', events: { receipt: { on: false, template: '' }, ready: { on: false, template: '' }, plan: { on: false, template: '' }, credit: { on: false, template: '', days_before: 1 }, delivery: { on: false, template: '' }, monthly: { on: false, template: '' } } },
   point: { enabled: false, terminal_id: '', terminal_name: '', print: true },
   ifood: { enabled: false, auto_confirm: true },
   survey: { enabled: true, ask_comment_below: 8 },

@@ -32,6 +32,8 @@ async function tick(now = new Date()) {
     if (!(await alreadyRan('sched_accounting', day))) console.log('[agendador] guias do contador', await require('./accounting').dailyReminders(day));
     if (!(await alreadyRan('sched_dunning', day))) console.log('[agendador] cobrança automática', await require('./dunning').run(day));
     const localHour = Number(new Intl.DateTimeFormat('en-US', { hour: 'numeric', hourCycle: 'h23', timeZone: process.env.APP_TIMEZONE || 'America/Sao_Paulo' }).format(now));
+    if (localHour >= 7 && !(await alreadyRan('sched_card_plans', day))) console.log('[agendador] mensalidades no cartão', await require('../routes/store-more').syncCards().catch((e) => ({ erro: e.message })));
+    console.log('[agendador] marketplaces', JSON.stringify(await require('../routes/store-market').syncAll().catch((e) => ({ erro: e.message }))));
     if (localHour >= 9 && !(await alreadyRan('sched_wa_credit', day))) console.log('[agendador] WhatsApp crediário', await require('../routes/store-connect').creditReminders(day).catch((e) => ({ erro: e.message })));
     if (localHour >= 8 && !(await alreadyRan('sched_churn', day))) console.log('[agendador] risco de cancelamento', await require('./churnAlert').run().catch((e) => ({ erro: e.message })));
     if (localHour >= Number(process.env.STORE_ALERTS_HOUR || 7) && !(await alreadyRan('sched_store_alerts', day))) {

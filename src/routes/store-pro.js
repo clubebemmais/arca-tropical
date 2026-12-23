@@ -70,7 +70,7 @@ function storeRoutes(router, { cid }) {
       slug: z.string().trim().min(3, 'O endereço precisa de pelo menos 3 letras').max(40).transform(slugify).refine((v) => v.length >= 3, 'Endereço inválido'),
       settings: z.object({ enabled: z.boolean(), whatsapp: z.string().trim().max(30).optional(), message: z.string().trim().max(400).optional(), only_in_stock: z.boolean().optional(), show_stock: z.boolean().optional(),
         pickup: z.boolean().optional(), delivery: z.boolean().optional(), delivery_fee: z.coerce.number().min(0).max(1000).optional(), min_order: z.coerce.number().min(0).max(100000).optional(),
-        delivery_area: z.string().trim().max(200).optional(), payments: z.array(z.enum(['pix', 'cash', 'debit', 'credit'])).max(4).optional(), color: z.string().regex(/^#[0-9a-fA-F]{6}$/).optional() }),
+        delivery_area: z.string().trim().max(200).optional(), zones: z.array(z.object({ name: z.string().trim().min(2).max(60), fee: z.coerce.number().min(0).max(1000) })).max(80).optional(), payments: z.array(z.enum(['pix', 'cash', 'debit', 'credit'])).max(4).optional(), color: z.string().regex(/^#[0-9a-fA-F]{6}$/).optional() }),
     }), req.body);
     const wa = digits(d.settings.whatsapp);
     if (d.settings.enabled && wa.length < 10) throw new HttpError(400, 'Informe o WhatsApp com DDD que vai receber os pedidos');
@@ -197,7 +197,7 @@ function publicRoutes(router) {
     res.set('Cache-Control', 'no-store');
     res.json({
       store: { name: co.trade_name, city: co.city, state: co.state, address: [co.street, co.number, co.district].filter(Boolean).join(', '), slug: co.catalog_slug, demo: co.is_demo },
-      settings: { message: s.catalog.message || '', pickup: s.catalog.pickup !== false, delivery: !!s.catalog.delivery, delivery_fee: Number(s.catalog.delivery_fee || 0), min_order: Number(s.catalog.min_order || 0), delivery_area: s.catalog.delivery_area || '', payments: s.catalog.payments || ['pix', 'cash', 'debit', 'credit'], show_stock: !!s.catalog.show_stock, color: s.catalog.color || '#13a36e' },
+      settings: { message: s.catalog.message || '', pickup: s.catalog.pickup !== false, delivery: !!s.catalog.delivery, delivery_fee: Number(s.catalog.delivery_fee || 0), min_order: Number(s.catalog.min_order || 0), delivery_area: s.catalog.delivery_area || '', zones: (s.catalog.zones || []).map((z) => ({ name: z.name, fee: Number(z.fee) })), payments: s.catalog.payments || ['pix', 'cash', 'debit', 'credit'], show_stock: !!s.catalog.show_stock, color: s.catalog.color || '#13a36e' },
       products: prods.map((p) => { const up = unitPrice(p, 1); return { id: Number(p.id), name: p.name, description: p.description || '', category: p.category || 'Outros', unit: p.unit, price: up.price, regular: Number(p.price), promo: up.rule === 'promo', photo: p.photo_v ? Number(p.photo_v) : false, featured: p.catalog_featured, stock: s.catalog.show_stock ? Number(p.stock) : undefined, wholesale: p.wholesale_price != null && p.wholesale_min_qty != null ? { price: Number(p.wholesale_price), min: Number(p.wholesale_min_qty) } : null }; }),
     });
   });
@@ -214,7 +214,7 @@ function publicRoutes(router) {
     const d = parse(z.object({
       name: z.string().trim().min(2, 'Informe seu nome').max(80), phone: z.string().trim().max(30).refine((v) => digits(v).length >= 10, 'Informe o WhatsApp com DDD'),
       items: z.array(z.object({ id: z.coerce.number().int().positive(), qty: z.coerce.number().positive().max(9999) })).min(1, 'O carrinho está vazio').max(100),
-      delivery: z.enum(['retirada', 'entrega']).default('retirada'), address: z.string().trim().max(300).optional().nullable(), payment: z.enum(['pix', 'cash', 'debit', 'credit']).optional().nullable(),
+      delivery: z.enum(['retirada', 'entrega']).default('retirada'), zone: z.string().trim().max(60).optional().nullable(), address: z.string().trim().max(300).optional().nullable(), payment: z.enum(['pix', 'cash', 'debit', 'credit']).optional().nullable(),
       notes: z.string().trim().max(500).optional().nullable(), website: z.string().max(0).optional(),
     }), req.body);
     const recent = (await db.query("SELECT count(*)::int AS n FROM catalog_orders WHERE ip=$1 AND created_at > now() - interval '1 hour'", [req.ip])).rows[0].n;
@@ -231,16 +231,19 @@ function publicRoutes(router) {
     });
     const subtotal = round2(items.reduce((t, i) => t + i.total, 0));
     if (s.catalog.min_order && subtotal < Number(s.catalog.min_order)) throw new HttpError(400, `Pedido mínimo de R$ ${Number(s.catalog.min_order).toFixed(2).replace('.', ',')}`);
-    const fee = d.delivery === 'entrega' ? round2(Number(s.catalog.delivery_fee || 0)) : 0;
+    const zones = s.catalog.zones || [];
+    const zone = d.delivery === 'entrega' && zones.length ? zones.find((z) => z.name === d.zone) : null;
+    if (d.delivery === 'entrega' && zones.length && !zone) throw new HttpError(400, 'Escolha o bairro de entrega');
+    const fee = d.delivery === 'entrega' ? round2(Number(zone ? zone.fee : s.catalog.delivery_fee || 0)) : 0;
     const total = round2(subtotal + fee);
     const code = crypto.randomBytes(3).toString('hex').toUpperCase();
-    const o = (await db.query(`INSERT INTO catalog_orders (company_id, code, customer_name, customer_phone, items, subtotal, delivery_fee, total, delivery, address, payment, notes, ip)
-      VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13) RETURNING id, code, total`, [co.id, code, d.name, digits(d.phone), JSON.stringify(items), subtotal, fee, total, d.delivery, d.address || null, d.payment || null, d.notes || null, req.ip])).rows[0];
+    const o = (await db.query(`INSERT INTO catalog_orders (company_id, code, customer_name, customer_phone, items, subtotal, delivery_fee, total, delivery, address, payment, notes, ip, zone, delivery_status)
+      VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15) RETURNING id, code, total`, [co.id, code, d.name, digits(d.phone), JSON.stringify(items), subtotal, fee, total, d.delivery, d.address || null, d.payment || null, d.notes || null, req.ip, zone ? zone.name : null, d.delivery === 'entrega' ? 'waiting' : null])).rows[0];
     await db.query("INSERT INTO notifications (company_id, kind, title, body) VALUES ($1,'catalog_order',$2,$3)", [co.id, `Novo pedido no catálogo · ${code}`, `${d.name} · R$ ${total.toFixed(2).replace('.', ',')} · ${items.length} item(ns)`]);
     const PAY = { pix: 'Pix', cash: 'Dinheiro', debit: 'Cartão de débito', credit: 'Cartão de crédito' };
     const money = (v) => 'R$ ' + Number(v).toFixed(2).replace('.', ',');
     const text = [`*Pedido ${code}* – ${co.trade_name}`, '', ...items.map((i) => `${i.qty}${i.unit === 'UN' ? 'x' : ' ' + i.unit} ${i.name} — ${money(i.total)}`), '',
-      fee ? `Entrega: ${money(fee)}` : null, `*Total: ${money(total)}*`, '', `Nome: ${d.name}`, d.delivery === 'entrega' ? `Entregar em: ${d.address}` : 'Vou retirar na loja', d.payment ? `Pagamento: ${PAY[d.payment]}` : null, d.notes ? `Obs.: ${d.notes}` : null].filter((x) => x != null).join('\n');
+      fee ? `Entrega: ${money(fee)}` : null, `*Total: ${money(total)}*`, '', `Nome: ${d.name}`, d.delivery === 'entrega' ? `Entregar em: ${d.address}${zone ? ` (${zone.name})` : ''}` : 'Vou retirar na loja', d.payment ? `Pagamento: ${PAY[d.payment]}` : null, d.notes ? `Obs.: ${d.notes}` : null].filter((x) => x != null).join('\n');
     res.status(201).json({ code: o.code, total, whatsapp: s.catalog.whatsapp, text, wa_url: `https://wa.me/${digits(s.catalog.whatsapp).replace(/^(?!55)/, '55')}?text=${encodeURIComponent(text)}` });
   });
 }

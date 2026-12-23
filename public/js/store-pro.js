@@ -66,7 +66,7 @@ function spTpl(key, vars) {
 const SP_OST = { new: ['Novo', 'amber'], confirmed: ['Confirmado', 'blue'], done: ['Entregue', 'green'], cancelled: ['Cancelado', 'gray'] };
 route('/loja/catalogo', async (q) => {
   const page = layout('Catálogo online');
-  const d = await GET('/store/catalog');
+  const [d, couriers] = await Promise.all([GET('/store/catalog'), GET('/store/couriers').catch(() => [])]);
   const s = d.settings, edit = ['owner', 'manager'].includes(App.state.me.user.role) && writable();
   const newOrders = d.orders.filter((o) => o.status === 'new').length;
   mount(page, html`<div class="pg">${pgHero({ pill: '🛍️ Catálogo online', title: s.enabled && d.url ? 'Seu catálogo está no ar' : 'Venda pelo WhatsApp com um link',
@@ -76,14 +76,16 @@ route('/loja/catalogo', async (q) => {
     <div class="card" id="cttabs"></div></div>`);
   const cpl = $('#cpl'); if (cpl) cpl.onclick = () => { navigator.clipboard?.writeText(d.url); toast('Link copiado', 'ok'); };
   const shw = $('#shw'); if (shw) shw.onclick = () => waOpen('', `Confira nossos produtos e faça seu pedido por aqui: ${d.url}`);
-  tabs($('#cttabs'), [`📦 Pedidos${newOrders ? ` (${newOrders})` : ''}`, '⚙️ Configurar', '🏷️ Produtos', '📱 Divulgar'], (i, body) => {
+  tabs($('#cttabs'), [`📦 Pedidos${newOrders ? ` (${newOrders})` : ''}`, '⚙️ Configurar', '🏷️ Produtos', '📱 Divulgar', `🛵 Entregadores (${couriers.filter((k) => k.active).length})`], (i, body) => {
     if (i === 0) {
       if (!d.orders.length) return mount(body, html`<div class="empty">Nenhum pedido ainda. Quando um cliente enviar um pedido pelo catálogo, ele aparece aqui e no sino de avisos.</div>`);
       mount(body, html`<div class="sp-orders">${d.orders.map((o) => html`<div class="sp-o ${o.status}"><div class="row space" style="gap:8px"><div><b>Pedido ${o.code}</b> <span class="badge ${SP_OST[o.status][1]}">${SP_OST[o.status][0]}</span><div class="small muted">${fmt.dt(o.created_at)} · ${o.customer_name} · ${o.customer_phone}</div></div><b class="sp-ot">${fmt.money(o.total)}</b></div>
         <div class="small">${o.items.map((i) => `${fmt.num(i.qty)} × ${i.name}`).join(' · ')}</div>
         <div class="small muted">${o.delivery === 'entrega' ? `🛵 Entrega: ${o.address}` : '🏪 Retira na loja'}${o.payment ? ` · ${({ pix: 'Pix', cash: 'Dinheiro', debit: 'Débito', credit: 'Crédito' })[o.payment]}` : ''}${o.notes ? ` · Obs.: ${o.notes}` : ''}${o.quote_id ? ` · orçamento nº ${o.quote_id}` : ''}</div>
-        <div class="row" style="gap:6px;margin-top:8px"><button class="btn wa sm" data-ow="${o.id}">WhatsApp</button>${edit && o.status === 'new' ? html`<button class="btn green sm" data-os="${o.id}:confirmed">Confirmar</button>` : ''}${edit && !o.quote_id && ['new', 'confirmed'].includes(o.status) && can('sales.create') ? html`<button class="btn ghost sm" data-oq="${o.id}">Gerar orçamento → PDV</button>` : ''}${edit && o.status === 'confirmed' ? html`<button class="btn ghost sm" data-os="${o.id}:done">Marcar entregue</button>` : ''}${edit && ['new', 'confirmed'].includes(o.status) ? html`<button class="btn ghost sm" data-os="${o.id}:cancelled">Cancelar</button>` : ''}</div></div>`)}</div>`);
+        ${o.delivery === 'entrega' && o.status !== 'cancelled' ? html`<div class="small" style="margin-top:4px">${{ waiting: '📦 Aguardando saída', out: '🛵 Saiu para entrega', delivered: '✅ Entregue' }[o.delivery_status || 'waiting']}${o.zone ? ` · ${o.zone}` : ''}${o.courier_id ? ` · ${couriers.find((k) => Number(k.id) === Number(o.courier_id))?.name || 'entregador'}` : ''}</div>` : ''}
+        <div class="row" style="gap:6px;margin-top:8px"><button class="btn wa sm" data-ow="${o.id}">WhatsApp</button>${o.delivery === 'entrega' && o.status !== 'cancelled' && o.delivery_status !== 'delivered' && edit ? html`<button class="btn ghost sm" data-od="${o.id}">🛵 Entrega</button>` : ''}${edit && o.status === 'new' ? html`<button class="btn green sm" data-os="${o.id}:confirmed">Confirmar</button>` : ''}${edit && !o.quote_id && ['new', 'confirmed'].includes(o.status) && can('sales.create') ? html`<button class="btn ghost sm" data-oq="${o.id}">Gerar orçamento → PDV</button>` : ''}${edit && o.status === 'confirmed' ? html`<button class="btn ghost sm" data-os="${o.id}:done">Marcar entregue</button>` : ''}${edit && ['new', 'confirmed'].includes(o.status) ? html`<button class="btn ghost sm" data-os="${o.id}:cancelled">Cancelar</button>` : ''}</div></div>`)}</div>`);
       $$('[data-ow]', body).forEach((b) => b.onclick = () => { const o = d.orders.find((x) => String(x.id) === b.dataset.ow); waOpen(o.customer_phone, `Olá, ${firstName(o.customer_name)}! Aqui é da ${App.state.me.company.trade_name}. Recebemos seu pedido ${o.code} (${fmt.money(o.total)}).`); });
+      $$('[data-od]', body).forEach((b) => b.onclick = () => { const o = d.orders.find((x) => String(x.id) === b.dataset.od); mxDelivery(o, couriers); });
       $$('[data-os]', body).forEach((b) => b.onclick = () => guard(async () => { const [id, st] = b.dataset.os.split(':'); await POST(`/store/catalog/orders/${id}/status`, { status: st }); toast('Pedido atualizado', 'ok'); renderRoute(); }));
       $$('[data-oq]', body).forEach((b) => b.onclick = () => guard(async () => {
         const o = d.orders.find((x) => String(x.id) === b.dataset.oq);
@@ -96,10 +98,11 @@ route('/loja/catalogo', async (q) => {
         { name: 'enabled', label: 'Catálogo no ar (visível para os clientes)', type: 'checkbox', col: 12 }, { name: 'message', label: 'Recado no topo do catálogo', type: 'textarea', placeholder: 'Ex.: Pedidos até as 18h são entregues no mesmo dia!' },
         { type: 'section', label: 'Entrega e pedido' }, { name: 'pickup', label: 'Retirada na loja', type: 'checkbox', col: 4 }, { name: 'delivery', label: 'Faço entrega', type: 'checkbox', col: 4 }, { name: 'delivery_fee', label: 'Taxa de entrega', type: 'money', col: 4 },
         { name: 'delivery_area', label: 'Onde entrega', col: 8, placeholder: 'Ex.: Centro e bairros vizinhos' }, { name: 'min_order', label: 'Pedido mínimo', type: 'money', col: 4 },
+        { name: 'zones_text', label: 'Taxa por bairro (opcional, um por linha)', type: 'textarea', placeholder: 'Centro = 5\nJardim América = 8\nVila Nova = 10', help: 'Preenchido, o cliente escolhe o bairro e a taxa muda sozinha. Vazio, vale a taxa de entrega única acima.' },
         { type: 'section', label: 'Produtos e aparência' }, { name: 'only_in_stock', label: 'Esconder produtos sem estoque', type: 'checkbox', col: 6 }, { name: 'show_stock', label: 'Mostrar quantidade em estoque', type: 'checkbox', col: 6 },
         { name: 'color', label: 'Cor do catálogo', type: 'select', empty: false, col: 6, options: [['#13a36e', 'Verde'], ['#1d4373', 'Azul'], ['#d64545', 'Vermelho'], ['#c98a0b', 'Laranja'], ['#7a5af8', 'Roxo'], ['#142033', 'Preto']] }];
       const form = document.createElement('form'); form.className = 'form';
-      const vals = { ...s, slug: d.slug || d.suggested_slug, whatsapp: s.whatsapp || d.whatsapp || '' };
+      const vals = { ...s, slug: d.slug || d.suggested_slug, whatsapp: s.whatsapp || d.whatsapp || '', zones_text: (s.zones || []).map((z) => `${z.name} = ${String(z.fee).replace('.', ',')}`).join('\n') };
       mount(form, html`${fields.map((x) => fieldHtml(x, vals[x.name]))}<div class="c12"><b class="small">Formas de pagamento aceitas</b><div class="row" style="gap:14px;margin-top:6px">${[['pix', 'Pix'], ['cash', 'Dinheiro'], ['debit', 'Débito'], ['credit', 'Crédito']].map(([k, l]) => html`<label><input type="checkbox" name="pay_${k}" ${(s.payments || []).includes(k) ? raw('checked') : ''}> ${l}</label>`)}</div></div>
         ${edit ? html`<div class="c12"><button class="btn green">Salvar catálogo</button></div>` : html`<p class="small muted c12">Somente o proprietário ou o gerente altera o catálogo.</p>`}`);
       body.appendChild(form);
@@ -109,7 +112,8 @@ route('/loja/catalogo', async (q) => {
         const payments = ['pix', 'cash', 'debit', 'credit'].filter((k) => form[`pay_${k}`].checked);
         if (!payments.length) throw new Error('Marque pelo menos uma forma de pagamento');
         if (!v.pickup && !v.delivery) throw new Error('Marque retirada na loja ou entrega');
-        await PUT('/store/catalog', { slug: v.slug, settings: { enabled: !!v.enabled, whatsapp: v.whatsapp, message: v.message || '', pickup: !!v.pickup, delivery: !!v.delivery, delivery_fee: Number(v.delivery_fee || 0), delivery_area: v.delivery_area || '', min_order: Number(v.min_order || 0), only_in_stock: !!v.only_in_stock, show_stock: !!v.show_stock, color: v.color, payments } });
+        const zones = String(v.zones_text || '').split('\n').map((l) => l.trim()).filter(Boolean).map((l) => { const m = l.match(/^(.+?)\s*[=:;-]\s*(?:R\$\s*)?([\d.,]+)$/); if (!m) throw new Error(`Bairro sem taxa: "${l}". Use o formato Bairro = 5`); return { name: m[1].trim(), fee: Number(m[2].replace(/\./g, '').replace(',', '.')) || 0 }; });
+        await PUT('/store/catalog', { slug: v.slug, settings: { enabled: !!v.enabled, whatsapp: v.whatsapp, message: v.message || '', pickup: !!v.pickup, delivery: !!v.delivery, delivery_fee: Number(v.delivery_fee || 0), delivery_area: v.delivery_area || '', min_order: Number(v.min_order || 0), zones, only_in_stock: !!v.only_in_stock, show_stock: !!v.show_stock, color: v.color, payments } });
         toast('Catálogo salvo', 'ok'); renderRoute();
       }); };
     }
@@ -119,6 +123,7 @@ route('/loja/catalogo', async (q) => {
         { key: 'catalog_hidden', label: 'No catálogo', fmt: (v, r) => (v ? html`<span class="badge gray">Escondido</span>` : s.only_in_stock && r.kind !== 'kit' && Number(r.stock) <= 0 ? html`<span class="badge amber">Sem estoque</span>` : html`<span class="badge green">Aparece</span>`) }, { key: 'catalog_featured', label: 'Destaque', fmt: (v) => (v ? '⭐' : '') }],
         actions: (r) => (edit ? [{ label: r.catalog_hidden ? 'Mostrar' : 'Esconder', onClick: () => guard(async () => { await PUT(`/store/catalog/products/${r.id}`, { hidden: !r.catalog_hidden }); r.catalog_hidden = !r.catalog_hidden; renderRoute(); }) }, { label: r.catalog_featured ? 'Tirar destaque' : '⭐ Destacar', onClick: () => guard(async () => { await PUT(`/store/catalog/products/${r.id}`, { featured: !r.catalog_featured }); renderRoute(); }) }] : []) });
     }
+    if (i === 4) return mxCouriers(body, couriers, edit);
     if (i === 3) {
       if (!d.url || !s.enabled) return mount(body, html`<div class="empty">Ative o catálogo na aba Configurar para gerar o link e o QR Code.</div>`);
       mount(body, html`<div class="sp-share"><div class="sp-qr">${qrSvg(d.url, 6)}</div><div><h3>Seu link</h3><p><a href="${d.url}" target="_blank" rel="noopener">${d.url}</a></p>

@@ -63,17 +63,25 @@ function compose(d) {
 async function send(companyId, month, { force = false } = {}) {
   const s = await storeSettings.get(companyId);
   if (!force && !s.monthly_report.enabled) return { sent: false, reason: 'desativado' };
-  const co = (await db.query('SELECT owner_email, is_demo, status FROM companies WHERE id=$1', [companyId])).rows[0];
+  const co = (await db.query('SELECT owner_email, owner_name, COALESCE(owner_whatsapp, whatsapp, phone) AS owner_phone, is_demo, status FROM companies WHERE id=$1', [companyId])).rows[0];
   if (!co || co.is_demo) return { sent: false, reason: 'loja de demonstração' };
   const to = s.monthly_report.email || co.owner_email;
-  if (!to) return { sent: false, reason: 'sem e-mail' };
+  const waOn = Boolean(s.whatsapp?.enabled && s.whatsapp?.events?.monthly?.on && co.owner_phone);
+  if (!to && !waOn) return { sent: false, reason: 'sem e-mail' };
   if (!force) {
     const ins = await db.query("INSERT INTO store_alert_log (company_id, kind, sent_on) VALUES ($1,'monthly',$2) ON CONFLICT DO NOTHING", [companyId, month + '-01']);
     if (!ins.rowCount) return { sent: false, reason: 'já enviado' };
   }
   const d = await build(companyId, month);
-  const r = await sendMail({ to, subject: `[ARCA] Resumo de ${d.month_label} · ${d.store}`, text: compose(d) });
-  return { sent: true, to, delivered: r?.delivered !== false, month };
+  const r = to ? await sendMail({ to, subject: `[ARCA] Resumo de ${d.month_label} · ${d.store}`, text: compose(d) }) : null;
+  let whatsapp = 'off';
+  if (waOn) {
+    const stale = Number((await db.query(`SELECT COALESCE(sum(st.quantity * p.cost),0) AS v FROM stock st JOIN products p ON p.id=st.product_id
+      WHERE st.company_id=$1 AND st.quantity > 0 AND p.active AND NOT EXISTS (SELECT 1 FROM sale_items i JOIN sales s ON s.id=i.sale_id WHERE i.product_id=p.id AND s.status='completed' AND s.created_at > now() - interval '60 days')`, [companyId])).rows[0].v);
+    const wa = require('./whatsapp');
+    whatsapp = (await wa.send(companyId, 'monthly', co.owner_phone, [wa.first(co.owner_name) || 'tudo bem', d.month_label, d.store, brl(d.sales.total), brl(d.profit.gross), brl(stale)], force ? null : `monthly:${month}`)).status;
+  }
+  return { sent: true, to: to || null, delivered: r ? r?.delivered !== false : false, whatsapp, month };
 }
 
 /** Nos 3 primeiros dias do mes: envia o resumo do mes anterior para cada loja ativa. */

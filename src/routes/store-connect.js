@@ -105,7 +105,7 @@ function storeRoutes(router, { cid }) {
     const d = parse(z.object({
       enabled: z.boolean(), phone_number_id: z.string().trim().regex(/^\d{5,30}$/, 'ID do número inválido (só números)').or(z.literal('')),
       token: z.string().trim().min(20).max(1000).optional().nullable(), language: z.string().trim().regex(/^[a-z]{2}(_[A-Z]{2})?$/).default('pt_BR'),
-      events: z.object({ receipt: evSchema, ready: evSchema, plan: evSchema, credit: evSchema.extend({ days_before: z.coerce.number().int().min(0).max(15).default(1) }) }),
+      events: z.object({ receipt: evSchema, ready: evSchema, plan: evSchema, credit: evSchema.extend({ days_before: z.coerce.number().int().min(0).max(15).default(1) }), delivery: evSchema.default({ on: false, template: '' }), monthly: evSchema.default({ on: false, template: '' }) }),
     }), req.body);
     if (d.enabled && !d.phone_number_id) throw new HttpError(400, 'Informe o ID do número do WhatsApp');
     let phone = null;

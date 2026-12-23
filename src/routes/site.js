@@ -620,6 +620,11 @@ module.exports = function register(app) {
     if (!/^[a-z0-9-]{3,40}$/.test(req.params.slug)) return res.status(404).type('html').send('Agenda não encontrada');
     res.type('html').set('Cache-Control', 'no-cache').send(mini('Agendar horário', `<main id="bk" data-slug="${req.params.slug}"><p class="muted">Carregando…</p></main>`, 'booking.js'));
   });
+  // Tela do entregador (link pessoal enviado pela loja)
+  app.get('/entregador/:token', (req, res) => {
+    if (!/^[A-Za-z0-9_-]{20,40}$/.test(req.params.token)) return res.status(404).type('html').send('Link inválido');
+    res.type('html').set('Cache-Control', 'no-store').set('X-Robots-Tag', 'noindex').send(mini('Entregas', `<main id="dl" data-token="${req.params.token}"><p class="muted">Carregando…</p></main>`, 'courier.js'));
+  });
   // Comprovante da venda com a pesquisa de satisfacao (link enviado ao cliente)
   app.get('/c/:token', (req, res) => {
     if (!/^[A-Za-z0-9_-]{16,40}$/.test(req.params.token)) return res.status(404).type('html').send('Comprovante não encontrado');

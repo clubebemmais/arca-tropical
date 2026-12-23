@@ -3,14 +3,14 @@
 const db = require('../db');
 const sec = require('./security');
 
-const SECRET_FIELDS = ['mp_access_token', 'mp_webhook_secret', 'smtp_pass', 'r2_secret_access_key', 'anthropic_api_key', 'ifood_client_secret'];
+const SECRET_FIELDS = ['mp_access_token', 'mp_webhook_secret', 'smtp_pass', 'r2_secret_access_key', 'anthropic_api_key', 'ifood_client_secret', 'ml_client_secret', 'shopee_partner_key'];
 const FIELDS = ['mp_access_token', 'mp_webhook_secret', 'smtp_host', 'smtp_port', 'smtp_secure', 'smtp_user', 'smtp_pass', 'smtp_from',
-  'r2_account_id', 'r2_access_key_id', 'r2_secret_access_key', 'r2_bucket', 'anthropic_api_key', 'ifood_client_id', 'ifood_client_secret'];
+  'r2_account_id', 'r2_access_key_id', 'r2_secret_access_key', 'r2_bucket', 'anthropic_api_key', 'ifood_client_id', 'ifood_client_secret', 'ml_client_id', 'ml_client_secret', 'shopee_partner_id', 'shopee_partner_key'];
 const ENV = {
   mp_access_token: 'MP_ACCESS_TOKEN', mp_webhook_secret: 'MP_WEBHOOK_SECRET', smtp_host: 'SMTP_HOST', smtp_port: 'SMTP_PORT', smtp_secure: 'SMTP_SECURE',
   smtp_user: 'SMTP_USER', smtp_pass: 'SMTP_PASS', smtp_from: 'SMTP_FROM', r2_account_id: 'R2_ACCOUNT_ID', r2_access_key_id: 'R2_ACCESS_KEY_ID',
   r2_secret_access_key: 'R2_SECRET_ACCESS_KEY', r2_bucket: 'R2_BUCKET',
-  anthropic_api_key: 'ANTHROPIC_API_KEY', ifood_client_id: 'IFOOD_CLIENT_ID', ifood_client_secret: 'IFOOD_CLIENT_SECRET',
+  anthropic_api_key: 'ANTHROPIC_API_KEY', ifood_client_id: 'IFOOD_CLIENT_ID', ifood_client_secret: 'IFOOD_CLIENT_SECRET', ml_client_id: 'ML_CLIENT_ID', ml_client_secret: 'ML_CLIENT_SECRET', shopee_partner_id: 'SHOPEE_PARTNER_ID', shopee_partner_key: 'SHOPEE_PARTNER_KEY',
 };
 
 let cache = { at: 0, values: {} };
@@ -65,6 +65,8 @@ const status = () => ({
   smtp: Boolean(get('smtp_host')),
   ai: Boolean(get('anthropic_api_key')),
   ifood: Boolean(get('ifood_client_id') && get('ifood_client_secret')),
+  ml: Boolean(get('ml_client_id') && get('ml_client_secret')),
+  shopee: Boolean(get('shopee_partner_id') && get('shopee_partner_key')),
   offsite_backup: Boolean(process.env.BACKUP_OFFSITE_COMMAND) || Boolean(get('r2_account_id') && get('r2_access_key_id') && get('r2_secret_access_key') && get('r2_bucket')),
 });
 

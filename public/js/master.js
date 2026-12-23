@@ -572,6 +572,14 @@ route('/master/configuracoes', async () => {
       <label class="f c6">Client ID do aplicativo iFood<input name="ifood_client_id" value="${cfg.ifood_client_id || ''}"></label>
       <label class="f c6">Client Secret<input name="ifood_client_secret" type="password" autocomplete="off" placeholder="${sec('ifood_client_secret')}"></label>
       <div class="small muted c12">Credenciais do aplicativo ARCA cadastrado no Portal do Desenvolvedor iFood (developer.ifood.com.br), no modelo centralizado. Cada loja informa o ID da própria loja no iFood e autoriza o aplicativo ARCA no Portal do Parceiro.</div>
+      <div class="sec">Mercado Livre – pedidos e estoque ${st(cfg.ml_client_id && cfg.ml_client_secret)}</div>
+      <label class="f c6">App ID (Client ID)<input name="ml_client_id" value="${cfg.ml_client_id || ''}"></label>
+      <label class="f c6">Secret Key<input name="ml_client_secret" type="password" autocomplete="off" placeholder="${sec('ml_client_secret')}"></label>
+      <div class="small muted c12">Crie o aplicativo em developers.mercadolivre.com.br com a URL de retorno <b>${location.origin}/api/public/marketplace/ml/callback</b> e as permissões de pedidos e anúncios.</div>
+      <div class="sec">Shopee – pedidos e estoque ${st(cfg.shopee_partner_id && cfg.shopee_partner_key)}</div>
+      <label class="f c6">Partner ID<input name="shopee_partner_id" value="${cfg.shopee_partner_id || ''}"></label>
+      <label class="f c6">Partner Key<input name="shopee_partner_key" type="password" autocomplete="off" placeholder="${sec('shopee_partner_key')}"></label>
+      <div class="small muted c12">Credenciais do aplicativo ARCA na Shopee Open Platform (open.shopee.com), com a URL de retorno <b>${location.origin}/api/public/marketplace/shopee/callback</b>.</div>
       <div class="row c12"><button class="btn green">Salvar integrações</button><button type="button" class="btn ghost" data-test="mercadopago">Testar Mercado Pago</button><button type="button" class="btn ghost" data-test="smtp">Enviar e-mail de teste</button><button type="button" class="btn ghost" data-test="r2">Testar envio ao R2</button></div>
     </form>
     ${gw.events.length ? html`<h3 style="margin-top:18px">Últimos avisos do Mercado Pago</h3><div id="ev"></div>` : ''}`);

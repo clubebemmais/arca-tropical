@@ -1,0 +1,42 @@
+# Aviso de site fora do ar: confere o arcasistemas.online a cada 5 minutos.
+# Se cair, o GitHub marca a execucao como falha e manda e-mail ao dono do repositorio.
+# Para receber notificacao no celular, instale o app "ntfy", assine um topico secreto e
+# cadastre esse nome em Settings > Secrets and variables > Actions > New secret: NTFY_TOPIC.
+name: Site no ar
+on:
+  schedule:
+    - cron: '*/5 * * * *'
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: uptime
+  cancel-in-progress: false
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Conferir o site
+        id: ping
+        env:
+          SITE: ${{ vars.SITE_URL || 'https://arcasistemas.online' }}
+        run: |
+          ok=0
+          for i in 1 2 3; do
+            code=$(curl -s -o /tmp/body -w '%{http_code}' --max-time 20 "$SITE/api/health" || echo 000)
+            echo "tentativa $i: HTTP $code"
+            if [ "$code" = "200" ]; then ok=1; break; fi
+            sleep 20
+          done
+          echo "code=$code" >> "$GITHUB_OUTPUT"
+          if [ "$ok" != "1" ]; then echo "::error::O site $SITE nao respondeu (HTTP $code)"; exit 1; fi
+      - name: Avisar no celular (ntfy)
+        if: failure()
+        env:
+          NTFY_TOPIC: ${{ secrets.NTFY_TOPIC }}
+          SITE: ${{ vars.SITE_URL || 'https://arcasistemas.online' }}
+        run: |
+          if [ -z "$NTFY_TOPIC" ]; then echo "NTFY_TOPIC nao configurado"; exit 0; fi
+          curl -s -H "Title: ARCA fora do ar" -H "Priority: urgent" -H "Tags: rotating_light" \
+            -d "O site $SITE nao respondeu as 3 tentativas. Confira o servidor na Hostinger." "https://ntfy.sh/$NTFY_TOPIC" >/dev/null

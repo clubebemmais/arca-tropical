@@ -42,7 +42,7 @@
     const ls = lines(), count = ls.length, sub = subtotal();
     root.innerHTML = `<header class="ct-h"><div class="ct-wrap"><div class="ct-logo">${esc(D.store.name.slice(0, 1))}</div><div><h1>${esc(D.store.name)}</h1><p>${esc([D.store.address, D.store.city && `${D.store.city}/${D.store.state || ''}`].filter(Boolean).join(' · '))}</p></div></div>
         ${D.settings.message ? `<div class="ct-wrap ct-msg">${esc(D.settings.message)}</div>` : ''}
-        <div class="ct-wrap ct-info">${[D.settings.pickup ? '🏪 Retirada na loja' : '', D.settings.delivery ? `🛵 Entrega${D.settings.delivery_fee ? ' ' + brl(D.settings.delivery_fee) : ' grátis'}${D.settings.delivery_area ? ' · ' + esc(D.settings.delivery_area) : ''}` : '', D.settings.min_order ? `Pedido mínimo ${brl(D.settings.min_order)}` : '', '💬 Pedido pelo WhatsApp'].filter(Boolean).map((x) => `<span>${x}</span>`).join('')}</div></header>
+        <div class="ct-wrap ct-info">${[D.settings.pickup ? '🏪 Retirada na loja' : '', D.settings.delivery ? `🛵 Entrega${D.settings.zones && D.settings.zones.length ? ' (taxa por bairro)' : D.settings.delivery_fee ? ' ' + brl(D.settings.delivery_fee) : ' grátis'}${D.settings.delivery_area ? ' · ' + esc(D.settings.delivery_area) : ''}` : '', D.settings.min_order ? `Pedido mínimo ${brl(D.settings.min_order)}` : '', '💬 Pedido pelo WhatsApp'].filter(Boolean).map((x) => `<span>${x}</span>`).join('')}</div></header>
       ${D.store.demo ? '<div class="ct-wrap ct-demo">Este é um catálogo de demonstração com produtos fictícios.</div>' : ''}
       <div class="ct-bar"><div class="ct-wrap"><input type="search" id="cq" placeholder="Buscar produto…" value="${esc(q)}" aria-label="Buscar produto"><div class="ct-cats"><button data-c="" class="${cat ? '' : 'on'}">Todos</button>${cats.map((c) => `<button data-c="${esc(c)}" class="${cat === c ? 'on' : ''}">${esc(c)}</button>`).join('')}</div></div></div>
       <main class="ct-wrap">${list.length ? `<div class="ct-grid">${list.map(card).join('')}</div>` : '<div class="ct-empty">Nenhum produto encontrado.</div>'}</main>
@@ -74,7 +74,8 @@
       <form id="cf" class="ct-form">
         <label>Seu nome<input name="name" required maxlength="80" value="${esc(prev.name || '')}" autocomplete="name"></label>
         <label>WhatsApp com DDD<input name="phone" required inputmode="tel" maxlength="20" value="${esc(prev.phone || '')}" placeholder="(11) 99999-0000" autocomplete="tel"></label>
-        <div class="ct-seg">${s.pickup ? '<label><input type="radio" name="delivery" value="retirada" checked> 🏪 Retirar na loja</label>' : ''}${s.delivery ? `<label><input type="radio" name="delivery" value="entrega" ${s.pickup ? '' : 'checked'}> 🛵 Entrega${s.delivery_fee ? ' (' + brl(s.delivery_fee) + ')' : ''}</label>` : ''}</div>
+        <div class="ct-seg">${s.pickup ? '<label><input type="radio" name="delivery" value="retirada" checked> 🏪 Retirar na loja</label>' : ''}${s.delivery ? `<label><input type="radio" name="delivery" value="entrega" ${s.pickup ? '' : 'checked'}> 🛵 Entrega${s.zones && s.zones.length ? '' : s.delivery_fee ? ' (' + brl(s.delivery_fee) + ')' : ''}</label>` : ''}</div>
+        ${s.zones && s.zones.length ? `<label class="ct-zone" hidden>Bairro<select name="zone"><option value="">Escolha o bairro</option>${s.zones.map((z) => `<option value="${esc(z.name)}" ${prev.zone === z.name ? 'selected' : ''}>${esc(z.name)} · ${z.fee ? brl(z.fee) : 'grátis'}</option>`).join('')}</select></label>` : ''}
         <label class="ct-addr" hidden>Endereço de entrega<input name="address" maxlength="300" value="${esc(prev.address || '')}" autocomplete="street-address"></label>
         <label>Como vai pagar<select name="payment">${s.payments.map((p) => `<option value="${p}">${PAY[p]}</option>`).join('')}</select></label>
         <label>Observações (opcional)<textarea name="notes" rows="2" maxlength="500"></textarea></label>
@@ -85,19 +86,20 @@
         <button class="ct-send" ${s.min_order && sub < s.min_order ? 'disabled' : ''}>Enviar pedido pelo WhatsApp</button>
         <button type="button" class="ct-link" id="cclr">Esvaziar carrinho</button></form>`);
     const f = sh.el.querySelector('#cf');
-    const upd = () => { const ent = f.delivery && (f.querySelector('input[name=delivery]:checked') || {}).value === 'entrega'; sh.el.querySelector('.ct-addr').hidden = !ent; f.address.required = !!ent; sh.el.querySelector('#ctt').textContent = brl(sub + (ent ? s.delivery_fee : 0)); };
-    f.querySelectorAll('input[name=delivery]').forEach((r) => { r.onchange = upd; }); upd();
+    const zoneFee = () => { const z = (s.zones || []).find((x) => f.zone && x.name === f.zone.value); return s.zones && s.zones.length ? (z ? z.fee : 0) : s.delivery_fee; };
+    const upd = () => { const ent = f.delivery && (f.querySelector('input[name=delivery]:checked') || {}).value === 'entrega'; sh.el.querySelector('.ct-addr').hidden = !ent; f.address.required = !!ent; const zl = sh.el.querySelector('.ct-zone'); if (zl) { zl.hidden = !ent; f.zone.required = !!ent; } sh.el.querySelector('#ctt').textContent = brl(sub + (ent ? zoneFee() : 0)); };
+    f.querySelectorAll('input[name=delivery]').forEach((r) => { r.onchange = upd; }); if (f.zone) f.zone.onchange = upd; upd();
     sh.el.querySelector('#cclr').onclick = () => { cart = {}; save(); sh.close(); render(); };
     f.onsubmit = async (e) => {
       e.preventDefault();
       const err = sh.el.querySelector('#cerr'); err.hidden = true;
       const btn = f.querySelector('.ct-send'); btn.disabled = true; btn.textContent = 'Enviando…';
-      const body = { name: f.name.value, phone: f.phone.value, delivery: (f.querySelector('input[name=delivery]:checked') || {}).value || 'retirada', address: f.address.value, payment: f.payment.value, notes: f.notes.value, website: f.website.value, items: lines().map((l) => ({ id: l.p.id, qty: l.qty })) };
+      const body = { name: f.name.value, phone: f.phone.value, delivery: (f.querySelector('input[name=delivery]:checked') || {}).value || 'retirada', address: f.address.value, zone: f.zone ? f.zone.value || null : null, payment: f.payment.value, notes: f.notes.value, website: f.website.value, items: lines().map((l) => ({ id: l.p.id, qty: l.qty })) };
       try {
         const r = await fetch(`/api/public/catalog/${encodeURIComponent(slug)}/orders`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
         const d = await r.json();
         if (!r.ok) throw new Error((d.details && d.details[0] && d.details[0].message) || d.error || 'Não foi possível enviar');
-        localStorage.setItem('arca_cat_me', JSON.stringify({ name: body.name, phone: body.phone, address: body.address }));
+        localStorage.setItem('arca_cat_me', JSON.stringify({ name: body.name, phone: body.phone, address: body.address, zone: body.zone }));
         cart = {}; save(); render();
         sh.el.querySelector('.ct-sh').innerHTML = `<div class="ct-ok"><div class="chk">✓</div><h2>Pedido ${esc(d.code)} registrado!</h2><p>Agora é só enviar a mensagem no WhatsApp para a loja confirmar o pedido e o pagamento.</p>
           <a class="ct-send" href="${esc(d.wa_url)}" target="_blank" rel="noopener">Abrir o WhatsApp e enviar</a><button class="ct-link" data-x>Voltar ao catálogo</button></div>`;

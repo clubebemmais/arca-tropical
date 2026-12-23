@@ -18,6 +18,10 @@ const EVENTS = {
     sample: 'Olá, {{1}}! Sua mensalidade {{2}} de {{3}} vence em {{4}}. Pague por Pix: {{5}}' },
   credit: { label: 'Cobrança do crediário (fiado)', vars: ['nome do cliente', 'nome da loja', 'valor', 'vencimento'],
     sample: 'Olá, {{1}}! Lembrete da {{2}}: a parcela de {{3}} do crediário vence em {{4}}.' },
+  delivery: { label: 'Pedido saiu para entrega', vars: ['nome do cliente', 'número do pedido', 'nome da loja', 'entregador'],
+    sample: 'Olá, {{1}}! Seu pedido {{2}} da {{3}} saiu para entrega com {{4}}. Já já chega aí!' },
+  monthly: { label: 'Resumo do mês para o dono', vars: ['nome do dono', 'mês', 'nome da loja', 'vendas', 'lucro bruto', 'parado no estoque'],
+    sample: 'Olá, {{1}}! Resumo de {{2}} da {{3}}: vendas de {{4}}, lucro bruto de {{5}} e {{6}} parados no estoque há mais de 60 dias.' },
 };
 
 const onlyDigits = (s) => String(s || '').replace(/\D/g, '');

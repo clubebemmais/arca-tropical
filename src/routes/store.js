@@ -1316,6 +1316,9 @@ require('./store-pro').storeRoutes(router, { cid });
 require('./store-ops').storeRoutes(router, { cid });
 require('./store-biz').storeRoutes(router, { cid });
 require('./store-connect').storeRoutes(router, { cid });
+require('./store-more').storeRoutes(router, { cid, stockMove, defaultBranch });
+require('./store-more').planRoutes(router, { cid });
+require('./store-market').storeRoutes(router, { cid, stockMove, defaultBranch });
 require('./team-chat')(router, (req) => ({ scope: 'company', companyId: cid(req), canManage: ['owner', 'manager'].includes(req.user.role) }));
 
 module.exports = router;

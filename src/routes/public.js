@@ -178,6 +178,8 @@ require('./store-pro').publicRoutes(router);
 require('./store-ops').publicRoutes(router);
 require('./store-biz').publicRoutes(router);
 require('./store-connect').publicRoutes(router);
+require('./store-more').publicRoutes(router);
+require('./store-market').publicRoutes(router);
 require('./site-ops').publicRoutes(router);
 
 // Erros que acontecem no aparelho do usuario (para a equipe ver nos registros do servidor)

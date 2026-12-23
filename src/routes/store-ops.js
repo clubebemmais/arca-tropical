@@ -588,7 +588,7 @@ async function runAll(now = new Date()) {
       const cfg = await storeSettings.get(companyId);
       const co = (await db.query('SELECT trade_name FROM companies WHERE id=$1', [companyId])).rows[0];
       const list = (await db.query(`SELECT x.*, c.name, c.email, COALESCE(c.whatsapp, c.phone) AS phone, pl.description FROM customer_plan_charges x JOIN customers c ON c.id=x.customer_id JOIN customer_plans pl ON pl.id=x.plan_id
-        WHERE x.company_id=$1 AND x.status='open' AND (x.last_reminder_at IS NULL OR x.last_reminder_at < $2::date)`, [companyId, day])).rows;
+        WHERE x.company_id=$1 AND x.status='open' AND COALESCE(pl.card_status,'') <> 'authorized' AND (x.last_reminder_at IS NULL OR x.last_reminder_at < $2::date)`, [companyId, day])).rows;
       let dueToday = 0, late = 0;
       for (const x of list) {
         const due = ymd(x.due_on);
