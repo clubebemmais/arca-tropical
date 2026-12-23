@@ -44,11 +44,13 @@ async function assetOpen(id, refresh) {
       <div class="sb-tags">${K.fields.filter(([k]) => a.data[k]).map(([k, l]) => html`<span><small>${l.replace(/ \(.*/, '')}</small><b>${a.data[k]}</b></span>`)}</div>
       ${a.notes ? html`<p class="small">📝 ${a.notes}</p>` : ''}
       ${a.packages.length ? html`<div class="sec">Pacotes</div>${a.packages.map((k) => html`<div class="sb-pk"><b>${k.description}</b> <span class="badge ${k.used_uses < k.total_uses ? 'green' : 'gray'}">${k.total_uses - k.used_uses} de ${k.total_uses} restantes</span>${k.valid_until ? html` <small class="muted">válido até ${fmt.date(k.valid_until)}</small>` : ''}</div>`)}` : ''}
+      <div id="asmd"></div>
       <div class="sec">Histórico (${a.history.length})</div>
       ${a.history.length ? html`<table class="mini"><tbody>${a.history.map((o) => html`<tr data-o="${o.id}" class="clickable"><td>${fmt.date(o.created_at)}</td><td>${o.kind === 'agenda' ? '📅' : '🛠️'} nº ${o.number} · ${o.title}${o.km ? html`<br><small class="muted">${fmt.num(o.km)} km</small>` : ''}</td><td>${soBadge(o.status)}</td><td class="num">${fmt.money(o.total)}</td></tr>`)}</tbody></table>` : html`<p class="muted small">Nenhum atendimento ainda.</p>`}
     </div>` });
   mount(m.footer, html`${phone ? html`<button class="btn ghost" id="aswa">💬 WhatsApp</button>` : ''}<button class="btn ghost" id="ased">Editar</button>${['owner', 'manager'].includes(App.state.me.user.role) ? html`<button class="btn ghost" id="asrm">Arquivar</button>` : ''}<div class="grow"></div>
     ${a.kind === 'pet' && a.customer_id ? html`<button class="btn" id="aspk">🎟️ Novo pacote</button>` : ''}<button class="btn green" id="asos">${a.kind === 'pet' ? '📅 Agendar' : '🛠️ Nova OS'}</button>`);
+  if (typeof assetMediaBlock === 'function') assetMediaBlock($('#asmd', m.body), a.id).catch(() => {});
   $$('[data-o]', m.body).forEach((r) => r.onclick = () => guard(async () => { m.close(); const st = (await GET('/store/service-orders?kind=os&status=delivered')).staff; soOpen(r.dataset.o, st, refresh); }));
   const wa = $('#aswa', m.footer); if (wa) wa.onclick = () => openWa(phone, `Olá, ${firstName(a.customer_name || '')}!`);
   $('#ased', m.footer).onclick = () => guard(async () => { m.close(); await assetForm(a.kind, a); refresh?.(); });

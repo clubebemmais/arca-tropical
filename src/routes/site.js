@@ -625,6 +625,11 @@ module.exports = function register(app) {
     if (!/^[A-Za-z0-9_-]{20,40}$/.test(req.params.token)) return res.status(404).type('html').send('Link inválido');
     res.type('html').set('Cache-Control', 'no-store').set('X-Robots-Tag', 'noindex').send(mini('Entregas', `<main id="dl" data-token="${req.params.token}"><p class="muted">Carregando…</p></main>`, 'courier.js'));
   });
+  // Fotos e videos de antes e depois do servico (link enviado ao cliente pela loja)
+  app.get('/os/:token', (req, res) => {
+    if (!/^[A-Za-z0-9_-]{20,40}$/.test(req.params.token)) return res.status(404).type('html').send('Link inválido');
+    res.type('html').set('Cache-Control', 'no-store').set('X-Robots-Tag', 'noindex').send(mini('Fotos do serviço', `<main id="om" data-token="${req.params.token}" style="max-width:720px"><p class="muted">Carregando…</p></main>`, 'osmedia.js'));
+  });
   // Comprovante da venda com a pesquisa de satisfacao (link enviado ao cliente)
   app.get('/c/:token', (req, res) => {
     if (!/^[A-Za-z0-9_-]{16,40}$/.test(req.params.token)) return res.status(404).type('html').send('Comprovante não encontrado');

@@ -179,6 +179,7 @@ require('./store-ops').publicRoutes(router);
 require('./store-biz').publicRoutes(router);
 require('./store-connect').publicRoutes(router);
 require('./store-more').publicRoutes(router);
+require('./store-media').publicRoutes(router);
 require('./store-market').publicRoutes(router);
 require('./site-ops').publicRoutes(router);
 

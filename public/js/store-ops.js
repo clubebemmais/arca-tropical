@@ -80,6 +80,7 @@ async function soOpen(id, staff, refresh) {
   const m = modal({ title: `${isAg ? '📅 Agendamento' : '🛠️ OS'} nº ${o.number}`, size: 'lg', footer: true, body: html`<div class="so-head"><div><h3 style="margin:0">${o.title}</h3><p class="muted" style="margin:4px 0">${o.customer_name}${o.phone ? ' · ' + o.phone : ''}${o.equipment ? ' · ' + o.equipment : ''}</p>
       <p style="margin:4px 0">${soBadge(o.status)} ${o.scheduled_at ? html`<span class="badge gray">📅 ${fmt.dt(o.scheduled_at)} · ${o.duration_min} min</span>` : ''} ${o.assigned_name ? html`<span class="badge gray">👤 ${o.assigned_name}</span>` : ''} ${o.sale_id ? html`<span class="badge green">Cobrado · venda #${o.sale_id}</span>` : ''}</p></div><div class="so-tot"><small>Total</small><b>${fmt.money(total)}</b></div></div>
     <div id="soxo"></div>
+    <div id="somd" class="sm-box"></div>
     ${o.description ? html`<p>${o.description}</p>` : ''}
     ${o.items.length || Number(o.price) ? html`<table class="mini"><tbody>${o.items.map((i) => html`<tr><td>${i.description}</td><td class="num">${fmt.num(i.quantity)} × ${fmt.money(i.unit_price)}</td><td class="num">${fmt.money(i.quantity * i.unit_price)}</td></tr>`)}${Number(o.price) ? html`<tr><td>Serviço (mão de obra)</td><td></td><td class="num">${fmt.money(o.price)}</td></tr>` : ''}</tbody></table>` : ''}
     ${o.notes ? html`<p class="small muted">📝 ${o.notes}</p>` : ''}
@@ -88,6 +89,7 @@ async function soOpen(id, staff, refresh) {
   mount(m.footer, html`${o.phone ? html`<button class="btn ghost" id="sowa">💬 WhatsApp</button>` : ''}<button class="btn ghost" id="sopr">🖨 Imprimir</button>${o.sale_id ? '' : html`<button class="btn ghost" id="soed">Editar</button>`}<div class="grow"></div>${!o.sale_id && o.status !== 'cancelled' && can('sales.create') && total > 0 ? html`<button class="btn green" id="sopdv">💰 Cobrar no PDV</button>` : ''}`);
   const re = () => { m.close(); refresh?.(); };
   if (typeof soExtraOpen === 'function') soExtraOpen($('#soxo', m.body), o, refresh, m).catch(() => {});
+  if (typeof soMediaBlock === 'function') soMediaBlock($('#somd', m.body), o).catch(() => {});
   $$('[data-st]', m.body).forEach((b) => b.onclick = () => guard(async () => {
     const st = b.dataset.st; let note = null;
     if (st === 'waiting' || st === 'cancelled') note = await new Promise((res) => { openForm({ title: st === 'waiting' ? 'Aguardando o quê?' : 'Motivo do cancelamento', size: 'sm', fields: [{ name: 'note', label: 'Observação', required: st === 'cancelled' }], onSubmit: async (v) => res(v.note || null) }); });
