@@ -12,3 +12,14 @@ button,.btn{display:block;width:100%;margin-top:10px;padding:13px;border:0;borde
 label{display:block;font-size:14px;font-weight:600;margin-top:12px}input{width:100%;padding:12px;border:1px solid #d6dde6;border-radius:10px;font-size:16px;margin-top:4px}
 .hp{position:absolute;left:-9999px}.step{font-size:13px;color:#66758a;text-transform:uppercase;letter-spacing:.04em;margin:18px 0 4px}
 .big{font-size:56px;text-align:center;margin:8px 0}.err{color:#b42318;font-size:14px;margin-top:8px}
+/* visual moderno */
+body{background:radial-gradient(700px 360px at 100% -10%,rgba(19,163,110,.10),transparent 60%),radial-gradient(600px 320px at 0% 0%,rgba(29,67,115,.08),transparent 60%),#f3f6f9;min-height:100vh;-webkit-font-smoothing:antialiased}
+main{border:1px solid rgba(227,233,241,.9);border-radius:22px;box-shadow:0 24px 60px -28px rgba(11,37,69,.35);animation:pIn .45s cubic-bezier(.2,.8,.2,1) both}
+button,.btn{background:linear-gradient(135deg,#17b67b,#0e8a5c);box-shadow:0 10px 22px -12px rgba(19,163,110,.7);transition:transform .15s,box-shadow .2s,background .2s,color .2s}
+button:hover,.btn:hover{transform:translateY(-1px);box-shadow:0 14px 26px -12px rgba(19,163,110,.8)}button:active,.btn:active{transform:scale(.97)}
+.btn.ghost,.svc button,.slots button,.who button{background:#eef2f6;box-shadow:none}.btn.ghost:hover,.svc button:hover,.slots button:hover,.who button:hover{background:#e3eaf2;box-shadow:none}
+.svc button.on,.slots button.on,.who button.on{background:linear-gradient(135deg,#17b67b,#0e8a5c);box-shadow:0 8px 18px -10px rgba(19,163,110,.7)}
+input,textarea{transition:border-color .2s,box-shadow .2s}input:focus,textarea:focus{outline:none;border-color:#13a36e;box-shadow:0 0 0 4px rgba(19,163,110,.16)}
+.amt{letter-spacing:-.02em}.qr{border-radius:14px;padding:8px;background:#fff;box-shadow:0 8px 24px -14px rgba(11,37,69,.4)}
+@keyframes pIn{from{opacity:0;transform:translateY(14px) scale(.98)}to{opacity:1;transform:none}}
+@media (prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
