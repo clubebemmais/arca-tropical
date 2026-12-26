@@ -1697,3 +1697,16 @@ th:hover { color: var(--navy); }
 .sm-nav { position: absolute; top: 50%; transform: translateY(-50%); border: 0; width: 46px; height: 46px; border-radius: 50%; background: rgba(255,255,255,.14); color: #fff; font-size: 1.8rem; cursor: pointer; line-height: 1; } .sm-nav:hover { background: rgba(255,255,255,.26); }
 .sm-nav.p { left: 12px; } .sm-nav.n { right: 12px; }
 .sm-vfoot { padding: 10px 14px calc(12px + env(safe-area-inset-bottom)); text-align: center; font-size: .9rem; } .sm-vfoot .muted { color: #9fb0c6; margin-left: 6px; }
+
+/* ---------- Loja: tela "Mais funções" ---------- */
+.mn-search { display: flex; align-items: center; gap: 10px; max-width: 420px; background: #fff; border: 1px solid var(--line); border-radius: 12px; padding: 0 14px; margin-bottom: 20px; color: var(--muted); }
+.mn-search:focus-within { border-color: var(--green); }
+.mn-search input { flex: 1; min-width: 0; border: 0; outline: 0; box-shadow: none; background: none; font: inherit; font-size: 1rem; padding: 12px 0; }
+.mn-group { margin-bottom: 22px; } .mn-group h2 { font-size: .95rem; margin: 0 0 10px; color: var(--navy); }
+.mn-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(210px, 1fr)); gap: 10px; }
+.mn-item { position: relative; display: flex; align-items: center; gap: 12px; min-height: 52px; padding: 10px 14px; background: #fff; border: 1px solid var(--line); border-radius: 12px; color: var(--navy); text-decoration: none; font-weight: 600; font-size: .92rem; line-height: 1.25; }
+.mn-item:hover, .mn-item:focus-visible { border-color: var(--green); }
+.mn-item svg { flex: none; color: var(--green-2); }
+.mn-group[hidden], .mn-item[hidden] { display: none; }
+@media (max-width: 560px) { .mn-search { max-width: none; } .mn-grid { grid-template-columns: repeat(2, 1fr); gap: 8px; } .mn-item { padding: 10px 12px; gap: 10px; font-size: .86rem; } }
+.fx-mbar a { position: relative; } .fx-mbar .tc-mb { position: absolute; top: 2px; left: calc(50% + 6px); margin: 0; padding: 0 5px; font-size: 10px; line-height: 16px; }

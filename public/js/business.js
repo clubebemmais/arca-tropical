@@ -1,8 +1,8 @@
 /* Tipo de comercio: o menu, os nomes e o painel inicial se adaptam ao negocio da loja.
-   Nada e removido de verdade: "Mostrar todas as funções" traz o menu completo de volta. */
+   Nada e removido de verdade: "Mostrar também as funções de outros ramos" traz tudo de volta em "Mais funções". */
 'use strict';
 
-/** Telas que so aparecem no menu quando o ramo escolhido usa (o resto fica escondido para nao poluir; "Mostrar todas as funções" traz de volta). */
+/** Telas que so aparecem no menu quando o ramo escolhido usa (o resto fica escondido para nao poluir; a opção de mostrar funções de outros ramos traz de volta). */
 const BIZ_OPTIONAL = ['/loja/comandas', '/loja/servicos', '/loja/mensalidades', '/loja/orcamentos', '/loja/catalogo', '/loja/metas', '/loja/fichas', '/loja/cozinha', '/loja/checkin', '/loja/compras', '/loja/estoque', '/loja/balanco', '/loja/marketplaces'];
 /** Telas que so aparecem quando o ramo usa (ou com "mostrar todas as funcoes"). */
 const BIZ_ONLY = ['/loja/fichas', '/loja/cozinha', '/loja/checkin'];
@@ -39,7 +39,7 @@ function bizCard() {
   const co = App.state.me?.company; if (!co) return '';
   const canEdit = ['owner', 'manager'].includes(App.state.me.user.role);
   return html`<div class="card biz-card"><h3>🏪 Tipo de comércio</h3><p class="biz-cur">${bizLabel(co.business_type)}</p>
-    <p class="small muted">${co.business_type ? 'O menu, os nomes e o painel inicial seguem este ramo.' : 'Escolha o ramo para o menu e o painel mostrarem primeiro o que você usa.'}${co.business_show_all ? ' Todas as funções aparecem no menu.' : ''}</p>
+    <p class="small muted">${co.business_type ? 'O menu, os nomes e o painel inicial seguem este ramo.' : 'Escolha o ramo para o menu e o painel mostrarem primeiro o que você usa.'}${co.business_show_all ? ' As funções de outros ramos também aparecem em "Mais funções".' : ''}</p>
     ${canEdit ? html`<button class="btn green" data-bizch>${co.business_type ? 'Mudar tipo de comércio' : 'Escolher tipo de comércio'}</button>` : html`<p class="small muted">Só o proprietário ou o gerente pode mudar.</p>`}</div>`;
 }
 function bizCardBind(root) { const b = $('[data-bizch]', root); if (b) b.onclick = () => go('/loja/ramo'); }
@@ -60,7 +60,7 @@ function bizPicker(after) {
   const cur = App.state.me.company.business_type;
   const m = modal({ title: 'Qual é o seu tipo de comércio?', size: 'lg', footer: true, body: html`<p class="muted">O painel, o menu e os atalhos se ajustam ao seu negócio. Nenhum dado é apagado e você pode trocar quando quiser.</p>
     <div class="biz-grid">${Object.entries(BIZ).map(([k, b]) => html`<button class="biz-opt ${k === cur ? 'on' : ''}" data-b="${k}"><span>${b.icon}</span><b>${b.label}</b><small>${b.desc}</small></button>`)}</div>
-    <label class="ax-sw" style="margin-top:10px"><input type="checkbox" id="bzall" ${App.state.me.company.business_show_all ? raw('checked') : ''}> <span class="grow">Mostrar todas as funções no menu, mesmo as que não são do meu ramo</span></label>` });
+    <label class="ax-sw" style="margin-top:10px"><input type="checkbox" id="bzall" ${App.state.me.company.business_show_all ? raw('checked') : ''}> <span class="grow">Mostrar também as funções de outros ramos em "Mais funções"</span></label>` });
   mount(m.footer, html`<button class="btn ghost" data-close>Agora não</button>`);
   $$('[data-b]', m.body).forEach((b) => b.onclick = () => guard(async () => {
     await PUT('/store/business-type', { type: b.dataset.b, show_all: $('#bzall', m.body).checked });
@@ -128,7 +128,7 @@ route('/loja/ramo', async () => {
     ${mgr ? '' : html`<div class="card"><p class="muted" style="margin:0">Só o proprietário ou o gerente pode mudar o ramo.</p></div>`}
     <div class="card"><h3 style="margin-top:0">${cur ? 'Mudar de ramo' : 'Escolha o ramo'}</h3>
       <div class="biz-grid">${Object.entries(BIZ).map(([k, x]) => html`<button class="biz-opt ${k === cur ? 'on' : ''}" data-b="${k}" ${!mgr ? raw('disabled') : ''}><span>${x.icon}</span><b>${x.label}</b><small>${x.desc}</small>${menuOf(k).length ? html`<small class="biz-first">Primeiro no menu: ${menuOf(k).join(' · ')}</small>` : ''}${k === cur ? html`<em class="biz-cur-tag">✓ ramo atual</em>` : ''}</button>`)}</div>
-      <label class="ax-sw" style="margin-top:12px"><input type="checkbox" id="rmall" ${co.business_show_all ? raw('checked') : ''} ${!mgr ? raw('disabled') : ''}> <span class="grow">Mostrar todas as funções no menu, mesmo as que não são do meu ramo</span></label>
+      <label class="ax-sw" style="margin-top:12px"><input type="checkbox" id="rmall" ${co.business_show_all ? raw('checked') : ''} ${!mgr ? raw('disabled') : ''}> <span class="grow">Mostrar também as funções de outros ramos em "Mais funções"</span></label>
       ${cur && mgr ? html`<p style="margin:10px 0 0"><button class="linkbtn" id="rmclr">Voltar ao menu padrão (sem ramo)</button></p>` : ''}</div>`);
   if (!mgr) return;
   const save = (type, label) => guard(async () => {
@@ -142,6 +142,6 @@ route('/loja/ramo', async () => {
     if (cur && !(await confirmBox(`Mudar de ${BIZ[cur].label} para ${BIZ[k].label}? O menu e o painel mudam. Nenhum dado é apagado e você pode voltar quando quiser.`, { danger: false, okLabel: 'Mudar ramo' }))) return;
     save(k, `Ramo alterado para ${BIZ[k].label}`);
   });
-  $('#rmall').onchange = () => save(cur || null, $('#rmall').checked ? 'Todas as funções aparecem no menu' : 'O menu mostra só as funções do ramo');
+  $('#rmall').onchange = () => save(cur || null, $('#rmall').checked ? 'As funções de outros ramos aparecem em "Mais funções"' : 'Só aparecem as funções do ramo');
   const c = $('#rmclr'); if (c) c.onclick = async () => { if (await confirmBox('Voltar ao menu padrão, sem ramo? Nenhum dado é apagado.', { danger: false, okLabel: 'Voltar ao padrão' })) save(null, 'Menu padrão'); };
 }, { ...S });

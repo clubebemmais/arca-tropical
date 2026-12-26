@@ -9,7 +9,7 @@ const pctChange = (now, before) => (before > 0 ? ((now - before) / before) * 100
 const trend = (p, label) => (p == null ? html`<span class="tr">sem base de comparação</span>` : html`<span class="tr ${p >= 0 ? 'up' : 'down'}">${p >= 0 ? '▲' : '▼'} ${fmt.pct(Math.abs(p))} ${label}</span>`);
 
 route('/loja', async () => {
-  const page = layout('Dashboard da loja');
+  const page = layout('Início');
   const d = await GET('/store/dashboard');
   if (currentRoute().path !== '/loja' || !document.body.contains(page)) return; // usuario ja saiu da tela
   const s = d.sales, me = App.state.me;

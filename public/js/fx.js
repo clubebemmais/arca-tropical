@@ -50,8 +50,8 @@
   }
 
   // ---------- Barra de atalhos no celular ----------
-  const PREF = ['/loja', '/loja/pdv', '/loja/produtos', '/loja/vendas', '/master', '/master/empresas', '/master/pagamentos', '/master/suporte', '/revenda', '/revenda/clientes', '/revenda/indicacoes', '/revenda/comissoes', '/contador', '/revenda/indicacoes', '/revenda/comissoes'];
-  const SHORT = { 'PDV – Frente de caixa': 'Vender', Dashboard: 'Início', 'Empresas e clientes': 'Clientes', 'Indicações e propostas': 'Indicar', 'Suporte e chamados': 'Suporte', 'Meus clientes': 'Clientes', 'Indicar lojas': 'Indicar' };
+  const PREF = ['/master', '/master/empresas', '/master/pagamentos', '/master/suporte', '/revenda', '/revenda/clientes', '/revenda/indicacoes', '/revenda/comissoes', '/contador', '/revenda/indicacoes', '/revenda/comissoes'];
+  const SHORT = { 'Vender (PDV)': 'Vender', 'Comandas e mesas': 'Comandas', 'Tela da cozinha': 'Cozinha', 'Check-in e frequência': 'Check-in', 'Mensalidades dos alunos': 'Mensalidades', 'Serviços e agenda': 'Serviços', 'Ordens de serviço e agenda': 'Serviços', 'Ordens de serviço': 'Serviços', 'Assistência e agenda': 'Assistência', 'Banho, tosa e agenda': 'Agenda', 'Cardápio e produtos': 'Cardápio', 'Peças e produtos': 'Peças', Dashboard: 'Início', 'Empresas e clientes': 'Clientes', 'Indicações e propostas': 'Indicar', 'Suporte e chamados': 'Suporte', 'Meus clientes': 'Clientes', 'Indicar lojas': 'Indicar' };
   const HIDE_ON = ['/loja/pdv', '/loja/cozinha', '/loja/comandas'];
   function mobileBar() {
     const shell = document.querySelector('.shell');
@@ -61,16 +61,19 @@
     const links = [...shell.querySelectorAll('.sidebar nav a')];
     if (links.length < 4) return;
     const byHref = new Map(links.map((a) => [a.getAttribute('href').slice(1), a]));
+    // na loja, os 4 primeiros do menu curto e "Mais" (abre todas as funções)
+    const more = byHref.has('/loja/mais') ? '/loja/mais' : null;
     const pick = [];
     PREF.forEach((h) => { if (byHref.has(h) && !pick.includes(h) && pick.length < 4) pick.push(h); });
-    links.forEach((a) => { const h = a.getAttribute('href').slice(1); if (pick.length < 4 && !pick.includes(h)) pick.push(h); });
+    links.forEach((a) => { const h = a.getAttribute('href').slice(1); if (pick.length < 4 && h !== more && !pick.includes(h)) pick.push(h); });
+    if (more && byHref.has('/loja/pdv') && !pick.includes('/loja/pdv')) pick[3] = '/loja/pdv'; // vender fica sempre à mão no celular
     const key = pick.join('|');
     if (!bar || bar.dataset.k !== key) {
       if (bar) bar.remove();
       bar = document.createElement('nav'); bar.className = 'fx-mbar'; bar.dataset.k = key; bar.setAttribute('aria-label', 'Atalhos');
       bar.innerHTML = pick.map((h) => { const a = byHref.get(h); const lbl = a.querySelector('.label')?.textContent || ''; return `<a href="#${h}">${a.querySelector('svg')?.outerHTML || ''}<span>${SHORT[lbl] || lbl}</span></a>`; }).join('')
-        + '<button type="button" data-fx-menu><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M4 7h16M4 12h16M4 17h16"/></svg><span>Menu</span></button>';
-      bar.querySelector('[data-fx-menu]').onclick = () => { const s = document.querySelector('.shell'); if (s) s.classList.add('mobile-open'); };
+        + (more ? `<a href="#${more}">${byHref.get(more).querySelector('svg')?.outerHTML || ''}<span>Mais</span></a>` : '<button type="button" data-fx-menu><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M4 7h16M4 12h16M4 17h16"/></svg><span>Menu</span></button>');
+      const mb = bar.querySelector('[data-fx-menu]'); if (mb) mb.onclick = () => { const s = document.querySelector('.shell'); if (s) s.classList.add('mobile-open'); };
       document.body.appendChild(bar);
     }
     bar.querySelectorAll('a').forEach((a) => a.classList.toggle('on', a.getAttribute('href').slice(1) === path));

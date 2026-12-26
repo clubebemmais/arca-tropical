@@ -4,6 +4,9 @@
 Entre com o e-mail e a senha temporária recebidos e defina uma nova senha. Recomendado: *Configurações → Ativar 2FA*.
 Para instalar no celular: Android (Chrome) menu ⋮ → *Instalar app*; iPhone (Safari) Compartilhar → *Adicionar à Tela de Início*.
 
+## Menu
+O menu mostra só as telas do dia a dia, conforme o ramo da loja e as permissões de cada pessoa. Todas as outras ficam em **Mais funções** (no celular, **Mais**, na barra de baixo), separadas por assunto e com busca.
+
 ## PDV – Frente de caixa
 1. **Abrir caixa** informando o fundo de troco.
 2. Leia o código de barras (o leitor funciona como teclado) ou digite nome/SKU e tecle Enter.

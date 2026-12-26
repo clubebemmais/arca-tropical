@@ -298,8 +298,12 @@ function menuFor(me) {
     ['/revenda/assinaturas', 'Assinaturas', 'repeat'], ['/revenda/comissoes', 'Comissões', 'percent'], ['/revenda/extrato', 'Extrato e previsão', 'trend'], ['/revenda/saques', 'Saques', 'wallet'],
     ['/revenda/ranking', 'Ranking', 'trophy'], ['/revenda/treinamento', 'Treinamento', 'book'], ['/revenda/contrato', 'Termo de parceria', 'file'], ['/revenda/configuracoes', 'Configurações', 'gear'],
   ];
+  return dailyMenu(storeMenu(me));
+}
+/** Todas as telas da loja que a pessoa pode abrir (permissoes, plano e ramo). */
+function storeMenu(me) {
   const storeItems = [
-    ['/loja', 'Dashboard', 'home'], ['/loja/equipe', 'Chat da equipe', 'chat'], can('sales.create') && ['/loja/pdv', 'PDV – Frente de caixa', 'cart'], ['/loja/produtos', 'Produtos', 'box'],
+    ['/loja', 'Início', 'home'], ['/loja/equipe', 'Chat da equipe', 'chat'], can('sales.create') && ['/loja/pdv', 'Vender (PDV)', 'cart'], ['/loja/produtos', 'Produtos', 'box'],
     can('stock.view') && ['/loja/estoque', 'Estoque', 'boxes'], can('stock.view') && ['/loja/balanco', 'Balanço de estoque', 'clipboard'], can('sales.view') && ['/loja/vendas', 'Vendas', 'receipt'], can('sales.create') && ['/loja/orcamentos', 'Orçamentos', 'clipboard'], ['/loja/servicos', 'Serviços e agenda', 'calendar'], ['/loja/fichas', 'Veículos, aparelhos e pets', 'idcard'], can('sales.create') && ['/loja/checkin', 'Check-in e frequência', 'clock'], can('sales.create') && ['/loja/cozinha', 'Tela da cozinha', 'clipboard'], can('sales.create') && ['/loja/comandas', 'Comandas e mesas', 'clipboard'], (['owner', 'manager', 'finance'].includes(me.user.role) || can('finance.view')) && ['/loja/mensalidades', 'Mensalidades', 'wallet'], ['/loja/catalogo', 'Catálogo online', 'tag'], ['owner', 'manager'].includes(me.user.role) && ['/loja/marketplaces', 'Mercado Livre e Shopee', 'bag'], ['/loja/clientes', 'Clientes', 'users'], ['/loja/metas', 'Metas e comissões', 'target'],
     hasModule('suppliers') && ['/loja/fornecedores', 'Fornecedores', 'truck'], hasModule('purchases') && ['/loja/compras', 'Compras', 'bag'],
     hasModule('finance') && can('finance.view') && ['/loja/contas', 'Contas a pagar e receber', 'wallet'], hasModule('finance') && can('finance.view') && ['/loja/financeiro', 'Financeiro', 'money'], ['/loja/relatorios', 'Relatórios', 'chart'], ['owner', 'manager', 'finance'].includes(me.user.role) && ['/loja/assistente', 'Assistente', 'sparkle'], ['owner', 'manager', 'finance'].includes(me.user.role) && ['/loja/satisfacao', 'Satisfação dos clientes', 'star'], ['owner', 'manager', 'finance'].includes(me.user.role) && ['/loja/resumo', 'Resumo do mês', 'trend'],
@@ -313,6 +317,9 @@ function layout(title, body) {
   const { path } = currentRoute();
   const brand = (App.state.brand?.brand_name || 'ARCA TROPICAL').replace(/\s+SISTEMAS PRO$/i, '');
   const collapsed = localStorage.getItem('arca_collapsed') === '1';
+  const menu = menuFor(me);
+  // tela fora do menu curto da loja: destaca "Mais funções"
+  const activeHref = !menu.some(([h]) => h === path) && path.startsWith('/loja') ? MENU_MORE : path;
   const app = $('#app');
   const co = me.company;
   let banner = '';
@@ -326,7 +333,7 @@ function layout(title, body) {
   if (me.impersonation) banner = html`<div class="banner imp">👁️ <b>Modo suporte</b> – você está vendo o painel de <b>${co?.trade_name || me.user.name}</b> como o cliente vê, <b>somente leitura</b>. <button class="btn sm" id="impEnd">Sair do modo suporte</button></div>${banner}`;
   mount(app, html`<div class="shell ${collapsed ? 'collapsed' : ''}">
     <aside class="sidebar"><div class="brand"><img src="${App.state.brand?.logo_url || '/img/logo.svg'}" alt=""><span>${brand}<small>SISTEMAS PRO</small></span></div>
-      <nav>${menuFor(me).map(([href, label, ic]) => html`<a href="#${href}" class="${path === href ? 'active' : ''}" title="${label}">${icon(ic)}<span class="label">${label}</span></a>`)}</nav>
+      <nav>${menu.map(([href, label, ic]) => html`<a href="#${href}" class="${activeHref === href ? 'active' : ''}" title="${label}">${icon(ic)}<span class="label">${label}</span></a>`)}</nav>
       <a class="foot" href="#/minha-conta" title="Minha conta: notificações, digital e senha">${me.user.name}<br><span style="color:#7fe0b8">${ROLE_NAMES[me.user.role]}</span>${co ? html`<br>${co.trade_name}` : ''}<br><span class="small" style="color:#9fb4cf">⚙ Minha conta</span></a></aside>
     <div class="scrim"></div>
     <div class="main"><div class="topbar"><button class="iconbtn" id="tg" aria-label="Menu">${icon('menu')}</button><div class="title">${title}</div>

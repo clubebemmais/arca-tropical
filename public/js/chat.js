@@ -8,10 +8,10 @@ const tcColor = (id) => ['#13a36e', '#1d4373', '#c98a0b', '#7a5af8', '#d64545', 
 
 // Contador de mensagens novas no menu (todas as telas)
 const TeamChatBadge = {
-  timer: null, last: 0,
+  timer: null, last: 0, unread: 0,
   on() { const me = App.state.me; return me && !me.impersonation && (me.user.role === 'admin' || me.company); },
   start() { if (this.timer || !this.on()) return; this.tick(); this.timer = setInterval(() => this.tick(), 20000); },
-  stop() { clearInterval(this.timer); this.timer = null; this.last = 0; },
+  stop() { clearInterval(this.timer); this.timer = null; this.last = 0; this.unread = 0; },
   async tick() {
     if (!this.on()) return this.stop();
     let d; try { d = await api('GET', TC.base() + '/chat/unread', null, { noRedirect: true }); } catch { return; }
@@ -21,9 +21,14 @@ const TeamChatBadge = {
     this.last = Math.max(this.last, d.last_id);
   },
   paint(n) {
-    const a = $(`.sidebar nav a[href="#${TC.path()}"]`); if (!a) return;
-    let em = $('.tc-mb', a);
-    if (n) { if (!em) { em = document.createElement('em'); em.className = 'tc-mb'; a.appendChild(em); } em.textContent = n > 99 ? '99+' : n; } else if (em) em.remove();
+    this.unread = n;
+    const chat = `[href="#${TC.path()}"]`;
+    // na loja o chat pode estar fora do menu curto: o contador aparece tambem em "Mais funções"
+    const links = [...$$(`.sidebar nav a${chat}, .mn-item${chat}`), ...($(`.sidebar nav a${chat}`) ? [] : $$(`.sidebar nav a[href="#${MENU_MORE}"], .fx-mbar a[href="#${MENU_MORE}"]`))];
+    links.forEach((a) => {
+      let em = $('.tc-mb', a);
+      if (n) { if (!em) { em = document.createElement('em'); em.className = 'tc-mb'; a.appendChild(em); } em.textContent = n > 99 ? '99+' : n; } else if (em) em.remove();
+    });
   },
 };
 function tcBeep() {
