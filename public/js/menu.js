@@ -32,7 +32,7 @@ function menuGroups(items) {
 
 route(MENU_MORE, async () => {
   const page = layout('Mais funções');
-  const norm = (s) => String(s).normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().trim();
+  const norm = (s) => String(s).normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/-/g, '').toLowerCase().trim();
   const groups = menuGroups([...storeMenu(App.state.me), ['/minha-conta', 'Minha conta', 'user']]);
   mount(page, html`<label class="mn-search">${icon('search')}<input type="search" id="mnq" placeholder="Buscar função" aria-label="Buscar função" autocomplete="off"></label>
     ${groups.map(([name, list]) => html`<section class="mn-group"><h2>${name}</h2><div class="mn-grid">${list.map(([href, label, ic]) => html`<a class="mn-item" href="#${href}" data-s="${norm(label)}">${icon(ic)}<span>${label}</span></a>`)}</div></section>`)}

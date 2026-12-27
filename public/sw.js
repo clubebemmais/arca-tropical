@@ -1,6 +1,6 @@
 // Service worker: app shell em cache para abrir sem internet (o PDV usa fila local de vendas).
 // Da API, so algumas leituras ficam guardadas para consulta sem internet (veja API_OFFLINE).
-const VERSION = 'arca-v36';
+const VERSION = 'arca-v37';
 const SHELL = [
   '/', '/index.html', '/css/app.css', '/manifest.webmanifest', '/img/logo.svg', '/img/icon-192.png',
   '/vendor/chart.umd.min.js', '/vendor/qrcode.js', '/js/app.bundle.js', '/js/guard.js',
@@ -21,6 +21,7 @@ const timed = (req, ms) => Promise.race([fetch(req), new Promise((_, no) => setT
 self.addEventListener('fetch', (e) => {
   const url = new URL(e.request.url);
   if (e.request.method !== 'GET' || url.origin !== location.origin) return;
+  if (url.pathname.endsWith('.pdf')) return; // download grande: direto da rede, sem ocupar o cache do app
   if (url.pathname.startsWith('/api/')) {
     const key = url.pathname + url.search;
     if (!API_OFFLINE.some((r) => r.test(key))) return;
