@@ -1,5 +1,7 @@
 const { test, before, after } = require('node:test');
 const assert = require('node:assert/strict');
+const fs = require('fs');
+const path = require('path');
 const h = require('./helpers');
 const { api } = h;
 
@@ -45,4 +47,15 @@ test('blog e aviso de status pelo painel; depoimento so publica com autorizacao'
   assert.equal((await api(admin, 'PUT', '/api/master/settings/site', { ga_id: 'G-ABC123XYZ', meta_pixel_id: '123456789' })).status, 200);
   const site = (await api(null, 'GET', '/api/public/site')).data;
   assert.equal(site.ga_id, 'G-ABC123XYZ'); assert.equal(site.meta_pixel_id, '123456789');
+});
+
+test('e-book de treinamento: o endereço usado no botão baixa um PDF inteiro', async () => {
+  const js = fs.readFileSync(path.join(__dirname, '../public/js/community.js'), 'utf8');
+  const url = js.match(/TRAINING_BOOK = \{ url: '([^']+)'/)[1];
+  const r = await fetch(h.base() + url);
+  assert.equal(r.status, 200);
+  assert.match(r.headers.get('content-type'), /application\/pdf/);
+  const pdf = Buffer.from(await r.arrayBuffer());
+  assert.equal(pdf.subarray(0, 5).toString(), '%PDF-');
+  assert.ok(pdf.subarray(-1024).includes('%%EOF'), 'arquivo completo');
 });

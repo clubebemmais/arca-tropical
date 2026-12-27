@@ -120,6 +120,9 @@ const TRAINING = [
 ];
 const TR_ALL = TRAINING.flatMap((m) => m.lessons.map((l) => ({ ...l, mod: m })));
 
+/** PDF em public/materials. Ao trocar o arquivo, mude o v= para os aparelhos baixarem a versao nova. */
+const TRAINING_BOOK = { url: '/materials/ebook-treinamento-arca.pdf?v=1', file: 'ebook-treinamento-arca.pdf', mb: 13 };
+
 route('/loja/treinamentos', async (q) => {
   const page = layout('Treinamentos');
   let done = new Set((await GET('/store/training/progress')).map((x) => x.lesson));
@@ -132,6 +135,8 @@ route('/loja/treinamentos', async (q) => {
         actions: next ? html`<button class="btn lg lp-white" data-open="${next.id}">${n ? '▶ Continuar' : '▶ Começar'}: ${next.title}</button>` : html`<button class="btn lg lp-white" id="trcert">🏅 Ver meu certificado</button>`,
         stats: [['Seu progresso', `${pct}%`, `${n} de ${total} aulas`], ['Módulos completos', TRAINING.filter((m) => m.lessons.every((l) => done.has(l.id))).length, `de ${TRAINING.length}`], ['Tempo restante', `~${TR_ALL.filter((l) => !done.has(l.id)).reduce((t, l) => t + (l.min || 3), 0)} min`, '']] })}
       <div class="tr-bar"><i style="width:${pct}%"></i></div>
+      <div class="card tr-book"><span class="tr-book-ic">📕</span><div class="grow"><h3>E-book de treinamento</h3><p class="small muted">Passo a passo de cada função, com fotos das telas. Bom para ler no celular ou imprimir.</p></div>
+        <a class="btn green" id="trbook" href="${TRAINING_BOOK.url}" download="${TRAINING_BOOK.file}">⬇ Baixar e-book (PDF, ${TRAINING_BOOK.mb} MB)</a></div>
       <div class="tr-mods">${TRAINING.map((m) => { const c = m.lessons.filter((l) => done.has(l.id)).length; return html`<div class="card tr-mod ${c === m.lessons.length ? 'ok' : ''}"><div class="row space"><h3 style="margin:0">${m.icon} ${m.title}</h3><span class="small ${c === m.lessons.length ? 'ptpos' : 'muted'}">${c}/${m.lessons.length}${c === m.lessons.length ? ' ✓' : ''}</span></div>
         <div class="tr-ls">${m.lessons.map((l) => html`<button class="tr-l ${done.has(l.id) ? 'done' : ''}" data-open="${l.id}"><span class="ck">${done.has(l.id) ? '✓' : ''}</span><span class="grow">${l.title}</span><small>${l.min || 3} min</small></button>`)}</div></div>`; })}</div>
       ${n === total ? '' : html`<p class="small muted" style="text-align:center">Ao concluir todas as aulas você pode imprimir o certificado do treinamento.</p>`}</div>`);
