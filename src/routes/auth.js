@@ -30,6 +30,7 @@ function publicUser(u) {
     id: u.id, name: u.name, email: u.email, role: u.role, company_id: u.company_id,
     reseller_id: u.reseller_id, permissions: u.permissions, must_change_password: u.must_change_password,
     totp_enabled: u.totp_enabled, admin_profile: u.role === 'admin' ? (u.admin_profile || 'full') : undefined,
+    welcome_pending: !u.welcome_seen_at,
   };
 }
 
@@ -161,6 +162,11 @@ router.get('/me', requireAuth({ allowPasswordChange: true, allowMfaSetup: true }
   res.json({ user, company, reseller, impersonation });
 });
 
+// Boas-vindas e tutorial rapido: marca como visto (nao aparece de novo em nenhum aparelho)
+router.post('/welcome', requireAuth({ allowPasswordChange: true, allowMfaSetup: true }), async (req, res) => {
+  if (!req.session.readOnly) await db.query('UPDATE users SET welcome_seen_at = COALESCE(welcome_seen_at, now()) WHERE id = $1', [req.user.id]);
+  res.json({ ok: true });
+});
 router.post('/change-password', requireAuth({ allowPasswordChange: true, allowMfaSetup: true }), async (req, res) => {
   const { current_password, new_password } = parse(
     z.object({ current_password: z.string(), new_password: z.string() }), req.body);

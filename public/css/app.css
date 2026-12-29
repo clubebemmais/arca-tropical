@@ -1711,3 +1711,32 @@ th:hover { color: var(--navy); }
 .mn-group[hidden], .mn-item[hidden] { display: none; }
 @media (max-width: 560px) { .mn-search { max-width: none; } .mn-grid { grid-template-columns: repeat(2, 1fr); gap: 8px; } .mn-item { padding: 10px 12px; gap: 10px; font-size: .86rem; } }
 .fx-mbar a { position: relative; } .fx-mbar .tc-mb { position: absolute; top: 2px; left: calc(50% + 6px); margin: 0; padding: 0 5px; font-size: 10px; line-height: 16px; }
+/* ---------- Boas-vindas e tour rápido ---------- */
+.modal.wl-modal { overflow: hidden; }
+.modal.wl-modal header { border: 0; padding: 10px 12px 0; position: absolute; right: 0; top: 0; z-index: 2; background: none; }
+.modal.wl-modal header::before { display: none; }
+.wl { text-align: center; padding: 8px 4px 4px; }
+.wl-art { position: relative; width: 104px; height: 104px; margin: 6px auto 14px; display: grid; place-items: center; border-radius: 30px; background: linear-gradient(135deg, #17b67b, #0b2545); box-shadow: 0 18px 36px -14px rgba(19,163,110,.7); animation: fxPop .6s var(--ease-spring) both; }
+.wl-art span { font-size: 3rem; animation: wlWave 1.6s .5s ease-in-out 2; transform-origin: 70% 80%; }
+.wl-art i { position: absolute; width: 12px; height: 12px; border-radius: 50%; background: #7fe0b8; animation: wlFloat 3s ease-in-out infinite alternate; }
+.wl-art i:nth-of-type(1) { left: -14px; top: 18px; } .wl-art i:nth-of-type(2) { right: -10px; top: -6px; width: 8px; height: 8px; background: #ffd166; animation-delay: .6s; } .wl-art i:nth-of-type(3) { right: -16px; bottom: 14px; width: 10px; height: 10px; background: #8ecbff; animation-delay: 1.2s; }
+.wl h2 { font-size: 1.4rem; letter-spacing: -.02em; margin: 0 0 6px; }
+.wl > p { margin: 0 auto 14px; max-width: 360px; line-height: 1.5; }
+.wl ul { list-style: none; padding: 0; margin: 0 0 18px; text-align: left; display: grid; gap: 8px; }
+.wl li { display: flex; gap: 10px; align-items: center; background: #f5f8fc; border: 1px solid var(--line); border-radius: 12px; padding: 10px 12px; font-size: .92rem; font-weight: 600; animation: fxUp .4s var(--ease) both; }
+.wl li span { font-size: 1.25rem; }
+.wl .btn.lg { width: 100%; justify-content: center; }
+.wl-link { border: 0; background: none; color: var(--muted); cursor: pointer; font: inherit; font-size: .88rem; padding: 10px 4px 2px; text-decoration: underline; text-underline-offset: 3px; }
+.wl-link:hover { color: var(--navy); }
+@keyframes wlWave { 0%, 100% { transform: rotate(0); } 25% { transform: rotate(14deg); } 50% { transform: rotate(-8deg); } 75% { transform: rotate(10deg); } }
+@keyframes wlFloat { to { transform: translateY(-8px); } }
+.wl-block { position: fixed; inset: 0; z-index: 80; }
+.wl-hole { position: fixed; z-index: 81; border-radius: 14px; pointer-events: none; box-shadow: 0 0 0 9999px rgba(8,20,40,.62), 0 0 0 3px #7fe0b8, 0 0 24px 4px rgba(127,224,184,.55); transition: left .35s var(--ease), top .35s var(--ease), width .35s var(--ease), height .35s var(--ease); }
+.wl-tip { position: fixed; z-index: 82; background: #fff; border-radius: 18px; padding: 16px 16px 12px; box-shadow: 0 24px 60px -18px rgba(8,20,40,.6); transition: left .35s var(--ease), top .35s var(--ease); }
+.wl-tip.wl-in { animation: fxIn .3s var(--ease) both; }
+.wl-tip.center { left: 50% !important; top: 50% !important; transform: translate(-50%, -50%); width: min(340px, calc(100% - 24px)) !important; text-align: center; animation: none; }
+.wl-tip h3 { margin: 6px 0 4px; font-size: 1.05rem; } .wl-tip p { margin: 0 0 12px; color: #44526a; line-height: 1.5; font-size: .93rem; }
+.wl-dots { display: flex; gap: 5px; } .wl-tip.center .wl-dots { justify-content: center; }
+.wl-dots i { width: 7px; height: 7px; border-radius: 9px; background: #dbe3ee; transition: width .3s, background .3s; } .wl-dots i.done { background: #9fe3c6; } .wl-dots i.on { width: 20px; background: var(--green); }
+.wl-act { display: flex; align-items: center; gap: 8px; } .wl-act .wl-link { padding: 0; font-size: .82rem; }
+.wl-tip.center .wl-act { justify-content: center; } .wl-tip.center .wl-act .grow { display: none; }

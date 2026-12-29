@@ -77,6 +77,7 @@ route('/minha-conta', async () => {
     <div class="card"><h3>👆 Entrar com digital ou rosto</h3><p class="small muted">Cadastre este aparelho e entre sem digitar a senha, usando a digital, o rosto ou o PIN do aparelho. Vale como verificação em duas etapas.</p>
       ${window.PublicKeyCredential ? html`<button class="btn green" id="pkadd">Cadastrar este aparelho</button>` : html`<p class="small">Este navegador não suporta.</p>`}
       ${keys.length ? html`<ul class="ap-list">${keys.map((k) => html`<li>🔐 ${k.device || 'Aparelho'} <span class="small muted">cadastrado em ${fmt.date(k.created_at)}${k.last_used_at ? ` · último uso ${fmt.dt(k.last_used_at)}` : ''}</span> <button class="linkbtn" data-pkdel="${k.id}">remover</button></li>`)}</ul>` : ''}</div>
+    <div class="card"><h3>🎓 Tour rápido</h3><p class="small muted">Reveja em 1 minuto onde fica cada coisa: menu, vendas, produtos, avisos e a sua conta.</p><button class="btn green" id="wltour">Fazer o tour de novo</button> <button class="btn ghost" id="wlhello">Ver as boas-vindas</button></div>
     <div class="card"><h3>📲 Instalar o app</h3>${apStandalone() ? html`<p><span class="badge green">O app já está instalado neste aparelho</span></p>` : html`<p class="small muted">Instale o ARCA na tela inicial: abre em tela cheia, tem atalhos (segure o ícone) e recebe notificações.</p>
       ${apIOS() ? html`<ol class="small"><li>Toque em <b>Compartilhar</b> (quadrado com seta) no Safari.</li><li>Escolha <b>Adicionar à Tela de Início</b>.</li><li>Abra pelo ícone ARCA PRO.</li></ol>` : html`<button class="btn green" id="inst">Instalar agora</button><p class="small muted">Se o botão não abrir, use o menu do navegador → <b>Instalar app</b> ou <b>Adicionar à tela inicial</b>.</p>`}`}</div>
     ${App.state.me.company && ['owner', 'manager'].includes(me.role) ? html`<div class="card"><h3>📊 Resumo do dia</h3><p class="small muted">Todo dia, no horário escolhido, chega no sino e no celular: total vendido, lucro, ticket médio, mais vendido e comparação com a semana passada.</p>
@@ -93,6 +94,8 @@ route('/minha-conta', async () => {
   const pa = $('#pkadd'); if (pa) pa.onclick = () => guard(async () => { await apPasskeyRegister(); toast('Pronto! Da próxima vez, toque em "Entrar com digital ou rosto".', 'ok'); renderRoute(); });
   $$('[data-pkdel]').forEach((b) => b.onclick = () => guard(async () => { if (await confirmBox('Remover este aparelho? Ele deixa de entrar com a digital.')) { await DEL('/auth/passkeys/' + b.dataset.pkdel); renderRoute(); } }));
   const ins = $('#inst'); if (ins) ins.onclick = async () => { if (!apInstallEvt) return toast('Use o menu do navegador → Instalar app', 'err'); apInstallEvt.prompt(); await apInstallEvt.userChoice; apInstallEvt = null; renderRoute(); };
+  const wt = $('#wltour'); if (wt) wt.onclick = () => { go(homeFor(App.state.me)); setTimeout(() => Welcome.tour(), 1200); };
+  const wh = $('#wlhello'); if (wh) wh.onclick = () => Welcome.open();
 }, { auth: true });
 
 // ---------------- Conferencia rapida: bipar varios produtos seguidos ----------------

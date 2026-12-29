@@ -359,6 +359,7 @@ function layout(title, body) {
   if (typeof StoreBell !== 'undefined' && $('#spbell')) StoreBell.mount();
   if (typeof TeamChatBadge !== 'undefined') { TeamChatBadge.start(); TeamChatBadge.tick(); }
   if (typeof apPromptBanner === 'function') setTimeout(() => apPromptBanner().catch(() => {}), 1500);
+  if (typeof Welcome !== 'undefined') Welcome.maybe(me);
   const axs = $('#axs'); if (axs && typeof AxSearch !== 'undefined') axs.onclick = () => AxSearch.open();
   return $('#page');
 }
