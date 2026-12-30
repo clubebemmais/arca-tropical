@@ -1742,3 +1742,21 @@ th:hover { color: var(--navy); }
 .wl-tip.center .wl-act { justify-content: center; } .wl-tip.center .wl-act .grow { display: none; }
 /* celular: tabelas e textos longos não empurram a tela para os lados */
 @media (max-width: 640px) { .card, .dash-card { overflow-x: auto; } #page td, #page b, #page code { overflow-wrap: anywhere; } }
+
+/* Atendimento ao cliente (robo + atendente) */
+.hd-wrap{display:grid;grid-template-columns:320px 1fr;gap:14px;min-height:520px}
+.hd-list{background:var(--card);border:1px solid var(--line);border-radius:16px;overflow-y:auto;max-height:70vh;padding:6px}
+.hd-it{display:block;width:100%;text-align:left;background:none;border:0;border-radius:12px;padding:10px;margin:0 0 4px;cursor:pointer;color:var(--text);box-shadow:none}
+.hd-it:hover{background:var(--bg)}.hd-it.on{background:var(--green-soft)}.hd-it.waiting b::before{content:'● ';color:var(--red)}
+.hd-last{display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:220px}
+.hd-n{background:var(--red);color:#fff;border-radius:99px;font-size:11px;font-weight:700;padding:1px 7px}
+.hd-chat{background:var(--card);border:1px solid var(--line);border-radius:16px;display:flex;flex-direction:column;max-height:70vh;min-height:520px;overflow:hidden}
+.hd-empty{margin:auto;text-align:center;color:var(--muted);font-size:42px}.hd-empty p{font-size:14px}
+.hd-head{display:flex;gap:8px;align-items:center;padding:10px 12px;border-bottom:1px solid var(--line);flex-wrap:wrap}.hd-head .grow{flex:1;min-width:140px}.hd-back{display:none}
+.hd-os{display:flex;gap:6px;flex-wrap:wrap;padding:8px 12px;border-bottom:1px solid var(--line)}
+.hd-msgs{flex:1;overflow-y:auto;padding:12px;display:flex;flex-direction:column;gap:8px;background:var(--bg)}
+.hd-m{max-width:78%;padding:8px 12px;border-radius:14px;font-size:14px;line-height:1.45;white-space:pre-wrap;overflow-wrap:anywhere;background:var(--card);border:1px solid var(--line);align-self:flex-start}
+.hd-m.staff{align-self:flex-end;background:var(--green-soft);border-color:transparent}.hd-m.bot{opacity:.85}
+.hd-m .who{display:block;font-size:11.5px;font-weight:700;color:var(--green-2);margin-bottom:2px}.hd-m small{display:block;font-size:11px;color:var(--muted);margin-top:2px}
+.hd-in{display:flex;gap:8px;padding:10px;border-top:1px solid var(--line)}.hd-in input{flex:1;margin:0}.hd-in .btn{margin:0}
+@media (max-width:760px){.hd-wrap{grid-template-columns:1fr}.hd-list{max-height:none}.hd-chat{display:none;position:fixed;inset:0;z-index:60;border-radius:0;max-height:none}.hd-chat.show{display:flex}.hd-back{display:inline-flex}}

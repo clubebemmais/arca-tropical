@@ -625,6 +625,11 @@ module.exports = function register(app) {
     if (!/^[A-Za-z0-9_-]{20,40}$/.test(req.params.token)) return res.status(404).type('html').send('Link inválido');
     res.type('html').set('Cache-Control', 'no-store').set('X-Robots-Tag', 'noindex').send(mini('Entregas', `<main id="dl" data-token="${req.params.token}"><p class="muted">Carregando…</p></main>`, 'courier.js'));
   });
+  // Atendimento ao cliente da loja (robo + atendente)
+  app.get('/atendimento/:slug', (req, res) => {
+    if (!/^[a-z0-9-]{3,40}$/i.test(req.params.slug)) return res.status(404).type('html').send('Atendimento não encontrado');
+    res.type('html').set('Cache-Control', 'no-cache').send(mini('Atendimento', `<main id="hc" data-slug="${req.params.slug.toLowerCase()}" class="hc"><p class="muted">Carregando…</p></main>`, 'helpchat.js'));
+  });
   // Fotos e videos de antes e depois do servico (link enviado ao cliente pela loja)
   app.get('/os/:token', (req, res) => {
     if (!/^[A-Za-z0-9_-]{20,40}$/.test(req.params.token)) return res.status(404).type('html').send('Link inválido');

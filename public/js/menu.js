@@ -6,7 +6,7 @@ const MENU_DAILY_MAX = 6;
 /** Completa o menu do dia a dia, nesta ordem, com o que a pessoa pode acessar (os primeiros itens vem do ramo da loja). */
 const MENU_DAILY = ['/loja/pdv', '/loja/produtos', '/loja/vendas', '/loja/clientes', '/loja/financeiro', '/loja/estoque', '/loja/ponto', '/loja/equipe'];
 const MENU_GROUPS = [
-  ['Vender e atender', ['/loja/pdv', '/loja/vendas', '/loja/orcamentos', '/loja/comandas', '/loja/cozinha', '/loja/servicos', '/loja/fichas', '/loja/checkin', '/loja/catalogo', '/loja/marketplaces']],
+  ['Vender e atender', ['/loja/pdv', '/loja/vendas', '/loja/orcamentos', '/loja/comandas', '/loja/cozinha', '/loja/servicos', '/loja/fichas', '/loja/checkin', '/loja/atendimento', '/loja/catalogo', '/loja/marketplaces']],
   ['Produtos e estoque', ['/loja/produtos', '/loja/estoque', '/loja/balanco', '/loja/fornecedores', '/loja/compras']],
   ['Clientes', ['/loja/clientes', '/loja/mensalidades', '/loja/satisfacao']],
   ['Dinheiro e relatórios', ['/loja/financeiro', '/loja/contas', '/loja/relatorios', '/loja/resumo', '/loja/fiscal', '/loja/contabilidade', '/loja/credito']],
