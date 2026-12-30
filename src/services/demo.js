@@ -31,11 +31,12 @@ async function createDemo({ ip, hours = 24 }) {
     [exp, JSON.stringify({ cashback: { enabled: true, pct: 2, max_use_pct: 100 }, fees: { debit: 1.99, credit: 3.19, credit_installment: 4.5, pix: 0 }, goals: { store: 25000, sellers: {} }, receipt: { footer: 'Loja de demonstração – documento sem valor.' } })])).rows[0];
     const cid = co.id;
     const branch = (await c.query("INSERT INTO branches (company_id, name, address) VALUES ($1,'Loja principal','Rua Exemplo, 100') RETURNING id", [cid])).rows[0].id;
+    const pwHash = await sec.hashPassword(sec.randomToken(24)); // senha aleatoria que ninguem usa (entrada so pelo cookie da demonstracao)
     const email = `demo-${crypto.randomBytes(6).toString('hex')}@demo.arcasistemas.online`;
     const user = (await c.query(`INSERT INTO users (company_id, role, name, email, password_hash, must_change_password) VALUES ($1,'owner','Visitante (demonstração)',$2,$3,false) RETURNING id`,
-      [cid, email, await sec.hashPassword(sec.randomToken(24))])).rows[0].id;
+      [cid, email, pwHash])).rows[0].id;
     const seller = (await c.query(`INSERT INTO users (company_id, role, name, email, password_hash, must_change_password, permissions) VALUES ($1,'seller','Vendedor Exemplo',$2,$3,false,$4) RETURNING id`,
-      [cid, email.replace('demo-', 'vend-'), await sec.hashPassword(sec.randomToken(24)), ['sales.create', 'sales.view']])).rows[0].id;
+      [cid, email.replace('demo-', 'vend-'), pwHash, ['sales.create', 'sales.view']])).rows[0].id;
     await c.query(`UPDATE companies SET settings = jsonb_set(settings, '{goals,sellers}', $2::jsonb) WHERE id=$1`, [cid, JSON.stringify({ [user]: { goal: 15000, commission_pct: 1 }, [seller]: { goal: 10000, commission_pct: 1.5 } })]);
 
     const cats = {};
@@ -95,7 +96,9 @@ async function createDemo({ ip, hours = 24 }) {
         await c.query(`UPDATE cash_registers SET status='closed', closed_by=$2, closed_at=$3, expected_amount=$4, closing_amount=$4, difference=0 WHERE id=$1`, [cr, user, close, round2(100 + cashIn)]);
       }
     }
-    // historico resumido dos 5 meses anteriores (para relatorios e credito): vendas sem movimentar o estoque atual
+    // historico resumido dos 5 meses anteriores (para relatorios e credito): vendas sem movimentar o estoque atual.
+    // Gravado em lote (poucas consultas em vez de milhares) para a demonstracao abrir rapido.
+    const H = { sales: [], items: [], expenses: [] };
     for (let day = 150; day >= 14; day--) {
       const base = new Date(`${localDay()}T11:00:00Z`); base.setUTCDate(base.getUTCDate() - day);
       const n = 7 + Math.floor(rand() * 6) + Math.floor((150 - day) / 40); // movimento cresce aos poucos
@@ -105,17 +108,31 @@ async function createDemo({ ip, hours = 24 }) {
         for (let j = 0, m = 1 + Math.floor(rand() * 3); j < m; j++) { const pr = pick(prods); if (used.has(pr.id)) continue; used.add(pr.id); items.push({ p: pr, q: 1 + Math.floor(rand() * 2) }); }
         const total = round2(items.reduce((t, i) => t + i.p.price * i.q, 0)), cost = round2(items.reduce((t, i) => t + i.p.cost * i.q, 0));
         const method = pick(METHODS), fee = round2(total * ({ debit: 1.99, credit: 3.19 }[method] || 0) / 100);
-        const sale = (await c.query(`INSERT INTO sales (company_id, branch_id, customer_id, seller_id, client_uuid, subtotal, discount, total, cost_total, paid, change, fee_total, created_at)
-          VALUES ($1,$2,$3,$4,$5,$6,0,$6,$7,$6,0,$8,$9) RETURNING id`, [cid, branch, rand() < 0.3 ? pick(customers) : null, rand() < 0.4 ? seller : user, crypto.randomUUID(), total, cost, fee, at])).rows[0].id;
-        for (const i of items) await c.query(`INSERT INTO sale_items (company_id, sale_id, product_id, quantity, unit_price, unit_cost, discount, total) VALUES ($1,$2,$3,$4,$5,$6,0,$7)`, [cid, sale, i.p.id, i.q, i.p.price, i.p.cost, round2(i.p.price * i.q)]);
-        await c.query('INSERT INTO payments (company_id, sale_id, method, amount, fee) VALUES ($1,$2,$3,$4,$5)', [cid, sale, method, total, fee]);
-        await c.query(`INSERT INTO financial_transactions (company_id, kind, category, description, amount, source, source_id, occurred_on) VALUES ($1,'income','Vendas',$2,$3,'sale',$4,$5::date)`, [cid, `Venda #${sale}`, total, sale, at]);
+        const uuid = crypto.randomUUID();
+        H.sales.push({ uuid, cust: rand() < 0.3 ? pick(customers) : null, seller: rand() < 0.4 ? seller : user, total, cost, fee, at, method });
+        for (const i of items) H.items.push({ uuid, pid: i.p.id, q: i.q, price: i.p.price, cost: i.p.cost, total: round2(i.p.price * i.q) });
       }
       if (base.getUTCDate() === 5) {
-        for (const [cat, desc, amt] of [['Aluguel', 'Aluguel da loja (exemplo)', 900], ['Energia', 'Conta de energia (exemplo)', 280 + Math.round(rand() * 80)], ['Internet e telefone', 'Internet (exemplo)', 119.9]])
-          await c.query(`INSERT INTO financial_transactions (company_id, kind, category, description, amount, source, occurred_on) VALUES ($1,'expense',$2,$3,$4,'manual',$5::date)`, [cid, cat, desc, amt, base]);
+        for (const [cat, desc, amt] of [['Aluguel', 'Aluguel da loja (exemplo)', 900], ['Energia', 'Conta de energia (exemplo)', 280 + Math.round(rand() * 80)], ['Internet e telefone', 'Internet (exemplo)', 119.9]]) H.expenses.push({ cat, desc, amt, at: base });
       }
     }
+    const col = (arr, f) => arr.map(f);
+    const ids = new Map((await c.query(`INSERT INTO sales (company_id, branch_id, customer_id, seller_id, client_uuid, subtotal, discount, total, cost_total, paid, change, fee_total, created_at)
+      SELECT $1, $2, x.cust, x.seller, x.uuid, x.total, 0, x.total, x.cost, x.total, 0, x.fee, x.at
+      FROM unnest($3::bigint[], $4::bigint[], $5::uuid[], $6::numeric[], $7::numeric[], $8::numeric[], $9::timestamptz[]) AS x(cust, seller, uuid, total, cost, fee, at)
+      RETURNING id, client_uuid`, [cid, branch, col(H.sales, (x) => x.cust), col(H.sales, (x) => x.seller), col(H.sales, (x) => x.uuid), col(H.sales, (x) => x.total), col(H.sales, (x) => x.cost), col(H.sales, (x) => x.fee), col(H.sales, (x) => x.at)])).rows.map((r) => [String(r.client_uuid), r.id]));
+    const sid = (u) => ids.get(u);
+    await c.query(`INSERT INTO sale_items (company_id, sale_id, product_id, quantity, unit_price, unit_cost, discount, total)
+      SELECT $1, x.sale, x.pid, x.q, x.price, x.cost, 0, x.total FROM unnest($2::bigint[], $3::bigint[], $4::numeric[], $5::numeric[], $6::numeric[], $7::numeric[]) AS x(sale, pid, q, price, cost, total)`,
+    [cid, col(H.items, (x) => sid(x.uuid)), col(H.items, (x) => x.pid), col(H.items, (x) => x.q), col(H.items, (x) => x.price), col(H.items, (x) => x.cost), col(H.items, (x) => x.total)]);
+    await c.query(`INSERT INTO payments (company_id, sale_id, method, amount, fee) SELECT $1, x.sale, x.method, x.amount, x.fee FROM unnest($2::bigint[], $3::text[], $4::numeric[], $5::numeric[]) AS x(sale, method, amount, fee)`,
+      [cid, col(H.sales, (x) => sid(x.uuid)), col(H.sales, (x) => x.method), col(H.sales, (x) => x.total), col(H.sales, (x) => x.fee)]);
+    await c.query(`INSERT INTO financial_transactions (company_id, kind, category, description, amount, source, source_id, occurred_on)
+      SELECT $1, 'income', 'Vendas', 'Venda #' || x.sale, x.amount, 'sale', x.sale, x.at::date FROM unnest($2::bigint[], $3::numeric[], $4::timestamptz[]) AS x(sale, amount, at)`,
+    [cid, col(H.sales, (x) => sid(x.uuid)), col(H.sales, (x) => x.total), col(H.sales, (x) => x.at)]);
+    await c.query(`INSERT INTO financial_transactions (company_id, kind, category, description, amount, source, occurred_on)
+      SELECT $1, 'expense', x.cat, x.descr, x.amt, 'manual', x.at::date FROM unnest($2::text[], $3::text[], $4::numeric[], $5::timestamptz[]) AS x(cat, descr, amt, at)`,
+    [cid, col(H.expenses, (x) => x.cat), col(H.expenses, (x) => x.desc), col(H.expenses, (x) => x.amt), col(H.expenses, (x) => x.at)]);
     for (const p of prods) {
       await c.query('INSERT INTO stock (company_id, branch_id, product_id, quantity) VALUES ($1,$2,$3,$4)', [cid, branch, p.id, p.stock]);
     }

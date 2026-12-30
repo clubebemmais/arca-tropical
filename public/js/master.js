@@ -458,7 +458,7 @@ route('/master/comissoes', async () => {
     <p>${fmt.pct(rule.first_sale_pct)} na primeira venda · ${fmt.pct(rule.recurring_pct)} nas recorrentes · ${fmt.pct(rule.referral_pct)} por indicação de revendedor · fixo ${fmt.money(rule.fixed_amount)} · liberação em ${rule.release_days} dias · saque mínimo ${fmt.money(rule.min_withdrawal)}</p>
     <p class="muted small">Comissões só são geradas sobre pagamentos confirmados. Estornos e fraudes revertem comissões não pagas e geram débito sobre as já pagas.</p>`);
   $('#er').onclick = () => openForm({ title: 'Regras de comissão', fields: ruleFields, values: rule, onSubmit: async (v) => { await PUT('/master/commission-rules', v); toast('Regras atualizadas (valem para novos pagamentos)', 'ok'); renderRoute(); } });
-  dataTable($('#list'), { rows, columns: [{ key: 'created_at', label: 'Data', fmt: fmt.date }, { key: 'reseller', label: 'Revendedor' }, { key: 'company', label: 'Cliente' }, { key: 'kind', label: 'Tipo', fmt: (v) => KIND[v] }, { key: 'base_amount', label: 'Base', num: true, fmt: fmt.money }, { key: 'pct', label: '%', num: true, fmt: fmt.pct }, { key: 'amount', label: 'Comissão', num: true, fmt: fmt.money }, { key: 'status', label: 'Status', fmt: badge }, { key: 'release_at', label: 'Liberação', fmt: fmt.date }] });
+  dataTable($('#list'), { rows, empty: 'Nenhuma comissão ainda. Elas aparecem aqui quando um cliente indicado por revendedor paga a fatura.', columns: [{ key: 'created_at', label: 'Data', fmt: fmt.date }, { key: 'reseller', label: 'Revendedor' }, { key: 'company', label: 'Cliente' }, { key: 'kind', label: 'Tipo', fmt: (v) => KIND[v] }, { key: 'base_amount', label: 'Base', num: true, fmt: fmt.money }, { key: 'pct', label: '%', num: true, fmt: fmt.pct }, { key: 'amount', label: 'Comissão', num: true, fmt: fmt.money }, { key: 'status', label: 'Status', fmt: badge }, { key: 'release_at', label: 'Liberação', fmt: fmt.date }] });
 }, M);
 route('/master/saques', async () => {
   const page = layout('Saques de revendedores');
@@ -466,7 +466,7 @@ route('/master/saques', async () => {
   const box = document.createElement('div'); box.className = 'card'; page.appendChild(box);
   box.addEventListener('click', (e) => { const b = e.target.closest('[data-wnf]'); if (b) { e.stopPropagation(); guard(() => download(`/master/withdrawals/${b.dataset.wnf}/invoice`)); } });
   const decide = (w, decision, msg) => guard(async () => { if (await confirmBox(msg, { danger: decision === 'reject' })) { await POST(`/master/withdrawals/${w.id}/decide`, { decision }); toast('Saque atualizado', 'ok'); renderRoute(); } });
-  dataTable(box, {
+  dataTable(box, { empty: 'Nenhum pedido de saque. Quando um revendedor pedir o saque das comissões, ele aparece aqui para você aprovar e pagar.',
     rows, columns: [{ key: 'requested_at', label: 'Solicitado', fmt: fmt.dt }, { key: 'reseller', label: 'Revendedor' }, { key: 'amount', label: 'Valor', num: true, fmt: fmt.money }, { key: 'pix_key', label: 'Pix' }, { key: 'bank_info', label: 'Banco' }, { key: 'status', label: 'Status', fmt: badge }, { key: 'decided_at', label: 'Decisão', fmt: fmt.dt }, { key: 'invoice_name', label: 'Nota fiscal', fmt: (v, w) => (v ? html`<button class="linkbtn" data-wnf="${w.id}">🧾 ${w.invoice_number ? 'NF ' + w.invoice_number : 'baixar'}</button>` : html`<span class="small muted">—</span>`) }],
     actions: (w) => [
       { label: 'Aprovar', cls: 'green', show: w.status === 'requested', onClick: () => decide(w, 'approve', `Aprovar saque de ${fmt.money(w.amount)} para ${w.reseller}?`) },
