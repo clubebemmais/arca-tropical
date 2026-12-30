@@ -1740,3 +1740,5 @@ th:hover { color: var(--navy); }
 .wl-dots i { width: 7px; height: 7px; border-radius: 9px; background: #dbe3ee; transition: width .3s, background .3s; } .wl-dots i.done { background: #9fe3c6; } .wl-dots i.on { width: 20px; background: var(--green); }
 .wl-act { display: flex; align-items: center; gap: 8px; } .wl-act .wl-link { padding: 0; font-size: .82rem; }
 .wl-tip.center .wl-act { justify-content: center; } .wl-tip.center .wl-act .grow { display: none; }
+/* celular: tabelas e textos longos não empurram a tela para os lados */
+@media (max-width: 640px) { .card, .dash-card { overflow-x: auto; } #page td, #page b, #page code { overflow-wrap: anywhere; } }
